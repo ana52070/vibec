@@ -124,7 +124,7 @@ export function estimateSize(d: CardData): { width: number; height: number } {
   const per = Math.floor((width - 24) / 13);
   let h = 78;
   const a = d.fn.annotation;
-  if (a && d.role === "thread") h += 20 * textLines(a.summary, per);
+  if (a && (d.role === "thread" || d.role === "spawner")) h += 20 * textLines(a.summary, per);
   else if (a) {
     h += 20 * textLines(a.summary, per);
     for (const s of a.steps) h += 18 * textLines(s, per - 2);
@@ -169,6 +169,12 @@ const INK = "#111";
 const RED = "#d62828";
 const BLUE = "#1d4ed8";
 
+/** 共享对象很多时只显示前两个，完整列表看卡片 */
+const shortLabel = (l?: string) => {
+  const parts = (l ?? "").split(", ").filter(Boolean);
+  return parts.length > 2 ? `${parts.slice(0, 2).join(", ")} 等 ${parts.length} 个` : l;
+};
+
 export function toFlowEdges(edges: GEdge[]): Edge[] {
   const seen = new Set<string>();
   const out: Edge[] = [];
@@ -202,7 +208,7 @@ export function toFlowEdges(edges: GEdge[]): Edge[] {
           ...base,
           type: "default",
           style: { stroke: RED, strokeWidth: 1.2, strokeDasharray: "5 4" },
-          label: e.label,
+          label: shortLabel(e.label),
           labelStyle: { fill: RED, fontSize: 10.5, fontFamily: "var(--mono)" },
           labelBgStyle: { fill: "#fff" },
           zIndex: -1,

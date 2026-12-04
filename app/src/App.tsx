@@ -142,7 +142,7 @@ export default function App() {
       )}
 
       {project && ix ? (
-        <div className="main">
+        <div className={`main ${sel ? "has-sel" : "no-sel"}`}>
           <Sidebar
             project={project}
             spec={spec}

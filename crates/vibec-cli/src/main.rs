@@ -148,6 +148,9 @@ fn run() -> Result<()> {
             if !f.fields.is_empty() {
                 println!("成员    {}", f.fields.join(", "));
             }
+            if !f.globals.is_empty() {
+                println!("全局    {}", f.globals.join(", "));
+            }
             let callers = p.callers(&f.id);
             if !callers.is_empty() {
                 println!("被调用  {}", callers.iter().map(|e| e.from.as_str()).collect::<Vec<_>>().join("  "));

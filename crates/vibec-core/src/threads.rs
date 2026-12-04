@@ -54,11 +54,17 @@ pub fn thread_map(g: &Graph) -> ThreadMap {
     let class_fields: HashMap<&str, HashMap<&str, bool>> =
         g.classes.iter().map(|c| (c.name.as_str(), c.fields.iter().map(|f| (f.name.as_str(), f.sync)).collect())).collect();
 
+    let mutable_globals: HashSet<&str> = g.globals.iter().filter(|x| !x.is_const).map(|x| x.name.as_str()).collect();
     let mut sync: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (r, members) in &groups {
         let mut s = BTreeSet::new();
         for m in members {
             let Some(f) = by_id.get(m.as_str()) else { continue };
+            for gname in &f.globals {
+                if mutable_globals.contains(gname.as_str()) {
+                    s.insert(format!("::{gname}"));
+                }
+            }
             let Some(cls) = &f.class else { continue };
             let Some(fields) = class_fields.get(cls.as_str()) else { continue };
             for fld in &f.fields {

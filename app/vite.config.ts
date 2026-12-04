@@ -10,7 +10,7 @@ import path from "node:path";
  */
 function vibecWeb(): Plugin {
   const root = process.env.VIBEC_ROOT;
-  const exe = path.resolve(__dirname, "../target/debug/vibec" + (process.platform === "win32" ? ".exe" : ""));
+  const exe = path.resolve(import.meta.dirname, "../target/debug/vibec" + (process.platform === "win32" ? ".exe" : ""));
   return {
     name: "vibec-web",
     apply: "serve",

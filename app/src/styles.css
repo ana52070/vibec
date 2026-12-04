@@ -36,7 +36,7 @@ code, .mono { font-family: var(--mono); }
 
 .error { background: var(--red); color: #fff; padding: 8px 16px; white-space: pre-wrap; cursor: pointer; }
 
-.main { flex: 1; display: grid; grid-template-columns: 260px 1fr 560px; min-height: 0; }
+.main { flex: 1; display: grid; grid-template-columns: 260px 1fr 480px; min-height: 0; }
 
 /* 侧栏 */
 .sidebar { background: var(--paper); border-right: 1px solid var(--rule); display: flex; flex-direction: column; min-height: 0; }
@@ -147,7 +147,7 @@ code, .mono { font-family: var(--mono); }
 
 /* 窄窗口：画布占满，代码视角变成右侧抽屉，侧栏隐藏 */
 @media (max-width: 1100px) {
-  .main { grid-template-columns: 1fr; position: relative; }
+  .main, .main.no-sel, .main.has-sel { grid-template-columns: 1fr; position: relative; }
   .sidebar { display: none; }
   .pane-right { position: absolute; right: 0; top: 0; bottom: 0; width: min(560px, 92%); box-shadow: -8px 0 0 rgba(0, 0, 0, 0.06); z-index: 10; }
   .pane-right:has(.empty-right) { display: none; }
@@ -161,6 +161,13 @@ code, .mono { font-family: var(--mono); }
 .react-flow__controls-button svg { width: 12px; height: 12px; }
 
 /* L0 线程地图：卡片只保留一句话 */
-.role-thread .card-steps, .role-thread .card-note { display: none; }
+.role-thread .card-steps, .role-thread .card-note, .role-spawner .card-steps, .role-spawner .card-note { display: none; }
 .ins-top { position: relative; }
 .ins-close { position: absolute; right: 10px; top: 10px; border: none; font-size: 18px; line-height: 1; padding: 2px 8px; }
+
+/* 没选中函数时，右栏让给画布 */
+.main.no-sel { grid-template-columns: 260px 1fr 0; }
+.main.no-sel .pane-right { display: none; }
+.hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tabs > button { flex: none; }
+@media (max-width: 1100px) { .main.no-sel, .main.has-sel { grid-template-columns: 1fr; } }

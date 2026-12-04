@@ -30,6 +30,20 @@ pub struct Function {
     pub thread_entry: bool,
     /// 用到的本类成员变量
     pub fields: Vec<String>,
+    /// 用到的全局变量（C 程序里线程之间多靠它交换数据）
+    #[serde(default)]
+    pub globals: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Global {
+    pub name: String,
+    pub ty: String,
+    pub file: String,
+    pub line: u32,
+    /// const 全局量只读，不算线程间数据通道
+    pub is_const: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +96,8 @@ pub struct Graph {
     pub files: Vec<String>,
     pub functions: Vec<Function>,
     pub classes: Vec<ClassInfo>,
+    #[serde(default)]
+    pub globals: Vec<Global>,
     /// 仅 call / spawn 边（解析所得）
     pub edges: Vec<Edge>,
 }

@@ -123,11 +123,10 @@ function Inner({ project, ix, spec, selected, onSelect, onFocus }: Props) {
       edgesFocusable={false}
       minZoom={0.1}
       maxZoom={2}
-      proOptions={{ hideAttribution: true }}
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#d4d4d4" />
       <Controls showInteractive={false} position="bottom-left" />
-      <Panel position="top-right" className="legend">
+      <Panel position="bottom-right" className="legend">
         <div><i className="lg lg-call" />调用</div>
         <div><i className="lg lg-guess" />推测调用</div>
         <div><i className="lg lg-spawn" />启动线程</div>

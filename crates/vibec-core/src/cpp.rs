@@ -26,6 +26,8 @@ struct RawFn {
 pub struct RawFile {
     fns: Vec<RawFn>,
     classes: Vec<(ClassInfo, Vec<String>)>, // (类, 基类)
+    /// (全局变量, 是否 extern 声明)
+    globals: Vec<(Global, bool)>,
 }
 
 const STD_COMMON: &[&str] = &[
@@ -46,6 +48,30 @@ const SYNC_HINTS: &[&str] = &[
 ];
 
 const SPAWN_HINTS: &[&str] = &["thread", "async", "jthread", "emplace_back", "submit", "enqueue"];
+
+/// C / RTOS 的线程、任务创建函数：参数里出现的函数名即线程入口
+const C_SPAWN_APIS: &[&str] = &[
+    "pthread_create", "OSTaskCreate", "OSTaskCreateExt", "xTaskCreate", "xTaskCreateStatic",
+    "xTaskCreatePinnedToCore", "osThreadNew", "osThreadCreate", "rt_thread_create", "rt_thread_init",
+    "tx_thread_create", "k_thread_create", "CreateThread", "_beginthread", "_beginthreadex",
+];
+
+/// 参数是不是“函数名”：`worker`、`&worker`、`(OS_TASK_PTR)worker`、`(void*(*)(void*))worker`
+fn fn_ref_arg(a: Node, src: &[u8]) -> Option<String> {
+    match a.kind() {
+        "identifier" => Some(text(a, src).to_string()),
+        "pointer_expression" | "cast_expression" | "parenthesized_expression" => {
+            let inner = a.child_by_field_name("argument").or_else(|| a.child_by_field_name("value")).or_else(|| named_children(a).into_iter().last())?;
+            fn_ref_arg(inner, src)
+        }
+        _ => None,
+    }
+}
+
+/// 单片机中断入口：`USART1_IRQHandler`、`SysTick_Handler`…
+pub fn is_isr_name(name: &str) -> bool {
+    name.ends_with("_IRQHandler") || name.ends_with("IRQHandler") || matches!(name, "SysTick_Handler" | "HardFault_Handler" | "PendSV_Handler")
+}
 
 pub fn is_sync_type(ty: &str) -> bool {
     let t = ty.to_ascii_lowercase().replace(' ', "");
@@ -136,7 +162,7 @@ pub fn parse_file(rel: &str, source: &str) -> Option<RawFile> {
     parser.set_language(&tree_sitter_cpp::LANGUAGE.into()).ok()?;
     let tree = parser.parse(source, None)?;
     let src = source.as_bytes();
-    let mut out = RawFile { fns: vec![], classes: vec![] };
+    let mut out = RawFile { fns: vec![], classes: vec![], globals: vec![] };
     let mut ctx = Ctx { ns: vec![], class: vec![] };
     visit(tree.root_node(), src, rel, &mut ctx, &mut out);
     Some(out)
@@ -210,6 +236,31 @@ fn visit(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
                     }
                 }
                 _ => {}
+            }
+        }
+        "declaration" if ctx.class.is_empty() => {
+            // 文件级变量声明（函数原型跳过）
+            let t = text(n, src);
+            let is_extern = t.trim_start().starts_with("extern");
+            let ty = n.child_by_field_name("type").map(|x| collapse_ws(text(x, src))).unwrap_or_default();
+            let is_const = t.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "const" || w == "constexpr");
+            let mut c = n.walk();
+            for d in n.children_by_field_name("declarator", &mut c) {
+                if find_function_declarator(d).is_some() {
+                    continue;
+                }
+                if let Some(name) = declarator_name(d, src) {
+                    out.globals.push((
+                        Global { name, ty: ty.clone(), file: rel.to_string(), line: n.start_position().row as u32 + 1, is_const },
+                        is_extern,
+                    ));
+                }
+            }
+            // `struct Foo {...} g;` 里的类定义
+            for ch in named_children(n) {
+                if matches!(ch.kind(), "class_specifier" | "struct_specifier" | "union_specifier") {
+                    visit(ch, src, rel, ctx, out);
+                }
             }
         }
         "function_definition" => {
@@ -314,7 +365,8 @@ impl BodyState {
                 hash,
                 is_loop: self.is_loop,
                 thread_entry: false,
-                fields: self.idents.into_iter().collect(), // 稍后与类成员求交集
+                fields: self.idents.into_iter().collect(), // 稍后与类成员/全局变量求交集
+                globals: vec![],
             },
             calls: self.calls,
             locals: self.locals,
@@ -371,6 +423,16 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
         "call_expression" => {
             if let Some(f) = n.child_by_field_name("function") {
                 if let Some(mut c) = raw_call(f, src) {
+                    // C 风格起线程/任务：函数名作为参数传入，如 pthread_create(&t, NULL, worker, arg)
+                    if C_SPAWN_APIS.contains(&c.name.as_str()) {
+                        if let Some(args) = n.child_by_field_name("arguments") {
+                            for a in named_children(args) {
+                                if let Some(name) = fn_ref_arg(a, src) {
+                                    st.calls.push(RawCall { name, qualifier: None, object: None, spawn: true });
+                                }
+                            }
+                        }
+                    }
                     c.spawn = in_spawn;
                     st.calls.push(c);
                 }
@@ -499,6 +561,7 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
     let mut class_idx: HashMap<String, usize> = HashMap::new();
     let mut bases: HashMap<String, Vec<String>> = HashMap::new();
     let mut fns: Vec<RawFn> = vec![];
+    let mut globals: HashMap<String, (Global, bool)> = HashMap::new();
     for r in raws {
         for (c, b) in r.classes {
             if let Some(&i) = class_idx.get(&c.name) {
@@ -515,6 +578,15 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
             bases.entry(c.name).or_default().extend(b);
         }
         fns.extend(r.fns);
+        for (g, is_extern) in r.globals {
+            match globals.get(&g.name) {
+                // 已有定义，extern 声明不覆盖
+                Some((_, false)) if is_extern => {}
+                _ => {
+                    globals.insert(g.name.clone(), (g, is_extern));
+                }
+            }
+        }
     }
 
     // 子类表：Base → [Derived...]（传递闭包）
@@ -548,6 +620,10 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
         let n = seen_ids.entry(base.clone()).or_insert(0);
         *n += 1;
         f.func.id = if *n == 1 { base } else { format!("{base}~{n}") };
+        // 全局变量：标识符与全局变量名求交集，排除同名局部变量/参数
+        let mut gs: Vec<String> = f.func.fields.iter().filter(|x| globals.contains_key(*x) && !f.locals.contains_key(*x)).cloned().collect();
+        gs.sort();
+        f.func.globals = gs;
         // 成员变量：标识符与本类字段求交集
         let mut fields: Vec<String> = match f.func.class.as_ref().and_then(|c| class_idx.get(c)) {
             Some(&ci) => classes[ci].fields.iter().filter(|x| f.func.fields.contains(&x.name)).map(|x| x.name.clone()).collect(),
@@ -592,7 +668,15 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
     for i in entries {
         functions[i].thread_entry = true;
     }
-    Graph { root: root.to_string(), files, functions, classes, edges }
+    // 中断函数没人“调用”，但它是独立的执行入口
+    for f in functions.iter_mut() {
+        if f.class.is_none() && is_isr_name(&f.name) {
+            f.thread_entry = true;
+        }
+    }
+    let mut globals: Vec<Global> = globals.into_values().map(|(g, _)| g).collect();
+    globals.sort_by(|a, b| a.name.cmp(&b.name));
+    Graph { root: root.to_string(), files, functions, classes, globals, edges }
 }
 
 #[allow(clippy::too_many_arguments)]

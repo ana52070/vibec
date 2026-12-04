@@ -30,8 +30,8 @@ function FunctionCard({ data, selected }: NodeProps<CardNode>) {
       <div className="card-bar" />
       <div className="card-head">
         <div className="card-class">
-          {fn.class ?? fn.module}
-          {(fn.threadEntry || role === "thread") && <span className="tag tag-thread">{fn.name === "main" ? "主线程" : "线程"}</span>}
+          {fn.class ?? (fn.module === "." ? fn.file : fn.module)}
+          {(fn.threadEntry || role === "thread") && <span className="tag tag-thread">{fn.name === "main" ? "主线程" : /Handler$/.test(fn.name) ? "中断" : "线程"}</span>}
           {fn.isLoop && <span className="tag">循环</span>}
         </div>
         <div className="card-name">{shortName(fn)}</div>
