@@ -29,25 +29,32 @@ harness 写代码 ──► vibec 打开同一目录 ──► 你读画布 / �
 - 画布右下角“+ 便签”可以放自由便签，拖动标题栏移动。
 - 备注和便签存在 `.vibec/layout.json`，只由你来写。AI 运行 `vibec show` 时能看到你的备注，但不会改它。
 
-## 构建
+## 安装与使用
+
+1. 运行 `target/release/bundle/nsis/vibec_x.y.z_x64-setup.exe` 安装（只装到当前用户，不需要管理员）。
+2. 打开 vibec，先出现**启动器**：左边“打开工程文件夹…”，右边是最近的工程（显示线程数、函数数、说明覆盖率）。
+3. 第一次打开某个文件夹会先**初始化**：勾选要分析的子目录（第三方库、构建输出默认不勾），生成 `.vibec/`。
+4. 启动器左下角“接入 AI”：
+   - **Claude Code skill → 安装**：写到 `~/.claude/skills/vibec/SKILL.md`。
+   - **vibec 命令行 → 加入 PATH**：把安装目录（里面自带 `vibec.exe`）加进当前用户的 PATH，重开终端 / harness 后生效。
+5. 新工程没有说明时，工程窗口顶部会出现提示条，点“复制提示词”发给 harness，AI 写完画布会自动刷新。
+6. 每个工程一个窗口；顶栏“切换工程”回到启动器；关掉最后一个工程窗口也会回到启动器。
+
+## 从源码构建
 
 ```bash
-# CLI（给 harness 用），装到 PATH
-cargo install --path crates/vibec-cli
-
-# 桌面客户端
 cd app && npm install
-npm run tauri dev          # 开发
-npm run tauri build        # 打包 → target/release/bundle/nsis/*.exe
+npm run tauri dev          # 开发（会先编译 CLI 放到 src-tauri/binaries/）
+npm run tauri build        # 打包 → target/release/bundle/nsis/*.exe（含 vibec.exe）
 
 # 浏览器预览（调试 UI 用，不需要 Tauri）
 cargo build -p vibec
-VIBEC_ROOT=/path/to/project npm run dev   # 打开 http://localhost:1420/#fn=Class::method 直接进入积木视图
+VIBEC_ROOT=/path/to/project npm run dev   # http://localhost:1420/#fn=Class::method 直接进入函数逻辑；?launcher=1 看启动器（示例数据）
 ```
 
 ## 接入 harness
 
-把 `skills/vibec/` 复制到 harness 的 skills 目录（Claude Code 是 `~/.claude/skills/vibec/`），然后在 harness 里说“更新画布”就行。不支持 skill 的 harness，把 `SKILL.md` 的内容贴进它的系统提示或 AGENTS.md。
+Claude Code：在启动器里一键安装 skill，然后在 harness 里说“更新画布”。其他 harness：把 `skills/vibec/SKILL.md` 的内容贴进它的系统提示或 AGENTS.md。
 
 CLI 命令一览：
 

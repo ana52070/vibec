@@ -1,7 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, inTauri, shortName, type ProjectView, type Sticky } from "./api";
+import { api, inTauri, launcher, shortName, type ProjectView, type Sticky } from "./api";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
 import Inspector, { VarInspector } from "./Inspector";
@@ -9,7 +8,12 @@ import Sidebar from "./Sidebar";
 import LaneCanvas from "./LaneCanvas";
 import { buildIndex } from "./graph";
 
-const LAST = "vibec.lastProject";
+/** 工程窗口由启动器打开：index.html?root=<工程路径>；浏览器预览模式下由 VIBEC_ROOT 决定 */
+const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
+
+const harnessPrompt = (root: string) =>
+  `请用 vibec skill 更新这个工程的画布说明。工程目录：${root}
+先运行 vibec -C "${root}" stale -l 30，按 skill 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。`;
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
 
@@ -53,7 +57,6 @@ export default function App() {
       const hit = want ? p.functions.find((f) => f.id === want || f.qual === want) : undefined;
       setMode(hit ? { mode: "blocks", id: hit.id } : { mode: "zones" });
       setSelected(hit?.id ?? null);
-      if (inTauri) localStorage.setItem(LAST, path);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -62,8 +65,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const last = inTauri ? localStorage.getItem(LAST) : "web";
-    if (last) openPath(last);
+    if (ROOT) openPath(ROOT);
   }, [openPath]);
 
   // 文件变化 → 防抖重新解析
@@ -101,10 +103,13 @@ export default function App() {
     if (mode.mode === "blocks" && !ix.byId.has(mode.id)) setMode({ mode: "zones" });
   }, [ix, mode]);
 
-  const pick = async () => {
-    if (!inTauri) return openPath("web");
-    const dir = await open({ directory: true, multiple: false, title: "选择工程目录" });
-    if (typeof dir === "string") openPath(dir);
+  const pick = () => (inTauri ? launcher.show().catch((e) => setError(String(e))) : openPath("web"));
+  const [copied, setCopied] = useState(false);
+  const copyPrompt = () => {
+    if (!project) return;
+    navigator.clipboard.writeText(harnessPrompt(project.root));
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   };
 
   const openBlocks = (id: string) => {
@@ -139,8 +144,8 @@ export default function App() {
         <div className="root" title={project?.root}>
           {project ? project.root : "未打开工程"}
         </div>
-        <button onClick={pick} disabled={busy}>
-          {busy ? "解析中…" : "打开工程"}
+        <button onClick={pick} disabled={busy} title="回到启动器，打开别的工程">
+          {busy ? "解析中…" : "切换工程"}
         </button>
         {s && (
           <div className="stats">
@@ -170,6 +175,12 @@ export default function App() {
         </div>
       )}
 
+      {project && project.stats.fresh + project.stats.stale === 0 && (
+        <div className="banner">
+          <b>这个工程还没有白话说明。</b>卡片上暂时只有函数名。把下面这段提示词发给 harness（Claude Code 等），AI 会按 vibec skill 补说明，写完这里会自动刷新。
+          <button onClick={copyPrompt}>{copied ? "已复制 ✓" : "复制提示词"}</button>
+        </div>
+      )}
       {project && ix ? (
         <div className={`main ${showRight ? "has-sel" : "no-sel"}`}>
           <Sidebar project={project} current={mode.mode === "blocks" ? mode.id : null} selected={selected} onFn={openBlocks} />
@@ -225,8 +236,8 @@ export default function App() {
       ) : (
         <div className="welcome">
           <div className="big">vibec</div>
-          <p>线程画布 ⇄ 函数逻辑 ⇄ 源码。打开 harness 正在写的同一个工程目录。</p>
-          <button onClick={pick}>打开工程</button>
+          <p>{busy ? "正在解析工程…" : "线程画布 ⇄ 函数逻辑 ⇄ 源码。"}</p>
+          {!busy && <button onClick={pick}>打开工程</button>}
         </div>
       )}
     </div>

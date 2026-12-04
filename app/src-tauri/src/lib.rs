@@ -1,17 +1,27 @@
-//! Tauri 后端：打开工程、实时解析、监听文件变化、读源码、存布局。
-//! 只读原则：除 .vibec/layout.json 外不写任何文件。
+//! Tauri 后端：启动器（最近工程 / 初始化工程 / 安装 CLI 和 skill）+ 每个工程一个窗口。
+//! 只读原则：工程里只会写 .vibec/config.json（初始化时）和 .vibec/layout.json（布局、备注）。
 
 use notify::{RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use vibec_core::{Project, ProjectView, store};
+
+const LAUNCHER: &str = "launcher";
+const SKILL_MD: &str = include_str!("../../../skills/vibec/SKILL.md");
+
+struct Opened {
+    root: PathBuf,
+    _watcher: Option<notify::RecommendedWatcher>,
+}
 
 #[derive(Default)]
 struct AppState {
-    root: Mutex<Option<PathBuf>>,
-    watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    /// 窗口 label → 该窗口打开的工程
+    projects: Mutex<HashMap<String, Opened>>,
 }
 
 type R<T> = Result<T, String>;
@@ -20,9 +30,215 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn current_root(st: &State<AppState>) -> R<PathBuf> {
-    st.root.lock().unwrap().clone().ok_or_else(|| "还没有打开工程".to_string())
+fn root_of(st: &State<AppState>, w: &WebviewWindow) -> R<PathBuf> {
+    st.projects.lock().unwrap().get(w.label()).map(|o| o.root.clone()).ok_or_else(|| "这个窗口还没有打开工程".to_string())
 }
+
+fn canon(path: &str) -> R<PathBuf> {
+    let p = PathBuf::from(path);
+    if !p.is_dir() {
+        return Err(format!("不是目录：{path}"));
+    }
+    let c = p.canonicalize().map_err(err)?;
+    // 去掉 Windows 的 \\?\ 前缀
+    let s = c.to_string_lossy();
+    Ok(PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()))
+}
+
+// ---------- 最近工程 ----------
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Recent {
+    path: String,
+    opened: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentView {
+    path: String,
+    name: String,
+    opened: u64,
+    exists: bool,
+    initialized: bool,
+}
+
+fn recent_file(app: &AppHandle) -> R<PathBuf> {
+    let d = app.path().app_config_dir().map_err(err)?;
+    std::fs::create_dir_all(&d).map_err(err)?;
+    Ok(d.join("recent.json"))
+}
+
+fn load_recent(app: &AppHandle) -> Vec<Recent> {
+    recent_file(app).ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn save_recent(app: &AppHandle, v: &[Recent]) -> R<()> {
+    std::fs::write(recent_file(app)?, serde_json::to_string_pretty(v).map_err(err)?).map_err(err)
+}
+
+fn touch_recent(app: &AppHandle, path: &Path) {
+    let p = path.to_string_lossy().to_string();
+    let mut v = load_recent(app);
+    v.retain(|r| !r.path.eq_ignore_ascii_case(&p));
+    v.insert(0, Recent { path: p, opened: store::now() });
+    v.truncate(30);
+    let _ = save_recent(app, &v);
+}
+
+#[tauri::command]
+fn recent_list(app: AppHandle) -> Vec<RecentView> {
+    load_recent(&app)
+        .into_iter()
+        .map(|r| {
+            let p = PathBuf::from(&r.path);
+            RecentView {
+                name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| r.path.clone()),
+                exists: p.is_dir(),
+                initialized: p.join(store::DIR).is_dir(),
+                path: r.path,
+                opened: r.opened,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn recent_remove(app: AppHandle, path: String) -> R<()> {
+    let mut v = load_recent(&app);
+    v.retain(|r| r.path != path);
+    save_recent(&app, &v)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Brief {
+    files: usize,
+    total: usize,
+    fresh: usize,
+    stale: usize,
+    missing: usize,
+    threads: usize,
+}
+
+/// 启动器上显示的工程概况（要解析一遍，前端异步逐个取）
+#[tauri::command]
+async fn project_brief(path: String) -> R<Brief> {
+    let p = Project::open(canon(&path)?).map_err(err)?;
+    let v = p.view();
+    Ok(Brief { files: v.stats.files, total: v.stats.total, fresh: v.stats.fresh, stale: v.stats.stale, missing: v.stats.missing, threads: v.thread_map.roots.len() })
+}
+
+// ---------- 初始化工程 ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DirInfo {
+    name: String,
+    files: usize,
+    /// 默认排除的目录（第三方库、构建输出）
+    excluded: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanResult {
+    path: String,
+    initialized: bool,
+    dirs: Vec<DirInfo>,
+}
+
+/// 列出一级子目录里各有多少 C/C++ 文件，给“初始化”时勾选扫描范围
+#[tauri::command]
+async fn scan_dirs(path: String) -> R<ScanResult> {
+    let root = canon(&path)?;
+    let cfg = store::Config { include: vec![], exclude: [".git", ".vibec", "node_modules", ".idea", ".vscode", "target"].iter().map(|s| s.to_string()).collect() };
+    let files = vibec_core::scan_files(&root, &cfg);
+    let default_ex = store::default_exclude();
+    let mut by: BTreeMap<String, usize> = BTreeMap::new();
+    for f in &files {
+        let top = if f.contains('/') { f.split('/').next().unwrap().to_string() } else { ".".to_string() };
+        *by.entry(top).or_default() += 1;
+    }
+    let dirs = by
+        .into_iter()
+        .map(|(name, files)| DirInfo { excluded: default_ex.iter().any(|x| x.eq_ignore_ascii_case(&name)), name, files })
+        .collect();
+    Ok(ScanResult { initialized: root.join(store::DIR).is_dir(), path: root.to_string_lossy().to_string(), dirs })
+}
+
+#[tauri::command]
+fn init_project(path: String, include: Vec<String>) -> R<()> {
+    let root = canon(&path)?;
+    let mut c = store::load_config(&root).unwrap_or_default();
+    // 空 = 扫描全部（排除第三方/构建目录）；否则只扫描勾选的子目录
+    c.include = include.into_iter().filter(|i| i != ".").collect();
+    store::save_config(&root, &c).map_err(err)
+}
+
+// ---------- 窗口 ----------
+
+fn label_for(path: &Path) -> String {
+    // FNV-1a，窗口 label 只能用字母数字
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in path.to_string_lossy().to_lowercase().bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("p-{h:016x}")
+}
+
+fn pct(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+#[tauri::command]
+async fn open_project_window(app: AppHandle, path: String) -> R<()> {
+    let root = canon(&path)?;
+    let label = label_for(&root);
+    touch_recent(&app, &root);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.unminimize();
+        return w.set_focus().map_err(err);
+    }
+    let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let url = format!("index.html?root={}", pct(&root.to_string_lossy()));
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title(format!("{name} — vibec"))
+        .inner_size(1600.0, 960.0)
+        .min_inner_size(1000.0, 600.0)
+        .build()
+        .map_err(err)?;
+    if let Some(l) = app.get_webview_window(LAUNCHER) {
+        let _ = l.close();
+    }
+    Ok(())
+}
+
+fn show_launcher(app: &AppHandle) -> R<()> {
+    if let Some(w) = app.get_webview_window(LAUNCHER) {
+        let _ = w.unminimize();
+        return w.set_focus().map_err(err);
+    }
+    WebviewWindowBuilder::new(app, LAUNCHER, WebviewUrl::App("index.html?launcher=1".into()))
+        .title("vibec")
+        .inner_size(860.0, 540.0)
+        .resizable(false)
+        .center()
+        .build()
+        .map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_launcher(app: AppHandle) -> R<()> {
+    show_launcher(&app)
+}
+
+// ---------- 工程窗口里的命令 ----------
 
 /// 变化是否值得刷新：源码或 annotations.json；忽略 layout.json（自己写的）和排除目录
 fn relevant(root: &Path, p: &Path, exclude: &[String]) -> bool {
@@ -40,48 +256,46 @@ fn relevant(root: &Path, p: &Path, exclude: &[String]) -> bool {
     )
 }
 
-fn start_watch(app: AppHandle, st: &State<AppState>, root: PathBuf, exclude: Vec<String>) -> R<()> {
+fn watch(app: AppHandle, label: String, root: PathBuf, exclude: Vec<String>) -> Option<notify::RecommendedWatcher> {
     let last = std::sync::Arc::new(Mutex::new(Instant::now() - Duration::from_secs(10)));
     let root2 = root.clone();
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
-        if matches!(ev.kind, notify::EventKind::Access(_)) {
-            return;
-        }
-        if !ev.paths.iter().any(|p| relevant(&root2, p, &exclude)) {
+        if matches!(ev.kind, notify::EventKind::Access(_)) || !ev.paths.iter().any(|p| relevant(&root2, p, &exclude)) {
             return;
         }
         // 节流：前端自己再防抖
         let mut l = last.lock().unwrap();
         if l.elapsed() > Duration::from_millis(300) {
             *l = Instant::now();
-            let _ = app.emit("vibec://changed", ());
+            let _ = app.emit_to(label.as_str(), "vibec://changed", ());
         }
     })
-    .map_err(err)?;
-    w.watch(&root, RecursiveMode::Recursive).map_err(err)?;
-    *st.watcher.lock().unwrap() = Some(w);
-    Ok(())
+    .ok()?;
+    w.watch(&root, RecursiveMode::Recursive).ok()?;
+    Some(w)
 }
 
 #[tauri::command]
-async fn open_project(app: AppHandle, st: State<'_, AppState>, path: String) -> R<ProjectView> {
-    let p = Project::open(&path).map_err(err)?;
+async fn open_project(app: AppHandle, window: WebviewWindow, st: State<'_, AppState>, path: String) -> R<ProjectView> {
+    let p = Project::open(canon(&path)?).map_err(err)?;
     let view = p.view();
-    *st.root.lock().unwrap() = Some(p.root.clone());
-    start_watch(app, &st, p.root.clone(), p.config.exclude.clone())?;
+    let label = window.label().to_string();
+    let w = watch(app.clone(), label.clone(), p.root.clone(), p.config.exclude.clone());
+    st.projects.lock().unwrap().insert(label, Opened { root: p.root.clone(), _watcher: w });
+    touch_recent(&app, &p.root);
     Ok(view)
 }
 
 #[tauri::command]
-async fn reload(st: State<'_, AppState>) -> R<ProjectView> {
-    let root = current_root(&st)?;
+async fn reload(window: WebviewWindow, st: State<'_, AppState>) -> R<ProjectView> {
+    let root = root_of(&st, &window)?;
     Ok(Project::open(&root).map_err(err)?.view())
 }
 
 #[tauri::command]
-async fn read_file(st: State<'_, AppState>, rel: String) -> R<String> {
-    let root = current_root(&st)?;
+async fn read_file(window: WebviewWindow, st: State<'_, AppState>, rel: String) -> R<String> {
+    let root = root_of(&st, &window)?;
     let p = root.join(&rel);
     if !p.starts_with(&root) || rel.contains("..") {
         return Err("路径越界".into());
@@ -91,16 +305,16 @@ async fn read_file(st: State<'_, AppState>, rel: String) -> R<String> {
 }
 
 #[tauri::command]
-async fn function_blocks(st: State<'_, AppState>, id: String) -> R<Vec<vibec_core::blocks::Block>> {
-    let root = current_root(&st)?;
+async fn function_blocks(window: WebviewWindow, st: State<'_, AppState>, id: String) -> R<Vec<vibec_core::blocks::Block>> {
+    let root = root_of(&st, &window)?;
     let p = Project::open(&root).map_err(err)?;
     let f = p.find(&id).map_err(err)?;
     p.blocks(f).map_err(err)
 }
 
 #[tauri::command]
-async fn save_layout(st: State<'_, AppState>, view: String, positions: std::collections::BTreeMap<String, [f64; 2]>) -> R<()> {
-    let root = current_root(&st)?;
+async fn save_layout(window: WebviewWindow, st: State<'_, AppState>, view: String, positions: BTreeMap<String, [f64; 2]>) -> R<()> {
+    let root = root_of(&st, &window)?;
     let mut l = store::load_layout(&root).unwrap_or_default();
     if positions.is_empty() {
         l.views.remove(&view);
@@ -111,12 +325,84 @@ async fn save_layout(st: State<'_, AppState>, view: String, positions: std::coll
 }
 
 #[tauri::command]
-async fn save_notes(st: State<'_, AppState>, notes: std::collections::BTreeMap<String, String>, stickies: Vec<store::Sticky>) -> R<()> {
-    let root = current_root(&st)?;
+async fn save_notes(window: WebviewWindow, st: State<'_, AppState>, notes: BTreeMap<String, String>, stickies: Vec<store::Sticky>) -> R<()> {
+    let root = root_of(&st, &window)?;
     let mut l = store::load_layout(&root).unwrap_or_default();
     l.notes = notes.into_iter().filter(|(_, v)| !v.trim().is_empty()).collect();
     l.stickies = stickies;
     store::save_layout(&root, &l).map_err(err)
+}
+
+// ---------- 安装 CLI / skill ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tools {
+    /// PATH 里能找到 vibec 命令
+    cli_on_path: bool,
+    /// 随软件一起安装的 vibec.exe 所在目录
+    cli_dir: Option<String>,
+    skill_path: String,
+    skill_installed: bool,
+    /// 已安装的 skill 和软件自带的版本一致
+    skill_current: bool,
+}
+
+fn skill_path() -> PathBuf {
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
+    PathBuf::from(home).join(".claude").join("skills").join("vibec").join("SKILL.md")
+}
+
+fn cli_dir() -> Option<PathBuf> {
+    let d = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    d.join(if cfg!(windows) { "vibec.exe" } else { "vibec" }).is_file().then_some(d)
+}
+
+fn on_path() -> bool {
+    let exe = if cfg!(windows) { "vibec.exe" } else { "vibec" };
+    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file())).unwrap_or(false)
+}
+
+#[tauri::command]
+fn tools_status() -> Tools {
+    let sp = skill_path();
+    let cur = std::fs::read_to_string(&sp).ok();
+    Tools {
+        cli_on_path: on_path(),
+        cli_dir: cli_dir().map(|d| d.to_string_lossy().to_string()),
+        skill_installed: cur.is_some(),
+        skill_current: cur.as_deref().map(|s| s.replace("\r\n", "\n") == SKILL_MD.replace("\r\n", "\n")).unwrap_or(false),
+        skill_path: sp.to_string_lossy().to_string(),
+    }
+}
+
+/// 把 skill 写到 ~/.claude/skills/vibec/SKILL.md（Claude Code 的用户级 skill 目录）
+#[tauri::command]
+fn install_skill() -> R<String> {
+    let p = skill_path();
+    std::fs::create_dir_all(p.parent().unwrap()).map_err(err)?;
+    std::fs::write(&p, SKILL_MD).map_err(err)?;
+    Ok(p.to_string_lossy().to_string())
+}
+
+/// 把自带 vibec.exe 的目录加进“用户”PATH（只改当前用户，不需要管理员）
+#[tauri::command]
+fn install_cli() -> R<String> {
+    let dir = cli_dir().ok_or("没有找到随软件安装的 vibec.exe")?;
+    let d = dir.to_string_lossy().to_string();
+    #[cfg(windows)]
+    {
+        let script = format!(
+            "$d='{}'; $p=[Environment]::GetEnvironmentVariable('Path','User'); if(-not $p){{$p=''}}; \
+             if(($p -split ';') -notcontains $d){{ [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $d).TrimStart(';'), 'User') }}",
+            d.replace('\'', "''")
+        );
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().map_err(err)?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).to_string());
+        }
+    }
+    Ok(d)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -124,7 +410,37 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![open_project, reload, read_file, save_layout, save_notes, function_blocks])
+        .on_window_event(|w, e| {
+            if let WindowEvent::Destroyed = e {
+                let app = w.app_handle();
+                if w.label().starts_with("p-") {
+                    app.state::<AppState>().projects.lock().unwrap().remove(w.label());
+                    // 最后一个工程窗口关掉 → 回到启动器（和 JetBrains 一样）
+                    let others = app.webview_windows().keys().any(|l| l.starts_with("p-") && l != w.label());
+                    if !others {
+                        let _ = show_launcher(app);
+                    }
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            recent_list,
+            recent_remove,
+            project_brief,
+            scan_dirs,
+            init_project,
+            open_project_window,
+            open_launcher,
+            open_project,
+            reload,
+            read_file,
+            function_blocks,
+            save_layout,
+            save_notes,
+            tools_status,
+            install_skill,
+            install_cli
+        ])
         .run(tauri::generate_context!())
         .expect("启动 vibec 失败");
 }

@@ -231,3 +231,53 @@ code, .mono { font-family: var(--mono); }
   .stats { gap: 10px; }
   .tabs { overflow-x: auto; }
 }
+
+/* 没有说明时的提示条 */
+.banner { display: flex; align-items: center; gap: 10px; padding: 8px 18px; background: var(--note); border-bottom: 1px solid #eadb9c; color: #4a3d0c; font-size: 12.5px; }
+.banner button { margin-left: auto; flex: none; }
+
+/* ===================== 启动器 ===================== */
+button.pri { background: var(--ink); color: #fff; border-color: var(--ink); }
+button.pri:hover:not(:disabled) { background: #3a3732; border-color: #3a3732; }
+.launcher { display: grid; grid-template-columns: 260px 1fr; height: 100%; }
+.la { display: flex; flex-direction: column; gap: 10px; padding: 28px 22px 18px; border-right: 1px solid var(--rule); }
+.la-brand { font-family: var(--serif); font-size: 34px; font-weight: 700; line-height: 1; }
+.la-sub { color: var(--mute); font-size: 12px; margin-bottom: 14px; }
+.la > button { padding: 8px 12px; }
+.la-hint { color: var(--mute); font-size: 11.5px; line-height: 1.6; }
+.lt { margin-top: auto; border-top: 1px solid var(--rule); padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.lt-h { font-family: var(--serif); font-weight: 700; font-size: 13px; }
+.lt-r { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.lt-r > i { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #b8b0a0; flex: none; }
+.lt-r > i.ok { background: var(--green); border-color: var(--green); }
+.lt-r > i.warn { background: #d9a400; border-color: #d9a400; }
+.lt-r button, .lt-r .dim { margin-left: auto; font-size: 11.5px; padding: 1px 10px; }
+.lt-m { font-size: 11px; color: var(--mute); word-break: break-all; }
+.lm { min-width: 0; overflow: auto; padding: 26px 26px 20px; }
+.lm-h { font-family: var(--serif); font-weight: 700; font-size: 15px; margin-bottom: 10px; }
+.lm-empty { color: var(--mute); padding: 40px 0; text-align: center; }
+.lm-list { display: flex; flex-direction: column; gap: 6px; }
+.lr { display: flex; gap: 12px; align-items: center; padding: 10px 12px; background: #fff; border: 1px solid var(--rule); border-radius: 8px; cursor: pointer; }
+.lr:hover { border-color: #cfc6b4; box-shadow: 0 4px 14px rgba(60, 50, 30, 0.07); }
+.lr.gone { opacity: 0.5; cursor: default; }
+.lr-ic { width: 34px; height: 34px; border-radius: 7px; background: var(--ink); color: #fff; display: grid; place-items: center; font-family: var(--serif); font-weight: 700; font-size: 16px; flex: none; }
+.lr-m { flex: 1; min-width: 0; }
+.lr-n { font-weight: 700; font-size: 14px; display: flex; gap: 8px; align-items: baseline; }
+.lr-n span { font-weight: 400; font-size: 11px; color: var(--mute); }
+.lr-p { font-family: var(--mono); font-size: 11px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.lr-b { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: #5c574e; margin-top: 3px; }
+.lr-b .red { color: var(--red); }
+.lr-cov { width: 70px; height: 4px; background: var(--rule); border-radius: 2px; overflow: hidden; display: inline-block; }
+.lr-cov i { display: block; height: 100%; background: var(--ink); }
+.lr-x { border: none; background: none; font-size: 16px; color: #b0a896; padding: 0 6px; visibility: hidden; }
+.lr:hover .lr-x { visibility: visible; }
+.lp-h { font-family: var(--serif); font-weight: 700; font-size: 17px; }
+.lp-p { font-family: var(--mono); font-size: 11.5px; color: var(--mute); margin: 2px 0 10px; word-break: break-all; }
+.lp-t { font-size: 12.5px; line-height: 1.7; color: #4a4740; margin: 0 0 10px; }
+.lp-dirs { display: flex; flex-direction: column; gap: 2px; background: #fff; border: 1px solid var(--rule); border-radius: 8px; padding: 6px; max-height: 250px; overflow: auto; }
+.lp-dirs label { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; cursor: pointer; font-size: 12.5px; }
+.lp-dirs label:hover { background: var(--hover); }
+.lp-dirs label.ex { color: var(--mute); }
+.lp-dirs em { font-style: normal; font-size: 11px; color: var(--mute); }
+.lp-f { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
+.lp-f .dim { margin-right: auto; font-size: 12px; }

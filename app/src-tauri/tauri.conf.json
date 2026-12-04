@@ -4,19 +4,21 @@
   "version": "0.1.0",
   "identifier": "dev.vibec.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/prepare-cli.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node scripts/prepare-cli.mjs --release && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
+        "label": "launcher",
         "title": "vibec",
-        "width": 1600,
-        "height": 960,
-        "minWidth": 1000,
-        "minHeight": 600
+        "url": "index.html?launcher=1",
+        "width": 860,
+        "height": 540,
+        "resizable": false,
+        "center": true
       }
     ],
     "security": {
@@ -25,7 +27,16 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ],
+    "externalBin": [
+      "binaries/vibec"
+    ]
   }
 }

@@ -134,5 +134,66 @@ export const api = inTauri
     }
   : web;
 
+// ---------- 启动器 ----------
+
+export interface RecentItem {
+  path: string;
+  name: string;
+  opened: number;
+  exists: boolean;
+  initialized: boolean;
+}
+export interface Brief {
+  files: number;
+  total: number;
+  fresh: number;
+  stale: number;
+  missing: number;
+  threads: number;
+}
+export interface ScanResult {
+  path: string;
+  initialized: boolean;
+  dirs: { name: string; files: number; excluded: boolean }[];
+}
+export interface Tools {
+  cliOnPath: boolean;
+  cliDir: string | null;
+  skillPath: string;
+  skillInstalled: boolean;
+  skillCurrent: boolean;
+}
+
+/** 启动器只在桌面版里有；浏览器预览时给一份示例数据，方便调样式 */
+export const launcher = inTauri
+  ? {
+      recent: () => invoke<RecentItem[]>("recent_list"),
+      remove: (path: string) => invoke<void>("recent_remove", { path }),
+      brief: (path: string) => invoke<Brief>("project_brief", { path }),
+      scan: (path: string) => invoke<ScanResult>("scan_dirs", { path }),
+      init: (path: string, include: string[]) => invoke<void>("init_project", { path, include }),
+      openWindow: (path: string) => invoke<void>("open_project_window", { path }),
+      show: () => invoke<void>("open_launcher"),
+      tools: () => invoke<Tools>("tools_status"),
+      installSkill: () => invoke<string>("install_skill"),
+      installCli: () => invoke<string>("install_cli"),
+    }
+  : {
+      recent: async (): Promise<RecentItem[]> => [
+        { path: "D:/work/total_project", name: "total_project", opened: Date.now() / 1000 - 3600, exists: true, initialized: true },
+        { path: "D:/work/LD_MLScan_lingang", name: "LD_MLScan_lingang", opened: Date.now() / 1000 - 86400 * 3, exists: true, initialized: true },
+        { path: "D:/old/gone", name: "gone", opened: Date.now() / 1000 - 86400 * 40, exists: false, initialized: false },
+      ],
+      remove: async (_p: string) => {},
+      brief: async (p: string): Promise<Brief> => (p.includes("total") ? { files: 19, total: 68, fresh: 14, stale: 0, missing: 54, threads: 5 } : { files: 96, total: 612, fresh: 10, stale: 2, missing: 600, threads: 28 }),
+      scan: async (p: string): Promise<ScanResult> => ({ path: p, initialized: false, dirs: [{ name: ".", files: 3, excluded: false }, { name: "src", files: 80, excluded: false }, { name: "3rdpart", files: 412, excluded: true }, { name: "test", files: 6, excluded: false }] }),
+      init: async (_p: string, _i: string[]) => {},
+      openWindow: async (_p: string) => {},
+      show: async () => {},
+      tools: async (): Promise<Tools> => ({ cliOnPath: false, cliDir: "C:/Program Files/vibec", skillPath: "C:/Users/me/.claude/skills/vibec/SKILL.md", skillInstalled: true, skillCurrent: false }),
+      installSkill: async () => "",
+      installCli: async () => "",
+    };
+
 /** 显示用短名：匿名线程 `<线程@251>` → `线程@251` */
 export const shortName = (f: Fn) => (f.name.startsWith("<") ? f.name.slice(1, -1) : f.name + "()");
