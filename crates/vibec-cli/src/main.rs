@@ -19,6 +19,23 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// 全工程文本搜索，输出 JSON
+    Grep {
+        query: String,
+        #[arg(long = "case")]
+        case_sensitive: bool,
+        #[arg(long = "word")]
+        whole_word: bool,
+        #[arg(long)]
+        regex: bool,
+        #[arg(long)]
+        include: Option<String>,
+        #[arg(long)]
+        all: bool,
+        /// 最多返回多少个命中
+        #[arg(long, default_value_t = 2000)]
+        max_results: usize,
+    },
     /// 工程概览：模块、线程、说明覆盖率
     Map {
         #[arg(long)]
@@ -98,6 +115,12 @@ fn tag(s: Status) -> &'static str {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Grep { query, case_sensitive, whole_word, regex, include, all, max_results } => {
+            anyhow::ensure!(cli.dir.is_dir(), "不是目录：{}", cli.dir.display());
+            let q = vibec_core::search::SearchQuery { query, case_sensitive, whole_word, regex, include, include_excluded: all, max_results };
+            vibec_core::search::compile_query(&q).context("搜索表达式无效")?;
+            println!("{}", serde_json::to_string(&vibec_core::search::search(&cli.dir, &q))?);
+        }
         Cmd::Init { include } => {
             let p = Project::open(&cli.dir)?;
             let mut c = p.config.clone();

@@ -56,6 +56,26 @@ function vibecWeb(): Plugin {
         } else if (url.pathname === "/__vibec/excluded") {
           res.setHeader("content-type", "application/json; charset=utf-8");
           res.end(JSON.stringify([".git", ".vibec", ".vscode", ".idea", "build", "cmake-build-debug", "cmake-build-release", "out", "target", "node_modules", "3rdpart", "3rdparty", "3rd", "third_party", "thirdparty", "external", "vendor", "deps"]));
+        } else if (url.pathname === "/__vibec/grep") {
+          if (req.method !== "GET") { res.statusCode = 405; return res.end("仅支持 GET"); }
+          const params = url.searchParams;
+          const args = ["-C", root, "grep"];
+          for (const flag of ["case", "word", "regex", "all"]) {
+            if (["1", "true"].includes(params.get(flag) ?? "")) args.push(`--${flag}`);
+          }
+          if (params.get("include")) args.push("--include", params.get("include")!);
+          const max = params.get("max");
+          if (max !== null) {
+            if (!/^\d+$/.test(max) || !Number.isSafeInteger(Number(max))) { res.statusCode = 400; return res.end("结果上限无效"); }
+            args.push("--max-results", max);
+          }
+          // -- 防止以连字符开头的查询被当成 CLI 参数。
+          args.push("--", params.get("q") ?? "");
+          execFile(exe, args, { maxBuffer: 64 << 20 }, (err, out, errOut) => {
+            res.statusCode = err ? 500 : 200;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.end(err ? errOut || String(err) : out);
+          });
         } else if (url.pathname === "/__vibec/blocks") {
           execFile(exe, ["-C", root, "blocks", url.searchParams.get("id") ?? "", "--json"], { maxBuffer: 64 << 20 }, (err, out, errOut) => {
             res.statusCode = err ? 500 : 200;
