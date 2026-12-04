@@ -1,0 +1,274 @@
+import { useEffect, useRef, useState } from "react";
+import { Compartment, EditorState, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
+import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
+import { bracketMatching, indentOnInput } from "@codemirror/language";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { search, searchKeymap, openSearchPanel, gotoLine } from "@codemirror/search";
+import { api, inTauri, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
+import { resolveName, type Index } from "./graph";
+import { cppExtensions } from "./codeTheme";
+
+export interface EditorProps {
+  rel: string;
+  line?: number;
+  jumpKey?: number;
+  project: ProjectView;
+  ix: Index;
+  version: number;
+  highlightRanges?: [number, number][];
+  onDirty: (rel: string, dirty: boolean) => void;
+  onOpenFile: (rel: string, line?: number) => void;
+  onOpenFn: (id: string) => void;
+  onLocate: (id: string) => void;
+}
+const setDecorations = StateEffect.define<DecorationSet>();
+const annotations = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update: (value, tr) => {
+    value = value.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setDecorations)) value = e.value;
+    return value;
+  },
+  provide: f => EditorView.decorations.from(f),
+});
+const setEmphasis = StateEffect.define<DecorationSet>();
+const emphasis = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update: (value, tr) => {
+    value = value.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setEmphasis)) value = e.value;
+    return value;
+  },
+  provide: f => EditorView.decorations.from(f),
+});
+const setReview = StateEffect.define<DecorationSet>();
+const review = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update: (value, tr) => { value = value.map(tr.changes); for (const e of tr.effects) if (e.is(setReview)) value = e.value; return value; },
+  provide: f => EditorView.decorations.from(f),
+});
+class Summary extends WidgetType {
+  constructor(readonly fn: Fn, readonly open: (id: string) => void) { super(); }
+  eq(other: Summary) { return this.fn === other.fn; }
+  toDOM() {
+    const button = document.createElement("button");
+    button.className = `ed-summary ${this.fn.status === "stale" ? "ed-stale" : ""}`;
+    button.textContent = `白话：${this.fn.annotation!.summary}${this.fn.status === "stale" ? " · 代码已改，说明待更新" : ""}`;
+    button.onclick = () => this.open(this.fn.id);
+    return button;
+  }
+  ignoreEvent() { return true; }
+}
+class GitMarker extends GutterMarker {
+  constructor(readonly kind: string) { super(); }
+  eq(other: GitMarker) { return this.kind === other.kind; }
+  toDOM() { const d = document.createElement("div"); d.className = `ed-git ed-git-${this.kind}`; d.title = this.kind === "added" ? "新增行" : this.kind === "modified" ? "修改行" : "删除位置"; return d; }
+}
+const setGit = StateEffect.define<ReturnType<typeof gitMarkers>>();
+function gitMarkers(state: EditorState, changes: LineChanges) {
+  const markers = new Map<number, GitMarker>();
+  for (const kind of ["added", "modified"] as const) for (const [a, b] of changes[kind]) {
+    for (let n = Math.max(1, a); n <= Math.min(b, state.doc.lines); n++) markers.set(state.doc.line(n).from, new GitMarker(kind));
+  }
+  for (const n of changes.deleted) markers.set(state.doc.line(Math.max(1, Math.min(n, state.doc.lines))).from, new GitMarker("deleted"));
+  return RangeSet.of([...markers].map(([pos, marker]) => marker.range(pos)), true);
+}
+const gitField = StateField.define({
+  create: (s) => gitMarkers(s, { added: [], modified: [], deleted: [] }),
+  update: (value, tr) => { value = value.map(tr.changes); for (const e of tr.effects) if (e.is(setGit)) value = e.value; return value; },
+});
+function wordAt(v: EditorView, pos: number) {
+  const w = v.state.wordAt(pos);
+  return w && /^[A-Za-z_][\w]*$/.test(v.state.sliceDoc(w.from, w.to)) ? { ...w, name: v.state.sliceDoc(w.from, w.to) } : null;
+}
+
+export default function Editor(props: EditorProps) {
+  const latest = useRef(props); latest.current = props;
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const baseline = useRef<FileMeta | null>(null);
+  const diskConflict = useRef<FileMeta | null>(null);
+  const dirty = useRef(false);
+  const busy = useRef(false);
+  const generation = useRef(0);
+  const crlf = useRef(false);
+  const bom = useRef(false);
+  const mapped = useRef<{ fn: Fn; from: number; to: number }[]>([]);
+  const writable = useRef(new Compartment());
+  const undoHistory = useRef(new Compartment());
+  const [ready, setReady] = useState(false);
+  const [isDirty, setDirty] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [error, setError] = useState("");
+  const [large, setLarge] = useState(false);
+  const [cursorFn, setCursorFn] = useState<string | null>(null);
+  const [candidates, setCandidates] = useState<{ list: Fn[]; x: number; y: number } | null>(null);
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const normalize = (text: string) => text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const markDirty = (value: boolean) => {
+    dirty.current = value; setDirty(value); latest.current.onDirty(latest.current.rel, value);
+  };
+  const currentFn = (v: EditorView) => {
+    const pos = v.state.selection.main.head;
+    return mapped.current.filter(f => pos >= f.from && pos <= f.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]?.fn;
+  };
+  const syncAnnotations = (v: EditorView) => {
+    mapped.current = latest.current.project.functions.filter(f => f.file === latest.current.rel).map(fn => ({ fn,
+      from: v.state.doc.line(Math.max(1, Math.min(fn.line, v.state.doc.lines))).from,
+      to: v.state.doc.line(Math.max(1, Math.min(fn.endLine, v.state.doc.lines))).to,
+    }));
+    const ranges: Range<Decoration>[] = [];
+    for (const f of mapped.current) if (f.fn.annotation) ranges.push(Decoration.widget({ widget: new Summary(f.fn, id => latest.current.onOpenFn(id)), block: true, side: -1 }).range(f.from));
+    v.dispatch({ effects: setDecorations.of(Decoration.set(ranges, true)) });
+    setCursorFn(currentFn(v)?.id ?? null);
+  };
+  const refreshGit = async () => {
+    try { const c = await api.fileLineChanges(latest.current.rel); const v = view.current; if (v) v.dispatch({ effects: setGit.of(gitMarkers(v.state, c)) }); }
+    catch (e) { if (view.current) setError(`行标记读取失败：${String(e)}`); }
+  };
+  const applyDisk = (meta: FileMeta) => {
+    const v = view.current;
+    if (!v) return;
+    baseline.current = meta; crlf.current = meta.text.includes("\r\n"); bom.current = meta.text.startsWith("\uFEFF");
+    const tooLarge = new TextEncoder().encode(meta.text).length > 2 * 1024 * 1024;
+    setLarge(tooLarge);
+    const scrollTop = v.scrollDOM.scrollTop, scrollLeft = v.scrollDOM.scrollLeft;
+    // 全文静默重载保留选区，清掉旧文档的撤销历史，避免撤销覆盖外部版本。
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: normalize(meta.text) }, selection: { anchor: Math.min(v.state.selection.main.anchor, normalize(meta.text).length), head: Math.min(v.state.selection.main.head, normalize(meta.text).length) }, effects: [undoHistory.current.reconfigure([]), writable.current.reconfigure([EditorState.readOnly.of(tooLarge), EditorView.editable.of(!tooLarge)])] });
+    v.dispatch({ effects: undoHistory.current.reconfigure(history()) });
+    v.scrollDOM.scrollTop = scrollTop; v.scrollDOM.scrollLeft = scrollLeft;
+    diskConflict.current = null; setConflict(false); markDirty(false); syncAnnotations(v);
+    if (!inTauri) window.dispatchEvent(new Event("vibec:editor-saved"));
+  };
+  const save = async () => {
+    const v = view.current, meta = baseline.current;
+    if (!v || !meta || v.state.readOnly || busy.current || !dirty.current) return;
+    if (diskConflict.current) { setConflict(true); return; }
+    busy.current = true; generation.current++;
+    const text = v.state.doc.toString();
+    try {
+      const content = (bom.current ? "\uFEFF" : "") + (crlf.current ? text.replace(/\n/g, "\r\n") : text);
+      const mtime = await api.writeFile(latest.current.rel, content, meta.mtime);
+      baseline.current = { text: content, mtime };
+      markDirty(v.state.doc.toString() !== text);
+      setError(""); await refreshGit();
+      if (!inTauri) window.dispatchEvent(new Event("vibec:editor-saved"));
+    } catch (e) {
+      if (String(e).includes("CONFLICT")) {
+        setConflict(true);
+        try { diskConflict.current = await api.readFileMeta(latest.current.rel); } catch (readError) { setError(String(readError)); }
+      } else setError(`保存失败：${String(e)}`);
+    } finally { busy.current = false; }
+  };
+  const chooseDefinition = (v: EditorView, pos: number) => {
+    const w = wordAt(v, pos); if (!w) return false;
+    const all = latest.current.ix.byName.get(w.name) ?? [];
+    const local = all.filter(f => f.file === latest.current.rel);
+    const list = (local.length ? local : all).map(fn => {
+      const tracked = mapped.current.find(f => f.fn.id === fn.id);
+      return fn.file === latest.current.rel && tracked ? { ...fn, line: v.state.doc.lineAt(tracked.from).number } : fn;
+    });
+    if (!list.length) { setError(`未找到项目内定义：${w.name}`); return true; }
+    if (list.length === 1) latest.current.onOpenFile(list[0].file, list[0].line);
+    else { const c = v.coordsAtPos(pos); if (c) setCandidates({ list, x: Math.min(c.left, window.innerWidth - 380), y: Math.min(c.bottom, window.innerHeight - 240) }); }
+    return true;
+  };
+  useEffect(() => {
+    let cancelled = false;
+    api.readFileMeta(props.rel).then(meta => {
+      if (cancelled || !host.current) return;
+      baseline.current = meta; crlf.current = meta.text.includes("\r\n"); bom.current = meta.text.startsWith("\uFEFF");
+      const tooLarge = new TextEncoder().encode(meta.text).length > 2 * 1024 * 1024; setLarge(tooLarge);
+      const v = new EditorView({ parent: host.current, state: EditorState.create({ doc: normalize(meta.text), extensions: [
+        ...cppExtensions(), annotations, emphasis, review, gitField,
+        EditorState.phrases.of({ "Find": "查找", "Replace": "替换", "next": "下一个", "previous": "上一个", "all": "全部", "match case": "区分大小写", "regexp": "正则表达式", "by word": "全字匹配", "replace": "替换", "replace all": "全部替换", "close": "关闭", "Go to line": "跳转到行", "go": "跳转", "current match": "当前匹配", "on line": "所在行", "replaced match on line $": "已替换第 $ 行的匹配", "replaced $ matches": "已替换 $ 处匹配" }),
+        gutter({ class: "ed-git-gutter", markers: v => v.state.field(gitField), initialSpacer: () => new GitMarker("spacer") }),
+        lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), drawSelection(), bracketMatching(), indentOnInput(), undoHistory.current.of(history()), search(),
+        writable.current.of([EditorState.readOnly.of(tooLarge), EditorView.editable.of(!tooLarge)]),
+        keymap.of([{ key: "Mod-s", run: () => { void save(); return true; } }, { key: "Mod-f", run: openSearchPanel }, { key: "Mod-g", run: gotoLine }, { key: "F12", run: v => chooseDefinition(v, v.state.selection.main.head) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        EditorView.domEventHandlers({
+          click: (e, v) => { if (!e.ctrlKey && !e.metaKey) return false; const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); if (p == null) return false; e.preventDefault(); return chooseDefinition(v, p); },
+          mousemove: (e, v) => {
+            const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); const w = p == null ? null : wordAt(v, p);
+            const yes = (e.ctrlKey || e.metaKey) && w && latest.current.ix.byName.has(w.name);
+            v.dispatch({ effects: setEmphasis.of(yes ? Decoration.set([Decoration.mark({ class: "ed-definition" }).range(w.from, w.to)]) : Decoration.none) }); return false;
+          },
+          mouseleave: (_e, v) => { v.dispatch({ effects: setEmphasis.of(Decoration.none) }); return false; },
+          keyup: (e, v) => { if (e.key === "Control" || e.key === "Meta") v.dispatch({ effects: setEmphasis.of(Decoration.none) }); return false; },
+        }),
+        hoverTooltip((v, pos) => {
+          const w = wordAt(v, pos); if (!w) return null;
+          const f = resolveName(latest.current.ix, w.name, latest.current.rel); if (!f?.annotation) return null;
+          return { pos: w.from, end: w.to, above: true, create: () => {
+            const dom = document.createElement("div"); dom.className = "ed-tooltip";
+            const h = document.createElement("strong"); h.textContent = f.annotation!.summary; dom.append(h);
+            if (f.status === "stale") { const stale = document.createElement("p"); stale.className = "ed-stale"; stale.textContent = "代码已改，说明待更新"; dom.append(stale); }
+            const ol = document.createElement("ol"); for (const step of f.annotation!.steps) { const li = document.createElement("li"); li.textContent = step; ol.append(li); } dom.append(ol);
+            if (f.annotation!.note) { const note = document.createElement("p"); note.textContent = f.annotation!.note; dom.append(note); } return { dom };
+          } };
+        }),
+        EditorView.updateListener.of(update => {
+          if (update.docChanged) {
+            mapped.current = mapped.current.map(f => ({ ...f, from: update.changes.mapPos(f.from, 1), to: update.changes.mapPos(f.to, 1) }));
+            markDirty(update.state.doc.toString() !== normalize(baseline.current?.text ?? ""));
+          }
+          if (update.docChanged || update.selectionSet) { setCursorFn(currentFn(update.view)?.id ?? null); setCandidates(null); }
+        }),
+      ] }) });
+      view.current = v; syncAnnotations(v); setReady(true); void refreshGit();
+    }).catch(e => { if (!cancelled) setError(`读取失败：${String(e)}`); });
+    return () => { cancelled = true; generation.current++; clearTimeout(jumpTimer.current); view.current?.destroy(); view.current = null; };
+    // 每个实例只对应一个文件；其他数据通过 latest 获取。
+  }, [props.rel]);
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    const check = async () => {
+      if (busy.current) return;
+      const stamp = generation.current;
+      try {
+        const meta = await api.readFileMeta(props.rel);
+        if (cancelled || busy.current || stamp !== generation.current || meta.mtime === baseline.current?.mtime) return;
+        if (dirty.current) { diskConflict.current = meta; setConflict(true); }
+        else applyDisk(meta);
+        void refreshGit();
+      } catch (e) { if (!cancelled) setError(`磁盘检查失败：${String(e)}`); }
+    };
+    void check(); void refreshGit();
+    // 浏览器预览没有 Tauri 监听，定时检查打开的文档。
+    const interval = window.setInterval(check, 2000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [props.version, ready, props.rel]);
+  useEffect(() => { const v = view.current; if (v && !dirty.current) syncAnnotations(v); }, [props.project, ready]);
+  const reviewKey = JSON.stringify(props.highlightRanges ?? []);
+  useEffect(() => {
+    const v = view.current; if (!v) return;
+    const ranges: Range<Decoration>[] = [];
+    const lines = new Set<number>();
+    for (const [a, b] of latest.current.highlightRanges ?? []) for (let n = Math.max(1, a); n <= Math.min(b, v.state.doc.lines); n++) lines.add(n);
+    for (const n of lines) ranges.push(Decoration.line({ class: "ed-review-line" }).range(v.state.doc.line(n).from));
+    v.dispatch({ effects: setReview.of(Decoration.set(ranges, true)) });
+  }, [reviewKey, ready, props.version]);
+  useEffect(() => {
+    const v = view.current; if (!ready || !v || props.line == null) return;
+    const line = v.state.doc.line(Math.max(1, Math.min(props.line, v.state.doc.lines)));
+    v.dispatch({ selection: { anchor: line.from }, effects: [EditorView.scrollIntoView(line.from, { y: "center" }), setEmphasis.of(Decoration.set([Decoration.line({ class: "ed-jump-line" }).range(line.from)]))] });
+    v.focus(); clearTimeout(jumpTimer.current);
+    jumpTimer.current = setTimeout(() => { if (view.current === v) v.dispatch({ effects: setEmphasis.of(Decoration.none) }); }, 1600);
+  }, [props.line, props.jumpKey, ready]);
+  useEffect(() => { if (!candidates) return; const dismiss = () => setCandidates(null); window.addEventListener("pointerdown", dismiss); window.addEventListener("keydown", dismiss); return () => { window.removeEventListener("pointerdown", dismiss); window.removeEventListener("keydown", dismiss); }; }, [candidates]);
+  const useDisk = async () => { try { const meta = await api.readFileMeta(props.rel); generation.current++; applyDisk(meta); await refreshGit(); } catch (e) { setError(String(e)); } };
+  const keepMine = async () => {
+    try { const meta = await api.readFileMeta(props.rel); generation.current++; baseline.current = meta; diskConflict.current = null; crlf.current = meta.text.includes("\r\n"); bom.current = meta.text.startsWith("\uFEFF"); setConflict(false); markDirty(view.current?.state.doc.toString() !== normalize(meta.text)); }
+    catch (e) { setError(String(e)); }
+  };
+  return <div className="ed-editor">
+    <div className="ed-toolbar"><span className="ed-path" title={props.rel}>{props.rel}{isDirty && " ●"}</span><button disabled={!cursorFn} onClick={() => cursorFn && props.onLocate(cursorFn)}>在画布上定位</button><button disabled={!cursorFn} onClick={() => cursorFn && props.onOpenFn(cursorFn)}>看逻辑</button><button disabled={!isDirty || large} onClick={() => void save()}>保存</button></div>
+    {conflict && <div className="ed-conflict">磁盘上的文件被修改了（可能是 AI 改的）<button onClick={() => void useDisk()}>用磁盘版本</button><button onClick={() => void keepMine()}>保留我的修改（下次保存会覆盖）</button></div>}
+    {large && <div className="ed-notice">文件超过 2MB，当前以只读方式打开。</div>}
+    {error && <div className="ed-error" role="alert" onClick={() => setError("")}>{error}</div>}
+    {!ready && !error && <div className="ed-notice">正在读取源码…</div>}
+    <div className="ed-host" ref={host} />
+    {candidates && <div className="ed-candidates" role="menu" style={{ left: candidates.x, top: candidates.y }} onPointerDown={e => e.stopPropagation()}>{candidates.list.map(f => <button key={f.id} role="menuitem" onClick={() => { props.onOpenFile(f.file, f.line); setCandidates(null); }}>{f.qual}<small>{f.file}:{f.line}</small></button>)}</div>}
+  </div>;
+}

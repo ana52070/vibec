@@ -4,6 +4,7 @@ import type { Index } from "./graph";
 import NoteBox from "./NoteBox";
 
 interface Props {
+  onOpenFile?: (rel: string, line: number) => void;
   onClose: () => void;
   fn: Fn;
   ix: Index;
@@ -45,7 +46,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
   );
 }
 
-export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote }: Props) {
+export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile }: Props) {
   const a = fn.annotation;
   const [label, cls] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
@@ -62,6 +63,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
           </span>
         </div>
         <div className="ins-actions">
+          {onOpenFile && <button onClick={() => onOpenFile(fn.file, fn.line)}>在编辑器中打开</button>}
           <button onClick={() => onFocus(fn.id)}>看逻辑</button>
           <button onClick={() => copy(fn.id)} title="复制函数 ID，可在 harness 里用 vibec show <ID>">
             复制 ID

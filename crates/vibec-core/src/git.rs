@@ -300,3 +300,73 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
     }
     Ok(Changes { target: target.to_string(), label, files: files.into_iter().map(|(_, f)| f).collect(), functions: out })
 }
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+    #[test]
+    fn 文件行改动区分替换新增删除及未跟踪() {
+        let root = std::env::temp_dir().join(format!("vibec-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        git(&root, &["init"]).unwrap();
+        std::fs::write(root.join("a.cpp"), "a\nb\nc\nd\ne\nf\ng\n").unwrap();
+        git(&root, &["add", "."]).unwrap();
+        git(&root, &["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "基线"]).unwrap();
+        std::fs::write(root.join("a.cpp"), "a\nB\nc\nnew\nd\ne\ng\n").unwrap();
+        let c = file_line_changes(&root, "a.cpp").unwrap();
+        assert_eq!(c.modified, vec![[2, 2]]);
+        assert_eq!(c.added, vec![[4, 4]]);
+        assert_eq!(c.deleted, vec![6]);
+        std::fs::write(root.join("new.cpp"), "x\ny\n").unwrap();
+        assert_eq!(file_line_changes(&root, "new.cpp").unwrap().added, vec![[1, 2]]);
+        assert!(file_line_changes(&root, "../outside").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn 非仓库返回空行标记() {
+        assert!(file_line_changes(&std::env::temp_dir(), "unused.cpp").unwrap().added.is_empty());
+    }
+}
+
+/// 当前文件相对 HEAD 的工作区行改动，区间使用从 1 开始的闭区间。
+#[derive(Debug, Serialize, Default)]
+pub struct LineChanges {
+    pub added: Vec<[u32; 2]>,
+    pub modified: Vec<[u32; 2]>,
+    pub deleted: Vec<u32>,
+}
+
+pub fn file_line_changes(root: &Path, rel: &str) -> Result<LineChanges> {
+    if Path::new(rel).is_absolute() || Path::new(rel).components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        bail!("路径越界");
+    }
+    let mut result = LineChanges::default();
+    if git(root, &["rev-parse", "--is-inside-work-tree"]).is_err() { return Ok(result); }
+    if let Ok(p) = root.join(rel).canonicalize() {
+        if !p.starts_with(root.canonicalize()?) { bail!("路径越界"); }
+    }
+    let tracked = git(root, &["ls-files", "--error-unmatch", "--", rel]).is_ok();
+    let head = git(root, &["rev-parse", "--verify", "HEAD"]).is_ok();
+    if !tracked || !head {
+        let text = std::fs::read_to_string(root.join(rel))?;
+        let n = text.lines().count() as u32;
+        if n > 0 { result.added.push([1, n]); }
+        return Ok(result);
+    }
+    let patch = String::from_utf8_lossy(&git(root, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", "HEAD", "--", rel])?).into_owned();
+    for hunk in patch.lines().filter(|l| l.starts_with("@@ ")) {
+        let mut fields = hunk.split_whitespace();
+        fields.next();
+        let parse = |s: &str| -> Result<(u32, u32)> {
+            let mut p = s[1..].split(',');
+            Ok((p.next().unwrap().parse()?, p.next().unwrap_or("1").parse()?))
+        };
+        let (_, old) = parse(fields.next().unwrap())?;
+        let (start, new) = parse(fields.next().unwrap())?;
+        let shared = old.min(new);
+        if shared > 0 { result.modified.push([start, start + shared - 1]); }
+        if new > shared { result.added.push([start + shared, start + new - 1]); }
+        if old > shared { result.deleted.push(start.saturating_add(shared).saturating_sub(if new > 0 { 1 } else { 0 }).max(1)); }
+    }
+    Ok(result)
+}

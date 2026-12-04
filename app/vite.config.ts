@@ -34,6 +34,49 @@ function vibecWeb(): Plugin {
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
           });
+        } else if (url.pathname === "/__vibec/file-meta" || url.pathname === "/__vibec/write") {
+          // realpath 同时拦住上级路径、相邻前缀目录与工程外符号链接。
+          const checked = (rel: string) => {
+            if (path.isAbsolute(rel) || rel.includes("\\")) throw new Error("路径越界");
+            const base = fs.realpathSync(root);
+            const f = fs.realpathSync(path.resolve(base, rel));
+            const relative = path.relative(base, f);
+            if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("路径越界");
+            if (!fs.statSync(f).isFile()) throw new Error("目标不是文件");
+            return f;
+          };
+          const fail = (e: unknown) => { res.statusCode = String(e).includes("CONFLICT") ? 409 : 400; res.end(String(e).includes("CONFLICT") ? "CONFLICT" : String(e)); };
+          if (url.pathname.endsWith("file-meta")) {
+            try {
+              const f = checked(url.searchParams.get("rel") ?? "");
+              res.setHeader("content-type", "application/json; charset=utf-8");
+              const mtime = Math.floor(fs.statSync(f).mtimeMs);
+              const text = fs.readFileSync(f, "utf8");
+              if (Math.floor(fs.statSync(f).mtimeMs) !== mtime) throw new Error("文件正在变化，请重试");
+              res.end(JSON.stringify({ text, mtime }));
+            } catch (e) { fail(e); }
+          } else if (req.method !== "POST") { res.statusCode = 405; res.end("需要 POST"); }
+          else {
+            let body = "";
+            req.on("data", (c) => { body += c; });
+            req.on("end", () => {
+              try {
+                const { rel, content, expectedMtime } = JSON.parse(body);
+                if (typeof rel !== "string" || typeof content !== "string" || (expectedMtime != null && (!Number.isSafeInteger(expectedMtime) || expectedMtime < 0))) throw new Error("参数无效");
+                const f = checked(rel);
+                if (expectedMtime != null && expectedMtime !== Math.floor(fs.statSync(f).mtimeMs)) throw new Error("CONFLICT");
+                fs.writeFileSync(f, content, "utf8");
+                res.setHeader("content-type", "application/json");
+                res.end(JSON.stringify(Math.floor(fs.statSync(f).mtimeMs)));
+              } catch (e) { fail(e); }
+            });
+          }
+        } else if (url.pathname === "/__vibec/file-changes") {
+          execFile(exe, ["-C", root, "file-changes", url.searchParams.get("rel") ?? ""], { maxBuffer: 64 << 20 }, (err, out, errOut) => {
+            res.statusCode = err ? 400 : 200;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.end(err ? errOut || String(err) : out);
+          });
         } else if (url.pathname === "/__vibec/file") {
           const rel = url.searchParams.get("rel") ?? "";
           const p = path.resolve(root, rel);

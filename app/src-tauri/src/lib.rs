@@ -309,6 +309,39 @@ async fn read_file(window: WebviewWindow, st: State<'_, AppState>, rel: String) 
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+// 编辑 IO 校验真实路径，避免符号链接穿透工程边界。
+fn editor_path(root: &std::path::Path, rel: &str) -> R<PathBuf> {
+    let base = root.canonicalize().map_err(err)?;
+    if std::path::Path::new(rel).is_absolute() { return Err("路径越界".into()); }
+    let p = base.join(rel).canonicalize().map_err(err)?;
+    if !p.starts_with(&base) || !p.is_file() { return Err("路径越界".into()); }
+    Ok(p)
+}
+fn file_mtime(p: &std::path::Path) -> R<u64> {
+    Ok(std::fs::metadata(p).map_err(err)?.modified().map_err(err)?.duration_since(std::time::UNIX_EPOCH).map_err(err)?.as_millis() as u64)
+}
+#[derive(serde::Serialize)]
+struct FileMeta { text: String, mtime: u64 }
+#[tauri::command]
+async fn read_file_meta(window: WebviewWindow, st: State<'_, AppState>, rel: String) -> R<FileMeta> {
+    let p = editor_path(&root_of(&st, &window)?, &rel)?;
+    let mtime = file_mtime(&p)?;
+    let text = std::fs::read_to_string(&p).map_err(err)?;
+    if file_mtime(&p)? != mtime { return Err("文件正在变化，请重试".into()); }
+    Ok(FileMeta { text, mtime })
+}
+#[tauri::command]
+async fn write_file(window: WebviewWindow, st: State<'_, AppState>, rel: String, content: String, expected_mtime: Option<u64>) -> R<u64> {
+    let p = editor_path(&root_of(&st, &window)?, &rel)?;
+    if let Some(expected) = expected_mtime { if file_mtime(&p)? != expected { return Err("CONFLICT".into()); } }
+    std::fs::write(&p, content).map_err(err)?;
+    file_mtime(&p)
+}
+#[tauri::command]
+async fn file_line_changes(window: WebviewWindow, st: State<'_, AppState>, rel: String) -> R<vibec_core::git::LineChanges> {
+    vibec_core::git::file_line_changes(&root_of(&st, &window)?, &rel).map_err(err)
+}
+
 #[tauri::command]
 async fn function_blocks(window: WebviewWindow, st: State<'_, AppState>, id: String) -> R<Vec<vibec_core::blocks::Block>> {
     let root = root_of(&st, &window)?;
@@ -448,6 +481,9 @@ pub fn run() {
             open_project,
             reload,
             read_file,
+            read_file_meta,
+            write_file,
+            file_line_changes,
             function_blocks,
             save_layout,
             save_notes,

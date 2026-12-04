@@ -205,6 +205,7 @@ function Blocks({ fn, c }: { fn: Fn; c: Ctx }) {
 }
 
 interface Props {
+  onOpenFile?: (rel: string, line: number) => void;
   fn: Fn;
   ix: Index;
   version: number;
@@ -215,7 +216,7 @@ interface Props {
   changedLines?: (id: string) => [number, number][];
 }
 
-export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover, changedLines }: Props) {
+export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover, changedLines, onOpenFile }: Props) {
   const a = fn.annotation;
   const c: Ctx = { ix, fn, depth: 0, onOpen, onHover, version, changedLines };
   const starters = (ix.inc.get(fn.id) ?? []).filter((e) => e.kind === "spawn" || e.kind === "flow");
@@ -225,6 +226,7 @@ export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHov
     <div className="oview">
       <div className="ohead">
         <div className="ohead-m">
+          {onOpenFile && <button className="ed-source" onClick={() => onOpenFile(fn.file, fn.line)}>打开源码</button>}
           {fn.file}:{fn.line}
           {fn.threadEntry && <span className="ptag">线程入口</span>}
           {fn.status === "stale" && <span className="ptag red">代码已变 · 说明待重读</span>}

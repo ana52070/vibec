@@ -19,6 +19,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// 文件工作区行标记（JSON 输出）
+    FileChanges { rel: String },
     /// 工程概览：模块、线程、说明覆盖率
     Map {
         #[arg(long)]
@@ -98,6 +100,7 @@ fn tag(s: Status) -> &'static str {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::FileChanges { rel } => println!("{}", serde_json::to_string(&vibec_core::git::file_line_changes(&cli.dir, &rel)?)?),
         Cmd::Init { include } => {
             let p = Project::open(&cli.dir)?;
             let mut c = p.config.clone();

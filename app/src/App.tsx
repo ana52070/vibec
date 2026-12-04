@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, inTauri, launcher, shortName, type ChangedFn, type Changes, type GitInfo, type ProjectView, type Sticky } from "./api";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
+import Editor from "./Editor";
+import EditorTabs from "./EditorTabs";
 import DiffView from "./DiffView";
 import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
@@ -34,6 +36,21 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const ix = useMemo(() => (project ? buildIndex(project) : null), [project]);
+  const [tabs, setTabs] = useState<{ rel: string; dirty: boolean; line?: number; jumpKey: number }[]>([]);
+  const [activeTab, setActiveTab] = useState("canvas");
+  const [closing, setClosing] = useState<string | null>(null);
+  const openFile = useCallback((rel: string, line?: number) => {
+    setTabs(ts => ts.some(t => t.rel === rel) ? ts.map(t => t.rel === rel ? { ...t, line, jumpKey: t.jumpKey + 1 } : t) : [...ts, { rel, dirty: false, line, jumpKey: 0 }]);
+    setActiveTab(rel);
+  }, []);
+  const onDirty = useCallback((rel: string, dirty: boolean) => setTabs(ts => ts.map(t => t.rel === rel && t.dirty !== dirty ? { ...t, dirty } : t)), []);
+  const closeFile = (rel: string, discard = false) => {
+    if (!discard && tabs.find(t => t.rel === rel)?.dirty) { setClosing(rel); return; }
+    setTabs(ts => ts.filter(t => t.rel !== rel));
+    setActiveTab(key => key === rel ? "canvas" : key); setClosing(null);
+  };
+  const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); };
+
 
   // 用户层：备注和便签（只由用户写，存在 .vibec/layout.json）
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -166,6 +183,14 @@ export default function App() {
     };
   }, [refreshLive]);
 
+  // 浏览器预览保存后也刷新工程，使画布说明状态与源码保持一致。
+  useEffect(() => {
+    if (inTauri) return;
+    const saved = () => { api.reload().then(p => { setProject(p); setVersion(v => v + 1); refreshLive(); }).catch(e => setError(String(e))); };
+    window.addEventListener("vibec:editor-saved", saved);
+    return () => window.removeEventListener("vibec:editor-saved", saved);
+  }, [refreshLive]);
+
   // harness 在外面提交了：回到窗口时刷新
   useEffect(() => {
     if (!project) return;
@@ -193,6 +218,7 @@ export default function App() {
   };
 
   const openBlocks = (id: string) => {
+    setActiveTab("canvas");
     if (mode.mode === "blocks") setHistory((h) => [...h, mode.id]);
     else setHistory([]);
     setMode({ mode: "blocks", id });
@@ -289,7 +315,7 @@ export default function App() {
           )}
         </div>
       );
-    if (sel && ix) return <Inspector key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
+    if (sel && ix) return <Inspector onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
     if (selVar && project && ix) return <VarInspector project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
   };
@@ -411,6 +437,9 @@ export default function App() {
             <Sidebar project={project} current={mode.mode === "blocks" ? mode.id : null} selected={selected} onFn={openBlocks} />
           </section>
           <section className="center">
+            <EditorTabs tabs={tabs} active={activeTab} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"} onActivate={setActiveTab} onClose={closeFile} />
+            {closing && <div className="ed-conflict" role="alertdialog" aria-label="关闭未保存文件"><span>{closing} 有未保存修改，是否放弃并关闭？</span><button onClick={() => closeFile(closing, true)}>放弃修改并关闭</button><button onClick={() => setClosing(null)}>继续编辑</button></div>}
+            <div className="ed-surface" style={{ display: activeTab === "canvas" ? undefined : "none" }}>
             {mode.mode === "zones" ? (
               <LaneCanvas
                 project={project}
@@ -426,10 +455,13 @@ export default function App() {
                   if (id) (setRail("info"), setRightOpen(true));
                 }}
                 onOpen={openBlocks}
+                onOpenFile={openFile}
               />
             ) : (
-              cur && <BlockView key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
+              cur && <BlockView onOpenFile={openFile} key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
             )}
+            </div>
+            {tabs.map(t => <div className="ed-surface" key={t.rel} style={{ display: activeTab === t.rel ? undefined : "none" }}><Editor rel={t.rel} line={t.line} jumpKey={t.jumpKey} project={project} ix={ix} version={version} highlightRanges={changes?.functions.filter(f => f.file === t.rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []} onDirty={onDirty} onOpenFile={openFile} onOpenFn={openBlocks} onLocate={locate} /></div>)}
           </section>
           <section className="pane-right">
             <div className="pane-right-wrap" key={rail}>
