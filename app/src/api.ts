@@ -88,6 +88,8 @@ export interface ProjectView {
   flows: GEdge[];
   threadMap: ThreadMap;
   stats: { files: number; total: number; fresh: number; stale: number; missing: number };
+  /** 打开时 .vibec/SKILL.md 的同步结果：created / updated / same */
+  skill?: string;
   layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; reviewed?: Record<string, string> };
 }
 
@@ -213,9 +215,6 @@ export interface ScanResult {
 export interface Tools {
   cliOnPath: boolean;
   cliDir: string | null;
-  skillPath: string;
-  skillInstalled: boolean;
-  skillCurrent: boolean;
 }
 
 /** 启动器只在桌面版里有；浏览器预览时给一份示例数据，方便调样式 */
@@ -229,7 +228,6 @@ export const launcher = inTauri
       openWindow: (path: string) => invoke<void>("open_project_window", { path }),
       show: () => invoke<void>("open_launcher"),
       tools: () => invoke<Tools>("tools_status"),
-      installSkill: () => invoke<string>("install_skill"),
       installCli: () => invoke<string>("install_cli"),
     }
   : {
@@ -244,8 +242,7 @@ export const launcher = inTauri
       init: async (_p: string, _i: string[]) => {},
       openWindow: async (_p: string) => {},
       show: async () => {},
-      tools: async (): Promise<Tools> => ({ cliOnPath: false, cliDir: "C:/Program Files/vibec", skillPath: "C:/Users/me/.claude/skills/vibec/SKILL.md", skillInstalled: true, skillCurrent: false }),
-      installSkill: async () => "",
+      tools: async (): Promise<Tools> => ({ cliOnPath: false, cliDir: "C:/Program Files/vibec", }),
       installCli: async () => "",
     };
 

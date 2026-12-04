@@ -43,9 +43,7 @@ harness 写代码 ──► vibec 打开同一目录 ──► 你读画布 / �
 1. 运行 `target/release/bundle/nsis/vibec_x.y.z_x64-setup.exe` 安装（只装到当前用户，不需要管理员）。
 2. 打开 vibec，先出现**启动器**：左边“打开工程文件夹…”，右边是最近的工程（显示线程数、函数数、说明覆盖率）。
 3. 第一次打开某个文件夹会先**初始化**：勾选要分析的子目录（第三方库、构建输出默认不勾），生成 `.vibec/`。
-4. 启动器左下角“接入 AI”：
-   - **Claude Code skill → 安装**：写到 `~/.claude/skills/vibec/SKILL.md`。
-   - **vibec 命令行 → 加入 PATH**：把安装目录（里面自带 `vibec.exe`）加进当前用户的 PATH，重开终端 / harness 后生效。
+4. 初始化（以及之后每次打开）时，vibec 会把给 AI 的规则放进工程的 `.vibec/SKILL.md`，软件升级后自动更新，不用单独安装 skill。启动器左下角只剩“vibec 命令行 → 加入 PATH”（把自带的 `vibec.exe` 加进当前用户的 PATH，重开终端 / harness 后生效）。
 5. 新工程没有说明时，工程窗口顶部会出现提示条，点“复制提示词”发给 harness，AI 写完画布会自动刷新。
 6. 每个工程一个窗口；顶栏“切换工程”回到启动器；关掉最后一个工程窗口也会回到启动器。
 
@@ -63,7 +61,7 @@ VIBEC_ROOT=/path/to/project npm run dev   # http://localhost:1420/#fn=Class::met
 
 ## 接入 harness
 
-Claude Code：在启动器里一键安装 skill，然后在 harness 里说“更新画布”。其他 harness：把 `skills/vibec/SKILL.md` 的内容贴进它的系统提示或 AGENTS.md。
+点状态栏的“复制给 AI 的提示词”，发给任意 harness。提示词里带着 `.vibec/SKILL.md` 的路径，AI 先读规则再干活。命令行用户也可以 `vibec init`，同样会写入 `.vibec/SKILL.md`。
 
 CLI 命令一览：
 

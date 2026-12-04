@@ -81,7 +81,7 @@ function InitPanel({ scan, onCancel, onDone }: { scan: ScanResult; onCancel: () 
     <div className="lp">
       <div className="lp-h">初始化工程</div>
       <div className="lp-p">{scan.path}</div>
-      <p className="lp-t">vibec 会在这个文件夹里建一个 <code>.vibec/</code>，用来放 AI 写的白话说明、你的备注和画布布局。不会改动源码。选择要分析的目录：</p>
+      <p className="lp-t">vibec 会在这个文件夹里建一个 <code>.vibec/</code>，用来放给 AI 的规则（SKILL.md）、AI 写的白话说明、你的备注和画布布局。不会改动源码。选择要分析的目录：</p>
       <div className="lp-dirs">
         {scan.dirs.length === 0 && <div className="dim">这个文件夹里没有找到 C/C++ 源码</div>}
         {scan.dirs.map((d) => (
@@ -124,13 +124,7 @@ function ToolsBox() {
   return (
     <div className="lt">
       <div className="lt-h">接入 AI（harness）</div>
-      <div className="lt-r">
-        <i className={t.skillCurrent ? "ok" : t.skillInstalled ? "warn" : ""} />
-        <span>Claude Code skill</span>
-        <button onClick={() => run(launcher.installSkill, "skill 已写入 " + t.skillPath)} title={t.skillPath}>
-          {t.skillCurrent ? "重新安装" : t.skillInstalled ? "更新" : "安装"}
-        </button>
-      </div>
+      <div className="lt-m">skill 会自动放进每个工程的 .vibec/SKILL.md，不用单独安装。</div>
       <div className="lt-r">
         <i className={t.cliOnPath ? "ok" : ""} />
         <span>vibec 命令行</span>

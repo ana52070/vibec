@@ -148,6 +148,27 @@ pub fn save_layout(root: &Path, l: &Layout) -> Result<()> {
     write_json(&dir(root).join("layout.json"), l)
 }
 
+/// 随 vibec 发布的 skill：初始化 / 打开工程时放进 .vibec/SKILL.md，harness 按提示词里的路径读取
+pub const SKILL_MD: &str = include_str!("../../../skills/vibec/SKILL.md");
+
+/// 确保工程里的 .vibec/SKILL.md 是当前版本。返回 "created" / "updated" / "same"
+pub fn ensure_skill(root: &Path) -> Result<&'static str> {
+    let p = dir(root).join("SKILL.md");
+    let want = SKILL_MD.replace("
+", "
+");
+    let status = match std::fs::read_to_string(&p) {
+        Ok(cur) if cur.replace("
+", "
+") == want => return Ok("same"),
+        Ok(_) => "updated",
+        Err(_) => "created",
+    };
+    std::fs::create_dir_all(dir(root))?;
+    std::fs::write(&p, want)?;
+    Ok(status)
+}
+
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }

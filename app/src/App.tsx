@@ -16,7 +16,7 @@ import { buildLanes } from "./lanes";
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
 const harnessPrompt = (root: string) =>
-  `请用 vibec skill 更新这个工程的画布说明。工程目录：${root}
+  `请先完整阅读 ${root}/.vibec/SKILL.md（vibec 的工作规则），然后按它更新这个工程的画布说明。工程目录：${root}
 先运行 vibec -C "${root}" stale -l 30，按 skill 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。`;
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
@@ -112,6 +112,10 @@ export default function App() {
         setNotes(p.layout.notes ?? {});
         setStickies(p.layout.stickies ?? []);
         setReviewed(p.layout.reviewed ?? {});
+        if (p.skill === "created" || p.skill === "updated") {
+          setFlash(p.skill === "created" ? "已在 .vibec/SKILL.md 放好 AI 规则" : "已把 .vibec/SKILL.md 更新到最新版");
+          window.setTimeout(() => setFlash(null), 4000);
+        }
         setHistory([]);
         loadInfo();
         // 深链接：#fn=<函数 ID 或限定名> 直接打开函数逻辑
@@ -471,6 +475,9 @@ export default function App() {
             已说明 {s.fresh}
           </span>
           {s.stale > 0 && <span className="sb-i red">待重读 {s.stale}</span>}
+          <span className="sb-i link" onClick={copyPrompt} title="复制一段提示词给 harness：读 .vibec/SKILL.md，补写 / 更新白话说明">
+            {copied ? "已复制 ✓" : "复制给 AI 的提示词"}
+          </span>
           {flash && <span className="sb-i flash">{flash}</span>}
           <span className="sb-hint">{mode.mode === "zones" ? "单击看详情 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</span>
         </footer>

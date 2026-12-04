@@ -105,7 +105,8 @@ fn run() -> Result<()> {
                 c.include = include;
             }
             vibec_core::store::save_config(&p.root, &c)?;
-            println!("已写入 {}", p.root.join(".vibec/config.json").display());
+            vibec_core::store::ensure_skill(&p.root)?;
+            println!("已写入 {} 和 .vibec/SKILL.md", p.root.join(".vibec/config.json").display());
         }
         Cmd::Map { json } => {
             let p = Project::open(&cli.dir)?;

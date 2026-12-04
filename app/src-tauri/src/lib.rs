@@ -1,4 +1,4 @@
-//! Tauri 后端：启动器（最近工程 / 初始化工程 / 安装 CLI 和 skill）+ 每个工程一个窗口。
+//! Tauri 后端：启动器（最近工程 / 初始化工程 / 安装 CLI）+ 每个工程一个窗口。
 //! 只读原则：工程里只会写 .vibec/config.json（初始化时）和 .vibec/layout.json（布局、备注）。
 
 use notify::{RecursiveMode, Watcher};
@@ -11,7 +11,6 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, Webvi
 use vibec_core::{Project, ProjectView, store};
 
 const LAUNCHER: &str = "launcher";
-const SKILL_MD: &str = include_str!("../../../skills/vibec/SKILL.md");
 
 struct Opened {
     root: PathBuf,
@@ -174,7 +173,9 @@ async fn init_project(path: String, include: Vec<String>) -> R<()> {
     let mut c = store::load_config(&root).unwrap_or_default();
     // 空 = 扫描全部（排除第三方/构建目录）；否则只扫描勾选的子目录
     c.include = include.into_iter().filter(|i| i != ".").collect();
-    store::save_config(&root, &c).map_err(err)
+    store::save_config(&root, &c).map_err(err)?;
+    store::ensure_skill(&root).map_err(err)?;
+    Ok(())
 }
 
 // ---------- 窗口 ----------
@@ -281,7 +282,9 @@ fn watch(app: AppHandle, label: String, root: PathBuf, exclude: Vec<String>) -> 
 #[tauri::command]
 async fn open_project(app: AppHandle, window: WebviewWindow, st: State<'_, AppState>, path: String) -> R<ProjectView> {
     let p = Project::open(canon(&path)?).map_err(err)?;
-    let view = p.view();
+    let mut view = p.view();
+    // 工程里的 skill 跟着软件版本走：缺了补上，旧了覆盖
+    view.skill = store::ensure_skill(&p.root).unwrap_or("same").to_string();
     let label = window.label().to_string();
     let w = watch(app.clone(), label.clone(), p.root.clone(), p.config.exclude.clone());
     st.projects.lock().unwrap().insert(label, Opened { root: p.root.clone(), _watcher: w });
@@ -358,7 +361,7 @@ async fn save_reviewed(window: WebviewWindow, st: State<'_, AppState>, reviewed:
     store::save_layout(&root, &l).map_err(err)
 }
 
-// ---------- 安装 CLI / skill ----------
+// ---------- 安装 CLI ----------
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -367,15 +370,6 @@ struct Tools {
     cli_on_path: bool,
     /// 随软件一起安装的 vibec.exe 所在目录
     cli_dir: Option<String>,
-    skill_path: String,
-    skill_installed: bool,
-    /// 已安装的 skill 和软件自带的版本一致
-    skill_current: bool,
-}
-
-fn skill_path() -> PathBuf {
-    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
-    PathBuf::from(home).join(".claude").join("skills").join("vibec").join("SKILL.md")
 }
 
 fn cli_dir() -> Option<PathBuf> {
@@ -390,24 +384,10 @@ fn on_path() -> bool {
 
 #[tauri::command]
 async fn tools_status() -> Tools {
-    let sp = skill_path();
-    let cur = std::fs::read_to_string(&sp).ok();
     Tools {
         cli_on_path: on_path(),
         cli_dir: cli_dir().map(|d| d.to_string_lossy().to_string()),
-        skill_installed: cur.is_some(),
-        skill_current: cur.as_deref().map(|s| s.replace("\r\n", "\n") == SKILL_MD.replace("\r\n", "\n")).unwrap_or(false),
-        skill_path: sp.to_string_lossy().to_string(),
     }
-}
-
-/// 把 skill 写到 ~/.claude/skills/vibec/SKILL.md（Claude Code 的用户级 skill 目录）
-#[tauri::command]
-async fn install_skill() -> R<String> {
-    let p = skill_path();
-    std::fs::create_dir_all(p.parent().unwrap()).map_err(err)?;
-    std::fs::write(&p, SKILL_MD).map_err(err)?;
-    Ok(p.to_string_lossy().to_string())
 }
 
 /// 把自带 vibec.exe 的目录加进“用户”PATH（只改当前用户，不需要管理员）
@@ -475,7 +455,6 @@ pub fn run() {
             git_changes,
             save_reviewed,
             tools_status,
-            install_skill,
             install_cli
         ])
         .run(tauri::generate_context!())
