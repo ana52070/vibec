@@ -28,6 +28,12 @@ function vibecWeb(): Plugin {
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
           });
+        } else if (url.pathname === "/__vibec/blocks") {
+          execFile(exe, ["-C", root, "blocks", url.searchParams.get("id") ?? "", "--json"], { maxBuffer: 64 << 20 }, (err, out, errOut) => {
+            res.statusCode = err ? 500 : 200;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.end(err ? errOut || String(err) : out);
+          });
         } else if (url.pathname === "/__vibec/file") {
           const rel = url.searchParams.get("rel") ?? "";
           const p = path.resolve(root, rel);

@@ -2,18 +2,23 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, inTauri, shortName, type ProjectView } from "./api";
-import Canvas from "./Canvas";
-import Inspector from "./Inspector";
+import BlockView from "./BlockView";
+import CodePane from "./CodePane";
+import Inspector, { VarInspector } from "./Inspector";
 import Sidebar from "./Sidebar";
-import { buildIndex, type ViewSpec } from "./views";
+import ZoneCanvas from "./ZoneCanvas";
+import { buildIndex } from "./zones";
 
 const LAST = "vibec.lastProject";
 
+type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
+
 export default function App() {
   const [project, setProject] = useState<ProjectView | null>(null);
-  const [spec, setSpec] = useState<ViewSpec>({ mode: "threads" });
+  const [mode, setMode] = useState<Mode>({ mode: "zones" });
+  const [history, setHistory] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [depth, setDepth] = useState(2);
+  const [focus, setFocus] = useState<{ file: string; from: number; to: number } | null>(null);
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,17 +31,13 @@ export default function App() {
     try {
       const p = await api.open(path);
       setProject(p);
-      // 深链接：#fn=<函数 ID 或限定名>
+      setHistory([]);
+      // 深链接：#fn=<函数 ID 或限定名> 直接打开积木视图
       const want = decodeURIComponent(location.hash.match(/^#fn=(.+)$/)?.[1] ?? "");
       const hit = want ? p.functions.find((f) => f.id === want || f.qual === want) : undefined;
-      if (hit) {
-        setSpec({ mode: "call", focus: hit.id, depth: 2 });
-        setSelected(hit.id);
-      } else {
-        setSpec({ mode: "threads" });
-        setSelected(null);
-      }
-      localStorage.setItem(LAST, path);
+      setMode(hit ? { mode: "blocks", id: hit.id } : { mode: "zones" });
+      setSelected(hit?.id ?? null);
+      if (inTauri) localStorage.setItem(LAST, path);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -78,12 +79,11 @@ export default function App() {
     };
   }, []);
 
-  // 当前视图里的函数被删了就退回线程地图
+  // 函数被删了就退回画布
   useEffect(() => {
     if (!ix) return;
-    if (spec.mode === "call" && !ix.byId.has(spec.focus)) setSpec({ mode: "threads" });
-    if (selected && !ix.byId.has(selected)) setSelected(null);
-  }, [ix, spec, selected]);
+    if (mode.mode === "blocks" && !ix.byId.has(mode.id)) setMode({ mode: "zones" });
+  }, [ix, mode]);
 
   const pick = async () => {
     if (!inTauri) return openPath("web");
@@ -91,14 +91,30 @@ export default function App() {
     if (typeof dir === "string") openPath(dir);
   };
 
-  const focus = (id: string) => {
+  const openBlocks = (id: string) => {
+    if (mode.mode === "blocks") setHistory((h) => [...h, mode.id]);
+    else setHistory([]);
+    setMode({ mode: "blocks", id });
     setSelected(id);
-    setSpec({ mode: "call", focus: id, depth });
+    setFocus(null);
+  };
+  const back = () => {
+    const prev = history[history.length - 1];
+    if (prev) {
+      setHistory((h) => h.slice(0, -1));
+      setMode({ mode: "blocks", id: prev });
+      setSelected(prev);
+    } else {
+      setMode({ mode: "zones" });
+    }
+    setFocus(null);
   };
 
-  const sel = selected && ix ? ix.byId.get(selected) : undefined;
-  const focusFn = spec.mode === "call" && ix ? ix.byId.get(spec.focus) : undefined;
   const s = project?.stats;
+  const cur = mode.mode === "blocks" && ix ? ix.byId.get(mode.id) : undefined;
+  const sel = selected && ix ? ix.byId.get(selected) : undefined;
+  const selVar = selected && project && !sel ? selected : null;
+  const showRight = mode.mode === "blocks" ? !!cur : !!(sel || selVar);
 
   return (
     <div className="app">
@@ -124,9 +140,6 @@ export default function App() {
             <div className={s.stale ? "hot" : ""}>
               <b>{s.stale}</b>待重读
             </div>
-            <div>
-              <b>{s.missing}</b>缺说明
-            </div>
             <div className="cov" title="说明覆盖率">
               <i style={{ width: `${(100 * s.fresh) / Math.max(1, s.total)}%` }} />
               <i className="cov-stale" style={{ width: `${(100 * s.stale) / Math.max(1, s.total)}%` }} />
@@ -142,64 +155,61 @@ export default function App() {
       )}
 
       {project && ix ? (
-        <div className={`main ${sel ? "has-sel" : "no-sel"}`}>
-          <Sidebar
-            project={project}
-            spec={spec}
-            selected={selected}
-            onFile={(file) => setSpec({ mode: "file", file })}
-            onFn={(id) => focus(id)}
-          />
+        <div className={`main ${showRight ? "has-sel" : "no-sel"}`}>
+          <Sidebar project={project} current={mode.mode === "blocks" ? mode.id : null} selected={selected} onFn={openBlocks} />
           <section className="center">
             <div className="tabs">
-              <button className={spec.mode === "threads" ? "on" : ""} onClick={() => setSpec({ mode: "threads" })}>
-                <span className="tab-n">L0</span>线程地图
+              <button className={mode.mode === "zones" ? "on" : ""} onClick={() => (setMode({ mode: "zones" }), setHistory([]))}>
+                模块画布
               </button>
-              <button className={spec.mode === "call" ? "on" : ""} disabled={!selected && spec.mode !== "call"} onClick={() => selected && focus(selected)}>
-                <span className="tab-n">L1</span>调用视图{focusFn ? ` · ${shortName(focusFn)}` : ""}
-              </button>
-              <button className={spec.mode === "file" ? "on" : ""} disabled={spec.mode !== "file"}>
-                <span className="tab-n">F</span>文件视图{spec.mode === "file" ? ` · ${spec.file.split("/").pop()}` : ""}
-              </button>
-              {spec.mode === "call" && (
-                <div className="depth">
-                  展开深度
-                  {[1, 2, 3].map((d) => (
-                    <button
-                      key={d}
-                      className={depth === d ? "on" : ""}
-                      onClick={() => {
-                        setDepth(d);
-                        setSpec({ ...spec, depth: d });
-                      }}
-                    >
-                      {d}
+              {cur && (
+                <>
+                  <span className="crumb-sep">›</span>
+                  {history.length > 0 && (
+                    <button className="crumb-back" onClick={back} title="返回上一个函数">
+                      ← {shortName(ix.byId.get(history[history.length - 1])!)}
                     </button>
-                  ))}
-                </div>
+                  )}
+                  <button className="on">积木 · {shortName(cur)}</button>
+                </>
               )}
-              <div className="hint">单击看代码 · 双击展开 · 拖动会记住位置</div>
+              <div className="hint">{mode.mode === "zones" ? "单击看说明 · 双击进入积木 · 拖动会记住位置" : "悬停看对应代码 · 单击函数芯片就地展开 · 双击进入"}</div>
               {flash && <div className="flash">{flash}</div>}
             </div>
             <div className="canvas">
-              <Canvas project={project} ix={ix} spec={spec} selected={selected} onSelect={setSelected} onFocus={focus} />
+              {mode.mode === "zones" ? (
+                <ZoneCanvas project={project} ix={ix} selected={selected} onSelect={setSelected} onOpen={openBlocks} />
+              ) : (
+                cur && <BlockView key={cur.id} fn={cur} ix={ix} version={version} onOpen={openBlocks} onHover={setFocus} />
+              )}
             </div>
           </section>
           <section className="pane-right">
-            {sel ? (
-              <Inspector onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} onSelect={setSelected} onFocus={focus} />
-            ) : (
-              <div className="empty-right">
-                <div className="big">代码视角</div>
-                <p>点击画布上的任意卡片，这里显示它的白话说明、调用关系和源码。</p>
+            {mode.mode === "blocks" && cur ? (
+              <div className="inspector">
+                <div className="code-h">
+                  <span className="mono">
+                    {(focus?.file ?? cur.file)}
+                    {focus ? ` : ${focus.from}–${focus.to}` : ` : ${cur.line}–${cur.endLine}`}
+                  </span>
+                </div>
+                {focus && focus.file !== cur.file ? (
+                  <CodePane file={focus.file} from={focus.from} to={focus.to} focus={focus} version={version} />
+                ) : (
+                  <CodePane file={cur.file} from={cur.line} to={cur.endLine} focus={focus} version={version} />
+                )}
               </div>
-            )}
+            ) : sel ? (
+              <Inspector onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} onSelect={setSelected} onFocus={openBlocks} />
+            ) : selVar ? (
+              <VarInspector project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />
+            ) : null}
           </section>
         </div>
       ) : (
         <div className="welcome">
           <div className="big">vibec</div>
-          <p>画布视角 ⇄ 代码视角。打开 harness 正在写的同一个工程目录。</p>
+          <p>模块画布 ⇄ 函数积木 ⇄ 源码。打开 harness 正在写的同一个工程目录。</p>
           <button onClick={pick}>打开工程</button>
         </div>
       )}

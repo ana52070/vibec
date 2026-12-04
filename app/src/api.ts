@@ -10,6 +10,8 @@ export interface Annotation {
   steps: string[];
   note?: string;
   updated: number;
+  /** 积木块标签：相对函数首行的行偏移 → 白话 */
+  blocks?: Record<string, string>;
 }
 
 export interface Fn {
@@ -26,6 +28,8 @@ export interface Fn {
   isLoop: boolean;
   threadEntry: boolean;
   fields: string[];
+  globals: string[];
+  writes: string[];
   status: Status;
   annotation: Annotation | null;
 }
@@ -45,6 +49,27 @@ export interface ClassInfo {
   fields: { name: string; ty: string; sync: boolean }[];
 }
 
+export interface Global {
+  name: string;
+  ty: string;
+  file: string;
+  line: number;
+  isConst: boolean;
+}
+
+export type BlockKind = "stmt" | "call" | "if" | "loop" | "switch" | "return" | "jump";
+export interface Block {
+  kind: BlockKind;
+  line: number;
+  endLine: number;
+  code: string;
+  cond?: string;
+  calls?: string[];
+  merged?: number;
+  branches?: { label: string; blocks: Block[] }[];
+  body?: Block[];
+}
+
 export interface ThreadMap {
   roots: string[];
   spawners: string[];
@@ -58,6 +83,7 @@ export interface ProjectView {
   files: string[];
   functions: Fn[];
   classes: ClassInfo[];
+  globals: Global[];
   edges: GEdge[];
   flows: GEdge[];
   threadMap: ThreadMap;
@@ -76,6 +102,11 @@ const web = {
   },
   reload: () => web.open(""),
   readFile: async (rel: string) => (await fetch(`/__vibec/file?rel=${encodeURIComponent(rel)}`)).text(),
+  blocks: async (id: string) => {
+    const r = await fetch(`/__vibec/blocks?id=${encodeURIComponent(id)}`);
+    if (!r.ok) throw new Error(await r.text());
+    return (await r.json()) as Block[];
+  },
   saveLayout: async (view: string, positions: Record<string, [number, number]>) => {
     await fetch("/__vibec/layout", { method: "POST", body: JSON.stringify({ view, positions }) });
   },
@@ -86,6 +117,7 @@ export const api = inTauri
       open: (path: string) => invoke<ProjectView>("open_project", { path }),
       reload: () => invoke<ProjectView>("reload"),
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
+      blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),
       saveLayout: (view: string, positions: Record<string, [number, number]>) => invoke<void>("save_layout", { view, positions }),
     }
   : web;

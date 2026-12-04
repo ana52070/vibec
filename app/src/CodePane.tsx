@@ -1,14 +1,17 @@
 import { cpp } from "@codemirror/lang-cpp";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 
 interface Props {
   file: string;
+  /** 函数范围（浅黄） */
   from: number;
   to: number;
+  /** 积木悬停的子范围（深一点的高亮，并滚动过去） */
+  focus?: { from: number; to: number } | null;
   /** 工程刷新计数，变了就重读文件 */
   version: number;
 }
@@ -17,12 +20,26 @@ const theme = EditorView.theme({
   "&": { fontSize: "12.5px", height: "100%" },
   ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.55" },
   ".cm-gutters": { background: "#fff", borderRight: "1px solid #e5e5e5", color: "#aaa" },
-  ".cm-fn-range": { background: "#fff7e0" },
+  ".cm-fn-range": { background: "#fffaeb" },
   ".cm-fn-first": { boxShadow: "inset 3px 0 0 #d62828" },
+  ".cm-focus": { background: "#ffe7a3 !important", boxShadow: "inset 3px 0 0 #111" },
 });
 
-export default function CodePane({ file, from, to, version }: Props) {
+function decorations(state: EditorState, from: number, to: number, focus?: { from: number; to: number } | null) {
+  const b = new RangeSetBuilder<Decoration>();
+  const n = state.doc.lines;
+  for (let i = Math.max(1, from); i <= Math.min(to, n); i++) {
+    const inFocus = focus && i >= focus.from && i <= focus.to;
+    const cls = ["cm-fn-range", i === from ? "cm-fn-first" : "", inFocus ? "cm-focus" : ""].join(" ");
+    b.add(state.doc.line(i).from, state.doc.line(i).from, Decoration.line({ class: cls }));
+  }
+  return EditorView.decorations.of(b.finish());
+}
+
+export default function CodePane({ file, from, to, focus, version }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const deco = useRef(new Compartment());
   const [text, setText] = useState<string | null>(null);
 
   useEffect(() => {
@@ -36,15 +53,11 @@ export default function CodePane({ file, from, to, version }: Props) {
     };
   }, [file, version]);
 
+  // 文本变了才重建编辑器
   useEffect(() => {
     if (text == null || !host.current) return;
     const state = EditorState.create({ doc: text });
-    const b = new RangeSetBuilder<Decoration>();
-    const last = Math.min(to, state.doc.lines);
-    for (let i = Math.max(1, from); i <= last; i++) {
-      b.add(state.doc.line(i).from, state.doc.line(i).from, Decoration.line({ class: i === from ? "cm-fn-range cm-fn-first" : "cm-fn-range" }));
-    }
-    const view = new EditorView({
+    const v = new EditorView({
       parent: host.current,
       state: EditorState.create({
         doc: text,
@@ -54,16 +67,29 @@ export default function CodePane({ file, from, to, version }: Props) {
           syntaxHighlighting(defaultHighlightStyle),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
-          EditorView.decorations.of(b.finish()),
+          deco.current.of(decorations(state, from, to, null)),
           theme,
         ],
       }),
     });
-    if (from <= state.doc.lines) {
-      view.dispatch({ effects: EditorView.scrollIntoView(state.doc.line(Math.max(1, from)).from, { y: "start", yMargin: 24 }) });
-    }
-    return () => view.destroy();
-  }, [text, from, to]);
+    view.current = v;
+    return () => {
+      v.destroy();
+      view.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+
+  // 范围变化：只更新装饰并滚动
+  useEffect(() => {
+    const v = view.current;
+    if (!v) return;
+    const target = focus ?? { from, to };
+    const line = Math.min(Math.max(1, target.from), v.state.doc.lines);
+    v.dispatch({
+      effects: [deco.current.reconfigure(decorations(v.state, from, to, focus)), EditorView.scrollIntoView(v.state.doc.line(line).from, { y: focus ? "center" : "start", yMargin: 24 })],
+    });
+  }, [from, to, focus?.from, focus?.to, text]);
 
   return <div className="code-host" ref={host} />;
 }

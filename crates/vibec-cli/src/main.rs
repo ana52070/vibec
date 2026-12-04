@@ -48,6 +48,12 @@ enum Cmd {
         #[arg(short, long)]
         file: Option<PathBuf>,
     },
+    /// 函数体积木（判断/循环/调用块），给块写白话标签时用
+    Blocks {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// 删除已不存在函数的说明
     Prune,
     /// 生成 .vibec/config.json（include/exclude）
@@ -208,6 +214,31 @@ fn run() -> Result<()> {
             if !errs.is_empty() {
                 std::process::exit(2);
             }
+        }
+        Cmd::Blocks { id, json } => {
+            let p = Project::open(&cli.dir)?;
+            let f = p.find(&id)?;
+            let bs = p.blocks(f)?;
+            if json {
+                println!("{}", serde_json::to_string(&bs)?);
+                return Ok(());
+            }
+            println!("{}  ({}:{}-{})", f.id, f.file, f.line, f.end_line);
+            fn pr(bs: &[vibec_core::blocks::Block], depth: usize) {
+                for b in bs {
+                    let pad = "  ".repeat(depth);
+                    let kind = format!("{:?}", b.kind).to_lowercase();
+                    let calls = if b.calls.is_empty() { String::new() } else { format!("  → {}", b.calls.join(", ")) };
+                    let merged = if b.merged > 1 { format!(" (+{} 行)", b.merged - 1) } else { String::new() };
+                    println!("{:>5} {pad}[{kind}] {}{merged}{calls}", b.line, b.code);
+                    for br in &b.branches {
+                        println!("      {pad}  ── {}", br.label);
+                        pr(&br.blocks, depth + 2);
+                    }
+                    pr(&b.body, depth + 1);
+                }
+            }
+            pr(&bs, 0);
         }
         Cmd::Prune => {
             let mut p = Project::open(&cli.dir)?;

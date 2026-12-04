@@ -1,6 +1,6 @@
-import { shortName, type Fn, type GEdge } from "./api";
+import { shortName, type Fn, type GEdge, type ProjectView } from "./api";
 import CodePane from "./CodePane";
-import type { Index } from "./views";
+import type { Index } from "./zones";
 
 interface Props {
   onClose: () => void;
@@ -59,7 +59,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus 
           </span>
         </div>
         <div className="ins-actions">
-          <button onClick={() => onFocus(fn.id)}>展开调用视图</button>
+          <button onClick={() => onFocus(fn.id)}>进入积木视图</button>
           <button onClick={() => copy(fn.id)} title="复制函数 ID，可在 harness 里用 vibec show <ID>">
             复制 ID
           </button>
@@ -95,6 +95,53 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus 
         )}
       </div>
       <CodePane file={fn.file} from={fn.line} to={fn.endLine} version={version} />
+    </div>
+  );
+}
+
+/** 共享变量胶囊：谁写、谁读、定义在哪 */
+export function VarInspector({ project, ix, varKey, version, onClose, onSelect }: { project: ProjectView; ix: Index; varKey: string; version: number; onClose: () => void; onSelect: (id: string) => void }) {
+  const isGlobal = varKey.startsWith("g:");
+  const name = isGlobal ? varKey.slice(2) : varKey.slice(2).split("::").pop()!;
+  const cls = isGlobal ? null : varKey.slice(2).split("::")[0];
+  const g = isGlobal ? project.globals.find((x) => x.name === name) : undefined;
+  const c = cls ? project.classes.find((x) => x.name === cls) : undefined;
+  const ty = g?.ty ?? c?.fields.find((f) => f.name === name)?.ty ?? "";
+  const users = project.functions.filter((f) => (isGlobal ? f.globals.includes(name) : f.class === cls && f.fields.includes(name)));
+  const writers = users.filter((f) => f.writes.includes(name));
+  const readers = users.filter((f) => !f.writes.includes(name));
+  const row = (f: Fn) => (
+    <div key={f.id} className="row" onClick={() => onSelect(f.id)}>
+      <i className={`dot dot-${f.status}`} />
+      <span className="fn-name">{shortName(f)}</span>
+      <span className="dim small">{f.file.split("/").pop()}</span>
+    </div>
+  );
+  const threadsOf = (f: Fn) => Object.entries(project.threadMap.groups).filter(([, ids]) => ids.includes(f.id)).map(([r]) => ix.byId.get(r)?.name).filter(Boolean);
+  const threadSet = new Set(users.flatMap(threadsOf));
+  return (
+    <div className="inspector">
+      <div className="ins-top">
+        <button className="ins-close" onClick={onClose} title="关闭">×</button>
+        <div className="ins-class">{isGlobal ? "全局变量" : `${cls} 的成员`}</div>
+        <div className="ins-name">{name}</div>
+        <div className="ins-meta">
+          <span className="mono dim">{ty}</span>
+        </div>
+        {threadSet.size > 1 && <div className="zcard-w">⚠ 被 {threadSet.size} 个线程使用（{[...threadSet].join("、")}），读写要注意加锁</div>}
+        <div className="ins-grid">
+          <div className="ins-links">
+            <div className="ins-h">谁写它 {writers.length}</div>
+            {writers.map(row)}
+          </div>
+          <div className="ins-links">
+            <div className="ins-h">谁读它 {readers.length}</div>
+            {readers.map(row)}
+          </div>
+        </div>
+      </div>
+      {g && <CodePane file={g.file} from={g.line} to={g.line} version={version} />}
+      {!g && c && <CodePane file={c.file} from={c.line} to={c.line} version={version} />}
     </div>
   );
 }

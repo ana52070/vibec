@@ -1,20 +1,27 @@
 import { useMemo, useState } from "react";
 import { shortName, type Fn, type ProjectView, type Status } from "./api";
-import type { ViewSpec } from "./views";
 
 interface Props {
   project: ProjectView;
-  spec: ViewSpec;
+  /** 积木视图里正在看的函数 */
+  current: string | null;
   selected: string | null;
-  onFile: (file: string) => void;
   onFn: (id: string) => void;
 }
 
 const Dot = ({ s }: { s: Status }) => <i className={`dot dot-${s}`} title={{ fresh: "说明最新", stale: "代码已变，说明待更新", missing: "尚无说明" }[s]} />;
 
-export default function Sidebar({ project, spec, selected, onFile, onFn }: Props) {
+export default function Sidebar({ project, current, selected, onFn }: Props) {
   const [q, setQ] = useState("");
   const [onlyTodo, setOnlyTodo] = useState(false);
+  const [openFiles, setOpenFiles] = useState<Set<string>>(new Set());
+  const toggleFile = (f: string) =>
+    setOpenFiles((s) => {
+      const n = new Set(s);
+      if (n.has(f)) n.delete(f);
+      else n.add(f);
+      return n;
+    });
 
   const byFile = useMemo(() => {
     const m = new Map<string, Fn[]>();
@@ -40,12 +47,13 @@ export default function Sidebar({ project, spec, selected, onFile, onFn }: Props
       .slice(0, 200);
   }, [q, project]);
 
-  const curFile = spec.mode === "file" ? spec.file : selected ? project.functions.find((f) => f.id === selected)?.file : undefined;
+  const focusId = current ?? selected;
+  const curFile = focusId ? project.functions.find((f) => f.id === focusId)?.file : undefined;
   const threads = project.threadMap.roots.map((id) => project.functions.find((f) => f.id === id)!).filter(Boolean);
   const todoCount = (fs: Fn[]) => fs.filter((f) => f.status !== "fresh").length;
 
   const fnRow = (f: Fn, withFile = false) => (
-    <div key={f.id} className={`row fn-row ${selected === f.id ? "active" : ""}`} onClick={() => onFn(f.id)} title={f.signature}>
+    <div key={f.id} className={`row fn-row ${focusId === f.id ? "active" : ""}`} onClick={() => onFn(f.id)} title={f.signature}>
       <Dot s={f.status} />
       <span className="fn-name">{f.class && !withFile ? "" : f.class ? f.class + "::" : ""}{shortName(f)}</span>
       {withFile && <span className="dim small">{f.file.split("/").pop()}</span>}
@@ -76,12 +84,12 @@ export default function Sidebar({ project, spec, selected, onFile, onFn }: Props
                 <div className="mod-h">{mod}</div>
                 {files.map((file) => {
                   const fs = byFile.get(file)!;
-                  const open = file === curFile;
+                  const open = file === curFile || openFiles.has(file);
                   const todo = todoCount(fs);
                   if (onlyTodo && todo === 0) return null;
                   return (
                     <div key={file}>
-                      <div className={`row file-row ${spec.mode === "file" && spec.file === file ? "active" : ""}`} onClick={() => onFile(file)}>
+                      <div className={`row file-row ${open ? "open" : ""}`} onClick={() => toggleFile(file)}>
                         <span>{file.split("/").pop()}</span>
                         <span className="dim small">{todo > 0 ? `${todo}/${fs.length}` : fs.length}</span>
                       </div>

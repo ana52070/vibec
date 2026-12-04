@@ -33,6 +33,9 @@ pub struct Function {
     /// 用到的全局变量（C 程序里线程之间多靠它交换数据）
     #[serde(default)]
     pub globals: Vec<String>,
+    /// 写入的全局变量/成员（其余用到的视为只读）
+    #[serde(default)]
+    pub writes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

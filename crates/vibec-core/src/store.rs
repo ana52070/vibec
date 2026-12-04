@@ -51,6 +51,9 @@ pub struct Annotation {
     /// unix 秒
     #[serde(default)]
     pub updated: u64,
+    /// 积木块的白话标签：相对函数首行的行偏移 → 标签
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocks: BTreeMap<u32, String>,
 }
 
 /// AI 推断的跨函数数据流（解析拿不到的：队列、回调、共享缓存…）

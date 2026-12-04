@@ -91,6 +91,14 @@ async fn read_file(st: State<'_, AppState>, rel: String) -> R<String> {
 }
 
 #[tauri::command]
+async fn function_blocks(st: State<'_, AppState>, id: String) -> R<Vec<vibec_core::blocks::Block>> {
+    let root = current_root(&st)?;
+    let p = Project::open(&root).map_err(err)?;
+    let f = p.find(&id).map_err(err)?;
+    p.blocks(f).map_err(err)
+}
+
+#[tauri::command]
 async fn save_layout(st: State<'_, AppState>, view: String, positions: std::collections::BTreeMap<String, [f64; 2]>) -> R<()> {
     let root = current_root(&st)?;
     let mut l = store::load_layout(&root).unwrap_or_default();
@@ -107,7 +115,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![open_project, reload, read_file, save_layout])
+        .invoke_handler(tauri::generate_handler![open_project, reload, read_file, save_layout, function_blocks])
         .run(tauri::generate_context!())
         .expect("启动 vibec 失败");
 }

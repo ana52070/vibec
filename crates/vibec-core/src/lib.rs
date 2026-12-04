@@ -5,6 +5,7 @@
 //! - 语义层：AI 写的白话说明，按函数体哈希判断过期（`store::Annotations`）
 //! - 布局层：用户拖拽的位置（`store::Layout`）
 
+pub mod blocks;
 pub mod cpp;
 pub mod model;
 pub mod store;
@@ -186,12 +187,38 @@ impl Project {
                 }
             };
             if a.summary.trim().is_empty() {
-                errs.push(format!("{}：summary 不能为空", f.id));
+                // 只补块标签：合并进已有且未过期的说明
+                match self.ann.functions.get_mut(&f.id) {
+                    Some(old) if !a.blocks.is_empty() && old.hash == f.hash => {
+                        for (ln, label) in a.blocks {
+                            if ln >= f.line && ln <= f.end_line && !label.trim().is_empty() {
+                                old.blocks.insert(ln - f.line, label.trim().to_string());
+                            } else {
+                                errs.push(format!("{}：块标签行号 {ln} 不在函数范围 {}-{} 内", f.id, f.line, f.end_line));
+                            }
+                        }
+                        old.updated = now();
+                        n += 1;
+                    }
+                    Some(_) if !a.blocks.is_empty() => errs.push(format!("{}：说明已过期，请连同 summary 一起重写", f.id)),
+                    _ => errs.push(format!("{}：summary 不能为空", f.id)),
+                }
                 continue;
             }
             self.ann.functions.insert(
                 f.id.clone(),
-                Annotation { hash: f.hash.clone(), summary: a.summary.trim().to_string(), steps: a.steps, note: a.note.unwrap_or_default(), updated: now() },
+                {
+                    // 块标签：输入是绝对行号，存成相对函数首行的偏移
+                    let mut blocks = std::collections::BTreeMap::new();
+                    for (ln, label) in a.blocks {
+                        if ln >= f.line && ln <= f.end_line && !label.trim().is_empty() {
+                            blocks.insert(ln - f.line, label.trim().to_string());
+                        } else {
+                            errs.push(format!("{}：块标签行号 {ln} 不在函数范围 {}-{} 内", f.id, f.line, f.end_line));
+                        }
+                    }
+                    Annotation { hash: f.hash.clone(), summary: a.summary.trim().to_string(), steps: a.steps, note: a.note.unwrap_or_default(), updated: now(), blocks }
+                },
             );
             n += 1;
         }
@@ -214,6 +241,13 @@ impl Project {
             save_annotations(&self.root, &self.ann)?;
         }
         Ok((n, errs))
+    }
+
+    /// 函数体积木
+    pub fn blocks(&self, f: &Function) -> Result<Vec<blocks::Block>> {
+        let s = std::fs::read(self.root.join(&f.file))?;
+        let s = String::from_utf8_lossy(&s);
+        blocks::function_blocks(&s, f).ok_or_else(|| anyhow::anyhow!("无法解析 {} 的函数体", f.id))
     }
 
     /// 删除已不存在的函数的说明
@@ -296,6 +330,9 @@ pub struct AnnotateItem {
     pub steps: Vec<String>,
     #[serde(default)]
     pub note: Option<String>,
+    /// 积木块标签：绝对行号 → 白话
+    #[serde(default)]
+    pub blocks: std::collections::BTreeMap<u32, String>,
 }
 
 #[derive(Debug, Serialize, Default)]

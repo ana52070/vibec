@@ -68,6 +68,30 @@ fn fn_ref_arg(a: Node, src: &[u8]) -> Option<String> {
     }
 }
 
+const MUTATING: &[&str] = &[
+    "push", "push_back", "push_front", "emplace", "emplace_back", "pop", "pop_front", "pop_back", "clear", "insert",
+    "erase", "reset", "store", "exchange", "fetch_add", "fetch_sub", "swap", "assign", "resize", "set",
+];
+
+/// 表达式写到的“根变量”：`a.b[i]` → a，`this->x_` → x_，`p->q` → p
+fn root_var(n: Node, src: &[u8]) -> Option<String> {
+    match n.kind() {
+        "identifier" | "field_identifier" => Some(text(n, src).to_string()),
+        "field_expression" => {
+            let a = n.child_by_field_name("argument")?;
+            if text(a, src) == "this" {
+                return n.child_by_field_name("field").map(|f| text(f, src).to_string());
+            }
+            root_var(a, src)
+        }
+        "subscript_expression" | "pointer_expression" | "parenthesized_expression" | "cast_expression" => {
+            let a = n.child_by_field_name("argument").or_else(|| n.child_by_field_name("value")).or_else(|| named_children(n).into_iter().last())?;
+            root_var(a, src)
+        }
+        _ => None,
+    }
+}
+
 /// 单片机中断入口：`USART1_IRQHandler`、`SysTick_Handler`…
 pub fn is_isr_name(name: &str) -> bool {
     name.ends_with("_IRQHandler") || name.ends_with("IRQHandler") || matches!(name, "SysTick_Handler" | "HardFault_Handler" | "PendSV_Handler")
@@ -333,6 +357,8 @@ struct Owner {
 }
 
 struct BodyState {
+    /// 被写入的变量根名（赋值左边、++/--、&x 传址、x.push() 等）
+    writes: HashSet<String>,
     hasher: Sha256,
     calls: Vec<RawCall>,
     is_loop: bool,
@@ -345,7 +371,7 @@ struct BodyState {
 
 impl BodyState {
     fn new(locals: HashMap<String, String>, owner: Owner) -> Self {
-        Self { hasher: Sha256::new(), calls: vec![], is_loop: false, idents: HashSet::new(), locals, owner, subs: vec![] }
+        Self { writes: HashSet::new(), hasher: Sha256::new(), calls: vec![], is_loop: false, idents: HashSet::new(), locals, owner, subs: vec![] }
     }
     fn finish(self, name: String, signature: String, n: Node) -> RawFn {
         let hash = self.hasher.finalize();
@@ -367,6 +393,7 @@ impl BodyState {
                 thread_entry: false,
                 fields: self.idents.into_iter().collect(), // 稍后与类成员/全局变量求交集
                 globals: vec![],
+                writes: self.writes.into_iter().collect(), // 稍后与全局/成员求交集
             },
             calls: self.calls,
             locals: self.locals,
@@ -424,6 +451,21 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
             if let Some(f) = n.child_by_field_name("function") {
                 if let Some(mut c) = raw_call(f, src) {
                     // C 风格起线程/任务：函数名作为参数传入，如 pthread_create(&t, NULL, worker, arg)
+                    // &x 传址给函数：视为可能被写；x.push(...) 这类修改型方法：视为写
+                    if let Some(args) = n.child_by_field_name("arguments") {
+                        for a in named_children(args) {
+                            if a.kind() == "pointer_expression" && text(a, src).starts_with('&') {
+                                if let Some(r) = a.child_by_field_name("argument").and_then(|x| root_var(x, src)) {
+                                    st.writes.insert(r);
+                                }
+                            }
+                        }
+                    }
+                    if f.kind() == "field_expression" && MUTATING.contains(&c.name.as_str()) {
+                        if let Some(r) = f.child_by_field_name("argument").and_then(|x| root_var(x, src)) {
+                            st.writes.insert(r);
+                        }
+                    }
                     if C_SPAWN_APIS.contains(&c.name.as_str()) {
                         if let Some(args) = n.child_by_field_name("arguments") {
                             for a in named_children(args) {
@@ -486,6 +528,20 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
                 let t = collapse_ws(text(n, src));
                 if t.starts_with("for (;;)") || t.starts_with("for(;;)") || t.starts_with("for ( ; ; )") {
                     st.is_loop = true;
+                }
+            }
+        }
+        "assignment_expression" => {
+            if let Some(l) = n.child_by_field_name("left") {
+                if let Some(r) = root_var(l, src) {
+                    st.writes.insert(r);
+                }
+            }
+        }
+        "update_expression" => {
+            if let Some(a) = n.child_by_field_name("argument") {
+                if let Some(r) = root_var(a, src) {
+                    st.writes.insert(r);
                 }
             }
         }
@@ -631,6 +687,17 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
         };
         fields.sort();
         f.func.fields = fields;
+        // 写入：只保留全局变量和本类成员
+        let mut ws: Vec<String> = f
+            .func
+            .writes
+            .iter()
+            .filter(|x| (f.func.globals.contains(x) || f.func.fields.contains(x)) && !(f.locals.contains_key(*x) && !f.func.fields.contains(x)))
+            .cloned()
+            .collect();
+        ws.sort();
+        ws.dedup();
+        f.func.writes = ws;
     }
 
     let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
