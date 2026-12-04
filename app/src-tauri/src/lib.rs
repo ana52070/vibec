@@ -12,6 +12,13 @@ use vibec_core::{Project, ProjectView, store};
 
 const LAUNCHER: &str = "launcher";
 
+#[tauri::command]
+async fn search_text(window: WebviewWindow, st: State<'_, AppState>, q: vibec_core::search::SearchQuery) -> R<vibec_core::search::SearchResult> {
+    let root = root_of(&st, &window)?;
+    vibec_core::search::compile_query(&q).map_err(err)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::search::search(&root, &q)).await.map_err(err)
+}
+
 struct Opened {
     root: PathBuf,
     _watcher: Option<notify::RecommendedWatcher>,
@@ -438,6 +445,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            search_text,
             recent_list,
             recent_remove,
             project_brief,

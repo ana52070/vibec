@@ -143,6 +143,26 @@ export interface Changes {
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
 
+export interface SearchQuery {
+  query: string;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  regex?: boolean;
+  include?: string | null;
+  maxResults?: number;
+  includeExcluded?: boolean;
+}
+export interface Hit {
+  line: number;
+  col: number;
+  len: number;
+  text: string;
+  /** 截取内容在原行中的字符偏移。 */
+  textStart: number;
+}
+export interface FileHits { rel: string; hits: Hit[] }
+export interface SearchResult { files: FileHits[]; total: number; truncated: boolean }
+
 const getJson = async (u: string) => {
   const r = await fetch(u);
   if (!r.ok) throw new Error(await r.text());
@@ -151,6 +171,16 @@ const getJson = async (u: string) => {
 
 /** 浏览器预览模式（仅 vite dev）：通过中间件调用 CLI，见 vite.config.ts */
 const web = {
+  searchText: async (q: SearchQuery): Promise<SearchResult> => {
+    const params = new URLSearchParams({ q: q.query });
+    if (q.caseSensitive) params.set("case", "1");
+    if (q.wholeWord) params.set("word", "1");
+    if (q.regex) params.set("regex", "1");
+    if (q.include) params.set("include", q.include);
+    if (q.includeExcluded) params.set("all", "1");
+    if (q.maxResults !== undefined) params.set("max", String(q.maxResults));
+    return getJson(`/__vibec/grep?${params}`) as Promise<SearchResult>;
+  },
   open: async (_path: string) => {
     const r = await fetch("/__vibec/view");
     if (!r.ok) throw new Error(await r.text());
@@ -178,6 +208,7 @@ const web = {
 
 export const api = inTauri
   ? {
+      searchText: (q: SearchQuery) => invoke<SearchResult>("search_text", { q }),
       open: (path: string) => invoke<ProjectView>("open_project", { path }),
       reload: () => invoke<ProjectView>("reload"),
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
