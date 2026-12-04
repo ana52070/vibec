@@ -10,6 +10,8 @@ import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
 import LaneCanvas from "./LaneCanvas";
 import Explorer from "./Explorer";
+import { QuickOpen, useQuickOpenHotkey } from "./QuickOpen";
+import { SearchPanel } from "./SearchPanel";
 import { Resizer, useSidebarResize } from "./Resizer";
 import TitleBar, { Icon } from "./TitleBar";
 import { buildIndex } from "./graph";
@@ -53,6 +55,28 @@ export default function App() {
   };
   const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); };
 
+  // 左栏：资源管理器 / 搜索；Ctrl+P 快速打开；Ctrl+Shift+F 全工程搜索
+  const [leftTab, setLeftTab] = useState<"explorer" | "search">("explorer");
+  const [searchKey, setSearchKey] = useState(0);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [files, setFiles] = useState<string[]>([]);
+  useQuickOpenHotkey(setQuickOpen);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setLeftOpen(true);
+        setLeftTab("search");
+        setSearchKey((k) => k + 1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (quickOpen) api.listFiles().then(setFiles, () => {});
+  }, [quickOpen]);
+
 
   // 用户层：备注和便签（只由用户写，存在 .vibec/layout.json）
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -72,7 +96,7 @@ export default function App() {
   // 面板
   const [leftOpen, setLeftOpen] = useState(() => window.innerWidth > 1100);
   const [rail, setRail] = useState<Rail>("info");
-  const [rightOpen, setRightOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(false);
   const [infoTab, setInfoTab] = useState<"info" | "diff">("info");
 
   // ---------- git ----------
@@ -436,19 +460,28 @@ export default function App() {
       {project && ix ? (
         <div style={resize.style} className={`body ${leftOpen ? "l-on" : "l-off"} ${rightOpen ? "r-on" : "r-off"} ${resize.className}`}>
           <section className="pane-left">
-            <Explorer key={project.root} project={project} version={version} currentFile={sel?.file ?? cur?.file ?? null} selectedFn={selected}
-              onOpenFile={(rel, line) => {
-                const functions = project.functions.filter((f) => f.file === rel).sort((a, b) => a.line - b.line);
-                const fn = (line === undefined ? undefined : functions.find((f) => f.line <= line && f.endLine >= line)) ?? functions[0];
-                if (fn) {
-                  setMode({ mode: "zones" });
-                  setSelected(fn.id);
-                  setPicked(null);
-                  setRail("info");
-                  setInfoTab("info");
-                  setRightOpen(true);
-                }
-              }} onOpenFn={openBlocks} />
+            <div className="ptabs">
+              <button className={leftTab === "explorer" ? "on" : ""} onClick={() => setLeftTab("explorer")}>
+                资源管理器
+              </button>
+              <button className={leftTab === "search" ? "on" : ""} onClick={() => (setLeftTab("search"), setSearchKey((k) => k + 1))} title="Ctrl+Shift+F">
+                搜索
+              </button>
+            </div>
+            <div className="left-body" style={{ display: leftTab === "explorer" ? undefined : "none" }}>
+              <Explorer
+                key={project.root}
+                project={project}
+                version={version}
+                currentFile={activeTab !== "canvas" ? activeTab : sel?.file ?? cur?.file ?? null}
+                selectedFn={selected}
+                onOpenFile={openFile}
+                onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))}
+              />
+            </div>
+            <div className="left-body" style={{ display: leftTab === "search" ? undefined : "none" }}>
+              <SearchPanel project={project} autoFocusKey={searchKey} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
+            </div>
           </section>
           <Resizer {...resize.props("left")} />
           <section className="center">
@@ -505,6 +538,9 @@ export default function App() {
         </div>
       )}
 
+      {project && (
+        <QuickOpen open={quickOpen} onClose={() => setQuickOpen(false)} files={files} project={project} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
+      )}
       {project && s && (
         <footer className="statusbar">
           {git?.isRepo && (

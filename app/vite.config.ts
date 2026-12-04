@@ -82,48 +82,6 @@ function vibecWeb(): Plugin {
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
           });
-        } else if (url.pathname === "/__vibec/file") {
-          const rel = url.searchParams.get("rel") ?? "";
-          const p = path.resolve(root, rel);
-          if (!p.startsWith(path.resolve(root))) return res.end("路径越界");
-          res.setHeader("content-type", "text/plain; charset=utf-8");
-          res.end(fs.readFileSync(p));
-import { defineConfig, type Plugin } from "vite";
-import react from "@vitejs/plugin-react";
-import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-
-/**
- * 浏览器预览模式：`VIBEC_ROOT=<工程目录> npm run dev`，直接在浏览器里看画布（不需要 Tauri）。
- * 数据来自 `vibec map --json`，布局写入 <工程>/.vibec/layout.json。仅开发调试用。
- */
-function vibecWeb(): Plugin {
-  const root = process.env.VIBEC_ROOT;
-  const exe = path.resolve(import.meta.dirname, "../target/debug/vibec" + (process.platform === "win32" ? ".exe" : ""));
-  return {
-    name: "vibec-web",
-    apply: "serve",
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (!req.url?.startsWith("/__vibec/")) return next();
-        if (!root) {
-          res.statusCode = 400;
-          return res.end("浏览器预览需要设置环境变量 VIBEC_ROOT");
-        }
-        const url = new URL(req.url, "http://x");
-        if (url.pathname === "/__vibec/view") {
-          execFile(exe, ["-C", root, "map", "--json"], { maxBuffer: 256 << 20 }, (err, out, errOut) => {
-            res.statusCode = err ? 500 : 200;
-            res.setHeader("content-type", "application/json; charset=utf-8");
-            res.end(err ? errOut || String(err) : out);
-          });
-        } else if (url.pathname === "/__vibec/blocks") {
-          execFile(exe, ["-C", root, "blocks", url.searchParams.get("id") ?? "", "--json"], { maxBuffer: 64 << 20 }, (err, out, errOut) => {
-            res.statusCode = err ? 500 : 200;
-            res.setHeader("content-type", "application/json; charset=utf-8");
-            res.end(err ? errOut || String(err) : out);
-          });
         } else if (url.pathname === "/__vibec/file-meta" || url.pathname === "/__vibec/write") {
           // realpath 同时拦住上级路径、相邻前缀目录与工程外符号链接。
           const checked = (rel: string) => {
