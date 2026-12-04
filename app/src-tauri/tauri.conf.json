@@ -18,7 +18,8 @@
         "width": 860,
         "height": 540,
         "resizable": false,
-        "center": true
+        "center": true,
+        "decorations": false
       }
     ],
     "security": {

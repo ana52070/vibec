@@ -832,3 +832,28 @@ fn resolve(
     }
     (vec![], false)
 }
+
+/// 单个文件里的函数轮廓（ID 规则与 `link` 一致），给 git 审阅时比对新旧版本用
+#[derive(Debug, Clone)]
+pub struct FnOutline {
+    pub id: String,
+    pub qual: String,
+    pub name: String,
+    pub line: u32,
+    pub end_line: u32,
+    pub hash: String,
+}
+
+pub fn outline(rel: &str, source: &str) -> Vec<FnOutline> {
+    let Some(r) = parse_file(rel, source) else { return vec![] };
+    let mut seen: HashMap<String, u32> = HashMap::new();
+    r.fns
+        .into_iter()
+        .map(|f| {
+            let base = format!("{}#{}", rel, f.func.qual);
+            let n = seen.entry(base.clone()).or_insert(0);
+            *n += 1;
+            FnOutline { id: if *n == 1 { base } else { format!("{base}~{n}") }, qual: f.func.qual, name: f.func.name, line: f.func.line, end_line: f.func.end_line, hash: f.func.hash }
+        })
+        .collect()
+}

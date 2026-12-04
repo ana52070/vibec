@@ -1,0 +1,276 @@
+//! Git 审阅（只读）：分支、提交列表，以及“这次改动改了哪些函数”。
+//! 写 git（提交、合并）是 harness 的事，vibec 只负责看。
+
+use crate::cpp;
+use crate::store::Config;
+use anyhow::{Result, bail};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Command;
+
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const EXTS: &[&str] = &["c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "ino"];
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let mut c = Command::new("git");
+    c.arg("-C").arg(root).args(["-c", "core.quotepath=off"]).args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW：GUI 里调用时不闪黑框
+    }
+    let out = c.output()?;
+    if !out.status.success() {
+        bail!("git {}：{}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(out.stdout)
+}
+
+fn git_s(root: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8_lossy(&git(root, args)?).trim().to_string())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit {
+    pub sha: String,
+    pub short: String,
+    pub subject: String,
+    pub author: String,
+    pub time: i64,
+}
+
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GitInfo {
+    pub is_repo: bool,
+    pub branch: Option<String>,
+    /// 主线分支（main / master），当前就在主线上时为 None
+    pub base: Option<String>,
+    /// 未提交的文件数
+    pub dirty: usize,
+    /// 当前分支相对主线的提交；在主线上时是最近 30 个提交
+    pub commits: Vec<Commit>,
+}
+
+pub fn info(root: &Path) -> GitInfo {
+    if git(root, &["rev-parse", "--is-inside-work-tree"]).is_err() {
+        return GitInfo::default();
+    }
+    let branch = git_s(root, &["rev-parse", "--abbrev-ref", "HEAD"]).ok().filter(|b| b != "HEAD");
+    let base = ["main", "master"]
+        .iter()
+        .find(|b| git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).is_ok())
+        .map(|s| s.to_string())
+        .filter(|b| Some(b) != branch.as_ref());
+    let dirty = git(root, &["status", "--porcelain", "-z"]).map(|o| o.split(|&b| b == 0).filter(|s| !s.is_empty()).count()).unwrap_or(0);
+    let range = base.as_ref().map(|b| format!("{b}..HEAD"));
+    let mut args = vec!["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct", "-n", "60"];
+    if let Some(r) = &range {
+        args.push(r);
+    }
+    let commits = git_s(root, &args)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let p: Vec<&str> = l.split('\x1f').collect();
+            (p.len() == 5).then(|| Commit { sha: p[0].into(), short: p[1].into(), subject: p[2].into(), author: p[3].into(), time: p[4].parse().unwrap_or(0) })
+        })
+        .collect();
+    GitInfo { is_repo: true, branch, base, dirty, commits }
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFn {
+    /// 新版本里的 ID（删除的函数是旧版本的 ID）
+    pub id: String,
+    pub file: String,
+    pub qual: String,
+    pub name: String,
+    pub kind: ChangeKind,
+    /// 新版本里的起始行
+    pub line: Option<u32>,
+    pub old_line: Option<u32>,
+    pub old: Option<String>,
+    pub new: Option<String>,
+    /// 新函数体哈希（删除时为旧的），用来记“已审”
+    pub hash: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changes {
+    pub target: String,
+    pub label: String,
+    /// 改动的源码文件
+    pub files: Vec<String>,
+    pub functions: Vec<ChangedFn>,
+}
+
+fn wanted(rel: &str, cfg: &Config) -> bool {
+    let ext = rel.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if !EXTS.contains(&ext.as_str()) {
+        return false;
+    }
+    let dirs: Vec<&str> = rel.split('/').collect();
+    if dirs[..dirs.len() - 1].iter().any(|d| cfg.exclude.iter().any(|x| x.eq_ignore_ascii_case(d))) {
+        return false;
+    }
+    cfg.include.is_empty() || cfg.include.iter().any(|i| rel.starts_with(i.trim_end_matches('/')))
+}
+
+/// `@@ -a,b +c,d @@` → (旧行区间, 新行区间)
+fn hunks(diff: &str) -> (Vec<(u32, u32)>, Vec<(u32, u32)>) {
+    let range = |s: &str| -> Option<(u32, u32)> {
+        let mut it = s.split(',');
+        let a: u32 = it.next()?.parse().ok()?;
+        let n: u32 = it.next().map(|x| x.parse().unwrap_or(1)).unwrap_or(1);
+        (n > 0).then(|| (a, a + n - 1))
+    };
+    let (mut old, mut new) = (vec![], vec![]);
+    for l in diff.lines().filter(|l| l.starts_with("@@ ")) {
+        let mut parts = l.split_whitespace().skip(1);
+        if let Some(o) = parts.next().and_then(|s| s.strip_prefix('-')).and_then(range) {
+            old.push(o);
+        }
+        if let Some(n) = parts.next().and_then(|s| s.strip_prefix('+')).and_then(range) {
+            new.push(n);
+        }
+    }
+    (old, new)
+}
+
+fn overlaps(rs: &[(u32, u32)], a: u32, b: u32) -> bool {
+    rs.iter().any(|&(x, y)| x <= b && a <= y)
+}
+
+fn body(src: &str, a: u32, b: u32) -> String {
+    src.lines().skip(a.saturating_sub(1) as usize).take((b + 1 - a) as usize).collect::<Vec<_>>().join("\n")
+}
+
+/// target：`worktree`（未提交的改动）、`branch`（本分支相对主线的全部改动，含未提交）、或某个提交的 sha
+pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
+    let gi = info(root);
+    if !gi.is_repo {
+        bail!("这个工程不是 git 仓库");
+    }
+    let has_head = git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
+    let (from, to, label): (String, Option<String>, String) = match target {
+        "worktree" => (if has_head { "HEAD".into() } else { EMPTY_TREE.into() }, None, "未提交的改动".into()),
+        "branch" => {
+            let Some(base) = &gi.base else { bail!("当前就在主线分支上，没有“本分支”可比") };
+            let mb = git_s(root, &["merge-base", base, "HEAD"])?;
+            (mb, None, format!("本分支相对 {base} 的全部改动"))
+        }
+        sha => {
+            let parent = git_s(root, &["rev-parse", "--verify", "--quiet", &format!("{sha}^")]).unwrap_or_else(|_| EMPTY_TREE.into());
+            let subject = git_s(root, &["log", "-1", "--format=%s", sha]).unwrap_or_default();
+            (parent, Some(sha.to_string()), subject)
+        }
+    };
+
+    // 改了哪些文件
+    let mut args = vec!["diff", "--no-renames", "--name-status", "-z", from.as_str()];
+    if let Some(t) = &to {
+        args.push(t);
+    }
+    let raw = git(root, &args)?;
+    let parts: Vec<String> = raw.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).to_string()).collect();
+    let mut files: Vec<(char, String)> = parts.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0].chars().next().unwrap_or('M'), c[1].clone())).collect();
+    if to.is_none() {
+        // 工作区里还没被 git 跟踪的新文件
+        let un = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+        for f in un.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            files.push(('A', String::from_utf8_lossy(f).to_string()));
+        }
+    }
+    files.retain(|(_, f)| wanted(f, cfg));
+
+    let show = |rev: &str, path: &str| -> String { git(root, &["show", &format!("{rev}:{path}")]).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default() };
+    let mut out = vec![];
+    for (st, path) in &files {
+        let old_src = if *st == 'A' { String::new() } else { show(&from, path) };
+        let new_src = match (&to, *st) {
+            (_, 'D') => String::new(),
+            (Some(t), _) => show(t, path),
+            (None, _) => std::fs::read(root.join(path)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default(),
+        };
+        let (old_r, new_r) = if *st == 'A' {
+            (vec![], vec![(1, u32::MAX)])
+        } else if *st == 'D' {
+            (vec![(1, u32::MAX)], vec![])
+        } else {
+            let mut a = vec!["diff", "--no-renames", "-U0", from.as_str()];
+            if let Some(t) = &to {
+                a.push(t);
+            }
+            a.push("--");
+            a.push(path);
+            hunks(&String::from_utf8_lossy(&git(root, &a)?))
+        };
+        let old_fns = cpp::outline(path, &old_src);
+        let new_fns = cpp::outline(path, &new_src);
+        let old_by: HashMap<&str, &cpp::FnOutline> = old_fns.iter().map(|f| (f.id.as_str(), f)).collect();
+        let new_ids: std::collections::HashSet<&str> = new_fns.iter().map(|f| f.id.as_str()).collect();
+        for f in &new_fns {
+            if !overlaps(&new_r, f.line, f.end_line) {
+                continue;
+            }
+            match old_by.get(f.id.as_str()) {
+                // 只改了注释 / 空白：哈希不变，不算改动
+                Some(o) if o.hash == f.hash => {}
+                Some(o) => out.push(ChangedFn {
+                    id: f.id.clone(),
+                    file: path.clone(),
+                    qual: f.qual.clone(),
+                    name: f.name.clone(),
+                    kind: ChangeKind::Modified,
+                    line: Some(f.line),
+                    old_line: Some(o.line),
+                    old: Some(body(&old_src, o.line, o.end_line)),
+                    new: Some(body(&new_src, f.line, f.end_line)),
+                    hash: f.hash.clone(),
+                }),
+                None => out.push(ChangedFn {
+                    id: f.id.clone(),
+                    file: path.clone(),
+                    qual: f.qual.clone(),
+                    name: f.name.clone(),
+                    kind: ChangeKind::Added,
+                    line: Some(f.line),
+                    old_line: None,
+                    old: None,
+                    new: Some(body(&new_src, f.line, f.end_line)),
+                    hash: f.hash.clone(),
+                }),
+            }
+        }
+        for o in &old_fns {
+            if !new_ids.contains(o.id.as_str()) && overlaps(&old_r, o.line, o.end_line) {
+                out.push(ChangedFn {
+                    id: o.id.clone(),
+                    file: path.clone(),
+                    qual: o.qual.clone(),
+                    name: o.name.clone(),
+                    kind: ChangeKind::Deleted,
+                    line: None,
+                    old_line: Some(o.line),
+                    old: Some(body(&old_src, o.line, o.end_line)),
+                    new: None,
+                    hash: o.hash.clone(),
+                });
+            }
+        }
+    }
+    Ok(Changes { target: target.to_string(), label, files: files.into_iter().map(|(_, f)| f).collect(), functions: out })
+}

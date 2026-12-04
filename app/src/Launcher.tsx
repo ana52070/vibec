@@ -1,6 +1,7 @@
 // 启动器：最近工程 / 打开或初始化工程 / 安装 CLI 和 skill（类似 JetBrains、Obsidian 的欢迎窗口）
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
+import TitleBar from "./TitleBar";
 import { inTauri, launcher, type Brief, type RecentItem, type ScanResult, type Tools } from "./api";
 
 function ago(sec: number): string {
@@ -173,6 +174,8 @@ export default function Launcher() {
   };
 
   return (
+    <div className="launcher-wrap">
+    <TitleBar noMax />
     <div className="launcher">
       <aside className="la">
         <div className="la-brand">vibec</div>
@@ -203,6 +206,7 @@ export default function Launcher() {
           </>
         )}
       </main>
+    </div>
     </div>
   );
 }

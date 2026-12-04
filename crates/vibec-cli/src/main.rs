@@ -57,6 +57,16 @@ enum Cmd {
     /// 删除已不存在函数的说明
     Prune,
     /// 生成 .vibec/config.json（include/exclude）
+    /// git 审阅：改动涉及哪些函数（worktree = 未提交，branch = 本分支相对主线，或某个提交 sha）
+    Changes {
+        #[arg(default_value = "worktree")]
+        target: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// git 概况（分支、主线、未提交文件数、提交列表），JSON 输出
+    #[command(name = "git-info")]
+    GitInfo,
     Init {
         /// 只扫描这些目录，可多次指定
         #[arg(long)]
@@ -143,6 +153,27 @@ fn run() -> Result<()> {
                 }
                 println!("  [{}] {}  ({}:{}-{}){}", tag(*s), f.id, f.file, f.line, f.end_line, if flags.is_empty() { String::new() } else { format!(" {}", flags.join("/")) });
             }
+        }
+        Cmd::Changes { target, json } => {
+            let p = Project::open(&cli.dir)?;
+            let c = vibec_core::git::changes(&p.root, &p.config, &target)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&c)?);
+            } else {
+                println!("{}：{} 个文件，{} 个函数", c.label, c.files.len(), c.functions.len());
+                for f in &c.functions {
+                    let k = match f.kind {
+                        vibec_core::git::ChangeKind::Added => "新增",
+                        vibec_core::git::ChangeKind::Modified => "修改",
+                        vibec_core::git::ChangeKind::Deleted => "删除",
+                    };
+                    println!("  [{k}] {}", f.id);
+                }
+            }
+        }
+        Cmd::GitInfo => {
+            let p = Project::open(&cli.dir)?;
+            println!("{}", serde_json::to_string_pretty(&vibec_core::git::info(&p.root))?);
         }
         Cmd::Show { id, no_code } => {
             let p = Project::open(&cli.dir)?;

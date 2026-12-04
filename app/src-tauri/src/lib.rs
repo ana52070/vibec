@@ -210,6 +210,7 @@ async fn open_project_window(app: AppHandle, path: String) -> R<()> {
         .title(format!("{name} — vibec"))
         .inner_size(1600.0, 960.0)
         .min_inner_size(1000.0, 600.0)
+        .decorations(false)
         .build()
         .map_err(err)?;
     if let Some(l) = app.get_webview_window(LAUNCHER) {
@@ -227,6 +228,7 @@ fn show_launcher(app: &AppHandle) -> R<()> {
         .title("vibec")
         .inner_size(860.0, 540.0)
         .resizable(false)
+        .decorations(false)
         .center()
         .build()
         .map_err(err)?;
@@ -333,6 +335,29 @@ async fn save_notes(window: WebviewWindow, st: State<'_, AppState>, notes: BTree
     store::save_layout(&root, &l).map_err(err)
 }
 
+// ---------- git 审阅（只读） ----------
+
+#[tauri::command]
+async fn git_info(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::git::GitInfo> {
+    let root = root_of(&st, &window)?;
+    Ok(vibec_core::git::info(&root))
+}
+
+#[tauri::command]
+async fn git_changes(window: WebviewWindow, st: State<'_, AppState>, target: String) -> R<vibec_core::git::Changes> {
+    let root = root_of(&st, &window)?;
+    let cfg = store::load_config(&root).unwrap_or_default();
+    vibec_core::git::changes(&root, &cfg, &target).map_err(err)
+}
+
+#[tauri::command]
+async fn save_reviewed(window: WebviewWindow, st: State<'_, AppState>, reviewed: BTreeMap<String, String>) -> R<()> {
+    let root = root_of(&st, &window)?;
+    let mut l = store::load_layout(&root).unwrap_or_default();
+    l.reviewed = reviewed;
+    store::save_layout(&root, &l).map_err(err)
+}
+
 // ---------- 安装 CLI / skill ----------
 
 #[derive(Serialize)]
@@ -397,7 +422,12 @@ fn install_cli() -> R<String> {
              if(($p -split ';') -notcontains $d){{ [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $d).TrimStart(';'), 'User') }}",
             d.replace('\'', "''")
         );
-        let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().map_err(err)?;
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(err)?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).to_string());
         }
@@ -437,6 +467,9 @@ pub fn run() {
             function_blocks,
             save_layout,
             save_notes,
+            git_info,
+            git_changes,
+            save_reviewed,
             tools_status,
             install_skill,
             install_cli

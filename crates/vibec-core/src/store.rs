@@ -91,6 +91,9 @@ pub struct Layout {
     /// 画布上的自由便签
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stickies: Vec<Sticky>,
+    /// git 审阅：函数 ID → 审过时的函数体哈希（函数再被改就自动变回“未审”）
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reviewed: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

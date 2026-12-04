@@ -19,7 +19,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { api, shortName, type Fn, type ProjectView, type Sticky } from "./api";
+import { api, shortName, type ChangeKind, type Fn, type ProjectView, type Sticky } from "./api";
 import type { Index } from "./graph";
 import { CARD_W, PER_ROW, buildLanes, placeLanes, type LEdge, type Size } from "./lanes";
 
@@ -27,7 +27,7 @@ import { CARD_W, PER_ROW, buildLanes, placeLanes, type LEdge, type Size } from "
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
 /** 线程入口卡片自带列标题，拖动时标题跟着走 */
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; head?: HeadData };
+type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
 type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky">;
 
@@ -60,7 +60,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
   return (
     <>
     {data.head && <LaneHead data={data.head} />}
-    <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
+    <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.calm ? "calm" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
       <Handle id="t" type="target" position={Position.Top} style={{ left: 40 }} />
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="r" type="source" position={Position.Right} />
@@ -70,6 +70,12 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
         {shortName(fn)}
         {fn.isLoop && <span className="ptag">循环</span>}
         {fn.status === "stale" && <span className="ptag red">待重读</span>}
+        {data.change && (
+          <span className={`ptag chg ${data.change.reviewed ? "ok" : ""}`}>
+            {data.change.kind === "added" ? "新增" : "修改"}
+            {data.change.reviewed && " · 已审"}
+          </span>
+        )}
       </div>
       {a ? <div className="pcard-s">{a.summary}</div> : <div className="pcard-s empty">尚无白话说明</div>}
       {data.detail && a && a.steps.length > 0 && (
@@ -190,13 +196,15 @@ interface Props {
   notes: Record<string, string>;
   stickies: Sticky[];
   onStickies: (s: Sticky[]) => void;
+  /** git 审阅中：改动过的函数 */
+  changed?: Map<string, { kind: ChangeKind; reviewed: boolean }>;
   onSelect: (id: string | null) => void;
   onOpen: (id: string) => void;
 }
 
 const VIEW = "lanes";
 
-function Inner({ project, ix, selected, notes, stickies, onStickies, onSelect, onOpen }: Props) {
+function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onOpen }: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState(false);
   const [showVars, setShowVars] = useState(false);
@@ -216,7 +224,8 @@ function Inner({ project, ix, selected, notes, stickies, onStickies, onSelect, o
       return n;
     });
 
-  const pinned = useMemo(() => new Set(Object.keys(notes)), [notes]);
+  // 写了备注的、审阅中改动过的函数一定画出来
+  const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? [])]), [notes, changed]);
   const model = useMemo(() => buildLanes(project, ix, expanded, pinned), [project, ix, expanded, pinned]);
   const viaOf = (id: string) => model.lanes[model.laneOf.get(id) ?? -1]?.via.get(id);
 
@@ -241,6 +250,8 @@ function Inner({ project, ix, selected, notes, stickies, onStickies, onSelect, o
             detail,
             via: l.via.get(id),
             note: notes[id],
+            change: changed?.get(id),
+            calm: !!changed && !changed.has(id),
             head:
               id === l.root && id !== model.boot
                 ? { title: l.title, sub: l.sub, from: l.from && l.from !== model.boot ? shortName(ix.byId.get(l.from)!) : undefined, color: l.color, root: l.root, hidden: l.hidden, expanded: expanded.has(l.root), onToggle: toggle }
@@ -252,7 +263,7 @@ function Inner({ project, ix, selected, notes, stickies, onStickies, onSelect, o
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
     setNodes(ns);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, detail, notes, stickies, saved, pass]);
+  }, [model, detail, notes, stickies, saved, pass, changed]);
 
   // 第一次渲染完拿到真实尺寸，再排一次
   useEffect(() => {
@@ -317,6 +328,20 @@ function Inner({ project, ix, selected, notes, stickies, onStickies, onSelect, o
   useEffect(() => {
     setNodes((ns) => ns.map((n) => (n.type !== "card" || n.selected === (n.id === selected) ? n : { ...n, selected: n.id === selected })));
   }, [selected, setNodes]);
+
+  // 从别处（Git 面板、侧栏）选中的卡片不在视野里：平移过去
+  useEffect(() => {
+    if (!selected) return;
+    const n = rf.getNode(selected);
+    const el = document.querySelector(".react-flow")?.getBoundingClientRect();
+    if (!n || !el || n.type !== "card") return;
+    const { x, y, zoom } = rf.getViewport();
+    const w = n.measured?.width ?? CARD_W, h = n.measured?.height ?? 100;
+    const sx = n.position.x * zoom + x, sy = n.position.y * zoom + y;
+    const inside = sx >= 0 && sy >= 0 && sx + w * zoom <= el.width && sy + h * zoom <= el.height;
+    if (!inside) rf.setCenter(n.position.x + w / 2, n.position.y + h / 2, { zoom: Math.max(zoom, 0.8), duration: 350 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
 
   const persist = (_: unknown, node: AnyNode) => {
     if (node.type === "sticky") {

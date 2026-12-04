@@ -88,7 +88,7 @@ export interface ProjectView {
   flows: GEdge[];
   threadMap: ThreadMap;
   stats: { files: number; total: number; fresh: number; stale: number; missing: number };
-  layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[] };
+  layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; reviewed?: Record<string, string> };
 }
 
 /** 画布上的自由便签（用户层，存在 .vibec/layout.json） */
@@ -99,7 +99,48 @@ export interface Sticky {
   text: string;
 }
 
+// ---------- git 审阅 ----------
+export interface Commit {
+  sha: string;
+  short: string;
+  subject: string;
+  author: string;
+  time: number;
+}
+export interface GitInfo {
+  isRepo: boolean;
+  branch: string | null;
+  base: string | null;
+  dirty: number;
+  commits: Commit[];
+}
+export type ChangeKind = "added" | "modified" | "deleted";
+export interface ChangedFn {
+  id: string;
+  file: string;
+  qual: string;
+  name: string;
+  kind: ChangeKind;
+  line: number | null;
+  oldLine: number | null;
+  old: string | null;
+  new: string | null;
+  hash: string;
+}
+export interface Changes {
+  target: string;
+  label: string;
+  files: string[];
+  functions: ChangedFn[];
+}
+
 export const inTauri = "__TAURI_INTERNALS__" in window;
+
+const getJson = async (u: string) => {
+  const r = await fetch(u);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+};
 
 /** 浏览器预览模式（仅 vite dev）：通过中间件调用 CLI，见 vite.config.ts */
 const web = {
@@ -121,6 +162,11 @@ const web = {
   saveNotes: async (notes: Record<string, string>, stickies: Sticky[]) => {
     await fetch("/__vibec/notes", { method: "POST", body: JSON.stringify({ notes, stickies }) });
   },
+  gitInfo: async (): Promise<GitInfo> => (await getJson("/__vibec/git-info")) as GitInfo,
+  gitChanges: async (target: string): Promise<Changes> => (await getJson(`/__vibec/git-changes?target=${encodeURIComponent(target)}`)) as Changes,
+  saveReviewed: async (reviewed: Record<string, string>) => {
+    await fetch("/__vibec/reviewed", { method: "POST", body: JSON.stringify({ reviewed }) });
+  },
 };
 
 export const api = inTauri
@@ -131,6 +177,9 @@ export const api = inTauri
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),
       saveLayout: (view: string, positions: Record<string, [number, number]>) => invoke<void>("save_layout", { view, positions }),
       saveNotes: (notes: Record<string, string>, stickies: Sticky[]) => invoke<void>("save_notes", { notes, stickies }),
+      gitInfo: () => invoke<GitInfo>("git_info"),
+      gitChanges: (target: string) => invoke<Changes>("git_changes", { target }),
+      saveReviewed: (reviewed: Record<string, string>) => invoke<void>("save_reviewed", { reviewed }),
     }
   : web;
 
