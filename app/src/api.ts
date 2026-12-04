@@ -151,6 +151,8 @@ const getJson = async (u: string) => {
 
 /** 浏览器预览模式（仅 vite dev）：通过中间件调用 CLI，见 vite.config.ts */
 const web = {
+  listFiles: (): Promise<string[]> => getJson("/__vibec/files"),
+  excludedDirs: (): Promise<string[]> => getJson("/__vibec/excluded"),
   open: async (_path: string) => {
     const r = await fetch("/__vibec/view");
     if (!r.ok) throw new Error(await r.text());
@@ -178,6 +180,8 @@ const web = {
 
 export const api = inTauri
   ? {
+      listFiles: () => invoke<string[]>("list_files"),
+      excludedDirs: () => invoke<string[]>("excluded_dirs"),
       open: (path: string) => invoke<ProjectView>("open_project", { path }),
       reload: () => invoke<ProjectView>("reload"),
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
