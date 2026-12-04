@@ -40,6 +40,19 @@ function vibecWeb(): Plugin {
           if (!p.startsWith(path.resolve(root))) return res.end("路径越界");
           res.setHeader("content-type", "text/plain; charset=utf-8");
           res.end(fs.readFileSync(p));
+        } else if (url.pathname === "/__vibec/notes") {
+          let body = "";
+          req.on("data", (c) => (body += c));
+          req.on("end", () => {
+            const { notes, stickies } = JSON.parse(body);
+            const f = path.join(root, ".vibec", "layout.json");
+            const l = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : { views: {} };
+            l.notes = Object.fromEntries(Object.entries(notes as Record<string, string>).filter(([, v]) => v.trim()));
+            l.stickies = stickies;
+            fs.mkdirSync(path.dirname(f), { recursive: true });
+            fs.writeFileSync(f, JSON.stringify(l, null, 2));
+            res.end("ok");
+          });
         } else if (url.pathname === "/__vibec/layout") {
           let body = "";
           req.on("data", (c) => (body += c));

@@ -88,7 +88,15 @@ export interface ProjectView {
   flows: GEdge[];
   threadMap: ThreadMap;
   stats: { files: number; total: number; fresh: number; stale: number; missing: number };
-  layout: { views: Record<string, Record<string, [number, number]>> };
+  layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[] };
+}
+
+/** 画布上的自由便签（用户层，存在 .vibec/layout.json） */
+export interface Sticky {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
 }
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -110,6 +118,9 @@ const web = {
   saveLayout: async (view: string, positions: Record<string, [number, number]>) => {
     await fetch("/__vibec/layout", { method: "POST", body: JSON.stringify({ view, positions }) });
   },
+  saveNotes: async (notes: Record<string, string>, stickies: Sticky[]) => {
+    await fetch("/__vibec/notes", { method: "POST", body: JSON.stringify({ notes, stickies }) });
+  },
 };
 
 export const api = inTauri
@@ -119,6 +130,7 @@ export const api = inTauri
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),
       saveLayout: (view: string, positions: Record<string, [number, number]>) => invoke<void>("save_layout", { view, positions }),
+      saveNotes: (notes: Record<string, string>, stickies: Sticky[]) => invoke<void>("save_notes", { notes, stickies }),
     }
   : web;
 

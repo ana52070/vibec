@@ -110,12 +110,21 @@ async fn save_layout(st: State<'_, AppState>, view: String, positions: std::coll
     store::save_layout(&root, &l).map_err(err)
 }
 
+#[tauri::command]
+async fn save_notes(st: State<'_, AppState>, notes: std::collections::BTreeMap<String, String>, stickies: Vec<store::Sticky>) -> R<()> {
+    let root = current_root(&st)?;
+    let mut l = store::load_layout(&root).unwrap_or_default();
+    l.notes = notes.into_iter().filter(|(_, v)| !v.trim().is_empty()).collect();
+    l.stickies = stickies;
+    store::save_layout(&root, &l).map_err(err)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![open_project, reload, read_file, save_layout, function_blocks])
+        .invoke_handler(tauri::generate_handler![open_project, reload, read_file, save_layout, save_notes, function_blocks])
         .run(tauri::generate_context!())
         .expect("启动 vibec 失败");
 }

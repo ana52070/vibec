@@ -80,11 +80,25 @@ fn one() -> u32 {
     1
 }
 
-/// 画布布局：视图 key → 节点 id → [x, y]
+/// 用户层：画布布局（视图 key → 节点 id → [x, y]）+ 用户自己的备注。AI 不写这个文件。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Layout {
     #[serde(default)]
     pub views: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+    /// 函数 ID → 用户备注
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<String, String>,
+    /// 画布上的自由便签
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stickies: Vec<Sticky>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Sticky {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub text: String,
 }
 
 pub fn dir(root: &Path) -> PathBuf {

@@ -177,6 +177,9 @@ fn run() -> Result<()> {
                     println!("  注意：{}", a.note);
                 }
             }
+            if let Some(n) = vibec_core::store::load_layout(&p.root).ok().and_then(|l| l.notes.get(&f.id).cloned()) {
+                println!("\n用户备注（用户在 vibec 里写的，只读，不要改）：{}", n);
+            }
             if !no_code {
                 println!("\n---- 源码 ----");
                 for (i, l) in p.source_of(f)?.lines().enumerate() {

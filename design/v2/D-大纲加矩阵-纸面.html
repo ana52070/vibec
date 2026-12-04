@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Plan D · 大纲 + 矩阵（无连线）</title>
+<style>
+:root{--ink:#1c1b19;--mute:#8c877d;--rule:#e3ded3;--paper:#fbf9f4;--acc:#c2410c;--web:#c2410c;--mb:#5b21b6;--cam:#047857;
+--serif:"Source Han Serif SC","Noto Serif SC","Songti SC",serif;--sans:"Inter","Segoe UI","Microsoft YaHei UI",sans-serif;--mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:13.5px}
+.top{display:flex;align-items:baseline;gap:16px;padding:16px 28px 12px;border-bottom:1px solid var(--rule)}
+.top h1{margin:0;font-family:var(--serif);font-size:22px;font-weight:700}.top span{color:var(--mute);font-size:12px}
+.wrap{display:grid;grid-template-columns:1fr 470px;gap:0;max-width:1400px}
+.left{padding:20px 28px;border-right:1px solid var(--rule)}
+.right{padding:20px 24px}
+h3{font-family:var(--serif);font-size:16px;margin:0 0 4px}.sub{color:var(--mute);font-size:12px;margin-bottom:14px}
+ul.t{list-style:none;margin:0;padding:0}
+ul.t ul{list-style:none;margin:0;padding:0 0 0 22px;border-left:1px solid var(--rule);margin-left:7px}
+.it{display:flex;align-items:baseline;gap:10px;padding:5px 8px;border-radius:5px;cursor:pointer}
+.it:hover{background:#f1ede4}
+.tw{width:12px;color:var(--mute);font-size:10px;flex:none}
+.fn{font-family:var(--mono);font-size:12.5px;font-weight:600;flex:none}
+.sm{color:#4a4740;line-height:1.5}
+.k{font-size:10.5px;padding:0 6px;border-radius:3px;flex:none;font-weight:600}
+.k.th{background:#efe7fb;color:var(--mb)}.k.if{background:#fdf0e6;color:var(--web)}.k.lp{background:#eef2ee;color:#365c3e}
+.w{color:#b91c1c;font-size:11.5px;margin-left:auto;flex:none}
+.lane{margin:18px 0 6px;display:flex;align-items:center;gap:8px;font-weight:700;font-size:13px}
+.lane i{width:12px;height:12px;border-radius:2px}
+.x{display:inline-block;font-size:11px;color:var(--acc);border:1px solid #f0cdb8;background:#fff7f1;padding:0 6px;border-radius:3px;margin-left:4px}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th,td{border-bottom:1px solid var(--rule);padding:7px 6px;text-align:center}
+th{font-weight:600;color:var(--mute);font-size:11px}
+td:first-child,th:first-child{text-align:left;font-family:var(--mono)}
+td.W{color:#fff;background:#b91c1c;font-weight:700}td.R{color:#b91c1c;font-weight:700}
+td.L{color:var(--mute)}
+.lockno{font-size:11px;color:#b91c1c}
+.box{margin-top:22px;padding:14px 16px;background:#fff;border:1px solid var(--rule);border-radius:6px;line-height:1.75}
+.box b{font-family:var(--serif)}
+.chain{margin-top:22px}
+.chain ol{margin:6px 0 0;padding-left:20px;line-height:1.9}
+.chain li span{font-family:var(--mono);font-size:12px;color:var(--mute)}
+</style></head><body>
+<div class="top"><h1>vibec</h1><span>…/total_project</span><span style="margin-left:auto">Plan D · 大纲 + 共享矩阵：画布上<b>一根连线都没有</b></span></div>
+<div class="wrap">
+<div class="left">
+  <h3>调用大纲</h3><div class="sub">像 Keil 的 Call Graph / 文件资源管理器：按线程分组，缩进就是“谁调谁”，点 ▸ 展开。双击任意一行进入积木视图。</div>
+  <div class="lane"><i style="background:#64748b"></i>main()<span style="font-weight:400;color:var(--mute)">—— 程序入口：先连相机，再开两个线程</span></div>
+  <div class="lane"><i style="background:var(--web)"></i>网页线程</div>
+  <ul class="t">
+   <li><div class="it"><span class="tw">▾</span><span class="fn">task_webserver()</span><span class="k th">线程</span><span class="sm">在 SERVER_PORT 等浏览器，一次处理一个请求</span><span class="w">⚠ 失败直接 exit</span></div>
+    <ul><li><div class="it"><span class="tw">▾</span><span class="fn">Handle_Request_Message()</span><span class="sm">按网址分给处理函数</span></div>
+     <ul>
+      <li><div class="it"><span class="tw">·</span><span class="fn">deal_strack_state()</span><span class="sm">“自动跟踪开关”，打开时唤醒跟踪线程<span class="x">⇢ 叫醒 跟踪线程</span></span><span class="w">⚠ 没加锁</span></div></li>
+      <li><div class="it"><span class="tw">·</span><span class="fn">deal_trackcfg()</span><span class="sm">保存跟踪参数，写 track.json</span></div></li>
+      <li><div class="it"><span class="tw">▸</span><span class="fn">deal_ipcfg()</span><span class="sm" style="color:var(--mute)">（尚无说明）</span></div></li>
+      <li><div class="it"><span class="tw"></span><span class="sm" style="color:var(--mute)">+19 个网页处理函数</span></div></li>
+     </ul></li></ul></li></ul>
+  <div class="lane"><i style="background:var(--mb)"></i>跟踪线程</div>
+  <ul class="t">
+   <li><div class="it"><span class="tw">▾</span><span class="fn">task_modbusTCP()</span><span class="k th">线程</span><span class="sm">读 PLC 高度，算预置位，让所有相机转过去</span><span class="w">⚠ 信号可能丢</span></div>
+    <ul>
+     <li><div class="it"><span class="tw">▸</span><span class="fn">camera_init()</span><span class="sm">读 ipset 配置，逐台连接相机</span></div></li>
+     <li><div class="it"><span class="tw">▾</span><span class="k lp">⟳ 一直循环</span></div>
+      <ul>
+       <li><div class="it"><span class="tw">·</span><span class="k if">◆ 跟踪关着？</span><span class="sm">关着就睡着等，直到网页叫醒</span></div></li>
+       <li><div class="it"><span class="tw">·</span><span class="fn">parse_modbus_data()</span><span class="sm">读 PLC：起升高度、箱型</span></div></li>
+       <li><div class="it"><span class="tw">▾</span><span class="fn">Preset_caculate_deal()</span><span class="sm">算第几号预置位，变了才让相机转</span></div>
+        <ul><li><div class="it"><span class="tw">·</span><span class="fn">calculate_zoom_preset()</span><span class="sm">高度 → 预置位号</span></div></li>
+         <li><div class="it"><span class="tw">▾</span><span class="fn">move_camera_thread()</span><span class="k th">⇉ 每台相机一个线程</span><span class="sm">让这台相机去预置位</span></div>
+          <ul><li><div class="it"><span class="tw">▾</span><span class="fn">move_camera_to_preset()</span><span class="sm">检查下标，转给 ONVIF</span></div>
+           <ul><li><div class="it"><span class="tw">▸</span><span class="fn">ptz_camera_goto_preset()</span><span class="sm">开线程发 GotoPreset，最多等 1 秒</span><span class="w">⚠ 栈上 data</span></div></li></ul></li></ul></li></ul></li>
+      </ul></li></ul></li></ul>
+</div>
+<div class="right">
+  <h3>共享变量 × 线程</h3><div class="sub">替代原来那堆红色读写线。<b style="color:#b91c1c">■ 写</b>　<b style="color:#b91c1c">R 读</b>　点格子跳到那一行代码。</div>
+  <table>
+   <tr><th>变量</th><th>网页线程</th><th>跟踪线程</th><th>有锁？</th></tr>
+   <tr><td>cam_preset_task_state</td><td class="W">写</td><td class="R">R</td><td class="lockno">✕ 没有</td></tr>
+   <tr><td>track_config</td><td class="W">写</td><td class="W">写 + R</td><td class="lockno">✕ 没有</td></tr>
+   <tr><td>cameras</td><td class="W">写</td><td class="W">写 + R</td><td class="lockno">待确认</td></tr>
+   <tr><td>cond / mutex</td><td class="L">发信号</td><td class="L">等信号</td><td class="L">—</td></tr>
+  </table>
+  <div class="box"><b>一眼看出：</b>三个变量都被两个线程同时写，前两个确认没加锁（cameras 待确认）—— 上次你说“不知道风险是不是真的”的那几条，在表里其实是同一类问题。</div>
+  <div class="chain"><h3>场景：网页打开自动跟踪 → 相机转到预置位</h3>
+   <ol>
+    <li>网页点“开” → deal_strack_state 改开关、发 cond <span>网页线程</span></li>
+    <li>跟踪线程醒来，读 PLC 高度 <span>parse_modbus_data</span></li>
+    <li>高度换算成第几号预置位 <span>Preset_caculate_deal</span></li>
+    <li>每台相机开一个线程去转 <span>move_camera_thread ×N</span></li>
+    <li>发 ONVIF GotoPreset，最多等 1 秒 <span>ptz_camera_goto_preset</span></li>
+   </ol></div>
+</div>
+</div>
+</body></html>

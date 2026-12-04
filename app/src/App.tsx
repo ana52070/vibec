@@ -1,13 +1,13 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, inTauri, shortName, type ProjectView } from "./api";
+import { api, inTauri, shortName, type ProjectView, type Sticky } from "./api";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
 import Inspector, { VarInspector } from "./Inspector";
 import Sidebar from "./Sidebar";
-import ZoneCanvas from "./ZoneCanvas";
-import { buildIndex } from "./zones";
+import LaneCanvas from "./LaneCanvas";
+import { buildIndex } from "./graph";
 
 const LAST = "vibec.lastProject";
 
@@ -24,6 +24,20 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const ix = useMemo(() => (project ? buildIndex(project) : null), [project]);
+  // 用户层：备注和便签（只由用户写，存在 .vibec/layout.json）
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [stickies, setStickies] = useState<Sticky[]>([]);
+  const saveNotes = (n: Record<string, string>, st: Sticky[]) => {
+    setNotes(n);
+    setStickies(st);
+    api.saveNotes(n, st).catch((e) => setError(String(e)));
+  };
+  const setNote = (id: string, text: string) => {
+    const n = { ...notes };
+    if (text.trim()) n[id] = text.trim();
+    else delete n[id];
+    saveNotes(n, stickies);
+  };
 
   const openPath = useCallback(async (path: string) => {
     setBusy(true);
@@ -31,6 +45,8 @@ export default function App() {
     try {
       const p = await api.open(path);
       setProject(p);
+      setNotes(p.layout.notes ?? {});
+      setStickies(p.layout.stickies ?? []);
       setHistory([]);
       // 深链接：#fn=<函数 ID 或限定名> 直接打开积木视图
       const want = decodeURIComponent(location.hash.match(/^#fn=(.+)$/)?.[1] ?? "");
@@ -160,7 +176,7 @@ export default function App() {
           <section className="center">
             <div className="tabs">
               <button className={mode.mode === "zones" ? "on" : ""} onClick={() => (setMode({ mode: "zones" }), setHistory([]))}>
-                模块画布
+                线程画布
               </button>
               {cur && (
                 <>
@@ -170,17 +186,17 @@ export default function App() {
                       ← {shortName(ix.byId.get(history[history.length - 1])!)}
                     </button>
                   )}
-                  <button className="on">积木 · {shortName(cur)}</button>
+                  <button className="on">逻辑 · {shortName(cur)}</button>
                 </>
               )}
-              <div className="hint">{mode.mode === "zones" ? "单击看说明 · 双击进入积木 · 拖动会记住位置" : "悬停看对应代码 · 单击函数芯片就地展开 · 双击进入"}</div>
+              <div className="hint">{mode.mode === "zones" ? "单击看说明 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</div>
               {flash && <div className="flash">{flash}</div>}
             </div>
             <div className="canvas">
               {mode.mode === "zones" ? (
-                <ZoneCanvas project={project} ix={ix} selected={selected} onSelect={setSelected} onOpen={openBlocks} />
+                <LaneCanvas project={project} ix={ix} selected={selected} notes={notes} stickies={stickies} onStickies={(st) => saveNotes(notes, st)} onSelect={setSelected} onOpen={openBlocks} />
               ) : (
-                cur && <BlockView key={cur.id} fn={cur} ix={ix} version={version} onOpen={openBlocks} onHover={setFocus} />
+                cur && <BlockView key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} />
               )}
             </div>
           </section>
@@ -200,7 +216,7 @@ export default function App() {
                 )}
               </div>
             ) : sel ? (
-              <Inspector onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} onSelect={setSelected} onFocus={openBlocks} />
+              <Inspector key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />
             ) : selVar ? (
               <VarInspector project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />
             ) : null}
@@ -209,7 +225,7 @@ export default function App() {
       ) : (
         <div className="welcome">
           <div className="big">vibec</div>
-          <p>模块画布 ⇄ 函数积木 ⇄ 源码。打开 harness 正在写的同一个工程目录。</p>
+          <p>线程画布 ⇄ 函数逻辑 ⇄ 源码。打开 harness 正在写的同一个工程目录。</p>
           <button onClick={pick}>打开工程</button>
         </div>
       )}

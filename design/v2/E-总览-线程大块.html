@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>总览 · 线程大块（纸面）</title>
+<style>
+:root{--ink:#1c1b19;--mute:#8c877d;--rule:#e3ded3;--paper:#fbf9f4;--web:#c2410c;--mb:#5b21b6;--cam:#047857;--red:#b91c1c;
+--serif:"Source Han Serif SC","Noto Serif SC","Songti SC",serif;--sans:"Inter","Segoe UI","Microsoft YaHei UI",sans-serif;--mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:14px}
+.top{display:flex;align-items:baseline;gap:16px;padding:16px 32px 12px;border-bottom:1px solid var(--rule)}
+.top h1{margin:0;font-family:var(--serif);font-size:22px}.top span{color:var(--mute);font-size:12px}
+.page{max-width:1280px;padding:26px 32px 40px}
+h2{font-family:var(--serif);font-size:18px;margin:0 0 4px}.sub{color:var(--mute);font-size:12.5px;margin-bottom:18px}
+.boot{display:flex;align-items:center;gap:12px;padding:10px 16px;border:1px solid var(--rule);background:#fff;border-radius:6px;width:fit-content;margin:0 auto}
+.boot b{font-family:var(--mono)}
+.fan{display:grid;grid-template-columns:1fr 64px 1fr 64px 1fr;height:34px}
+.fan div{border-left:1.5px solid #bdb6a8;margin-left:50%}
+.grid{display:grid;grid-template-columns:1fr 64px 1fr 64px 1fr;align-items:start}
+.th{background:#fff;border:1px solid var(--rule);border-top:4px solid;border-radius:6px;padding:16px 18px 14px;cursor:pointer;transition:.15s}
+.th:hover{box-shadow:0 6px 20px rgba(60,50,30,.08)}
+.th .k{font-size:11px;letter-spacing:1.5px;color:var(--mute)}
+.th h3{font-family:var(--serif);font-size:19px;margin:4px 0 2px}
+.th .e{font-family:var(--mono);font-size:11.5px;color:var(--mute)}
+.th p{margin:10px 0 12px;line-height:1.6}
+.th ol{margin:0;padding-left:20px;line-height:1.9;color:#3d3a34}
+.th .f{margin-top:12px;padding-top:10px;border-top:1px dashed var(--rule);display:flex;gap:14px;font-size:12px;color:var(--mute)}
+.th .f .w{color:var(--red)}
+.web{border-top-color:var(--web)}.mb{border-top-color:var(--mb)}.cam{border-top-color:var(--cam)}
+.link{display:flex;flex-direction:column;gap:46px;padding-top:120px}
+.ar{position:relative;height:0;border-top:1.5px solid var(--ink);margin:0 6px}
+.ar:after{content:"";position:absolute;right:-1px;top:-5px;border:4.5px solid transparent;border-left:7px solid var(--ink)}
+.ar.d{border-top-style:dashed;border-color:var(--red)}.ar.d:after{border-left-color:var(--red)}
+.ar span{position:absolute;left:50%;transform:translateX(-50%);bottom:6px;font-size:11px;white-space:nowrap;background:var(--paper);padding:0 3px;text-align:center;line-height:1.3}
+.ar.d span{color:var(--red)}
+.lower{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:34px}
+.box{background:#fff;border:1px solid var(--rule);border-radius:6px;padding:16px 18px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{border-bottom:1px solid var(--rule);padding:7px 6px;text-align:center}th{font-weight:600;color:var(--mute);font-size:11px}
+td:first-child,th:first-child{text-align:left;font-family:var(--mono)}
+td.W{color:#fff;background:var(--red);font-weight:700}td.R{color:var(--red);font-weight:700}
+.sc ol{margin:8px 0 0;padding-left:20px;line-height:2}.sc li span{font-family:var(--mono);font-size:11.5px;color:var(--mute)}
+.foot{margin-top:24px;color:var(--mute);font-size:12px;line-height:1.8}
+</style></head><body>
+<div class="top"><h1>vibec</h1><span>…/total_project</span><span style="margin-left:auto">总览：3 个大块 · 3 条线 · 线只走水平/竖直</span></div>
+<div class="page">
+<h2>这个程序在干什么</h2><div class="sub">一个线程一个大块。块之间的线只画“线程之间怎么交互”，函数调用都收进块里。点击大块 → 进入这个线程的逻辑大纲。</div>
+<div class="boot"><span style="color:var(--mute)">启动</span><b>main()</b><span>先连相机，再开两个线程，然后一直等</span></div>
+<div class="fan"><div></div><span></span><div></div><span></span><span></span></div>
+<div class="grid">
+  <div class="th web"><div class="k">线程 1</div><h3>网页服务</h3><div class="e">task_webserver · Webserver/</div>
+    <p>在 SERVER_PORT 端口等浏览器，按网址处理设置请求。</p>
+    <ol><li>等浏览器连上来</li><li>看网址是哪个设置页</li><li>跟踪开关 → 改开关并叫醒跟踪线程</li><li>跟踪参数 → 写 track.json</li></ol>
+    <div class="f"><span>26 个函数</span><span class="w">⚠ 2 处要注意</span></div></div>
+  <div class="link">
+    <div class="ar d"><span>打开跟踪时<br>叫醒（cond）</span></div>
+    <div class="ar d"><span>改跟踪参数<br>（track_config）</span></div>
+  </div>
+  <div class="th mb"><div class="k">线程 2</div><h3>自动跟踪</h3><div class="e">task_modbusTCP · ModbusTCP/</div>
+    <p>从 PLC 读起升高度，换算成预置位，让相机跟着转。</p>
+    <ol><li>先连上所有相机</li><li>跟踪关着就睡着等</li><li>读 PLC：高度、箱型</li><li>算第几号预置位，变了才转</li></ol>
+    <div class="f"><span>22 个函数</span><span class="w">⚠ 2 处要注意</span></div></div>
+  <div class="link" style="padding-top:170px">
+    <div class="ar"><span>每台相机<br>开一个线程</span></div>
+  </div>
+  <div class="th cam"><div class="k">线程 3 · ×N</div><h3>相机转动</h3><div class="e">move_camera_thread · Onvif/</div>
+    <p>每台相机一个，发 ONVIF 命令让它转到预置位。</p>
+    <ol><li>检查相机编号有效</li><li>按名字找到预置位</li><li>发 GotoPreset，最多等 1 秒</li></ol>
+    <div class="f"><span>16 个函数</span><span class="w">⚠ 1 处要注意</span></div></div>
+</div>
+<div class="lower">
+  <div class="box"><h2 style="font-size:15px">共享变量</h2><div class="sub" style="margin-bottom:8px">两个线程都碰的变量，替代原来的红色读写线</div>
+   <table><tr><th>变量</th><th>网页</th><th>跟踪</th><th>相机</th><th>有锁？</th></tr>
+   <tr><td>cam_preset_task_state</td><td class="W">写</td><td class="R">读</td><td></td><td style="color:var(--red)">✕</td></tr>
+   <tr><td>track_config</td><td class="W">写</td><td class="W">写+读</td><td></td><td style="color:var(--red)">✕</td></tr>
+   <tr><td>cameras</td><td class="W">写</td><td class="W">写+读</td><td class="R">读</td><td style="color:var(--mute)">待确认</td></tr></table></div>
+  <div class="box sc"><h2 style="font-size:15px">场景：网页打开自动跟踪 → 相机转到预置位</h2>
+   <ol><li>网页点“开”，改开关、叫醒跟踪线程 <span>线程 1</span></li><li>跟踪线程醒来，读 PLC 高度 <span>线程 2</span></li><li>高度换算成第几号预置位 <span>线程 2</span></li><li>每台相机开一个线程去转 <span>线程 2 → 3</span></li><li>发 GotoPreset，最多等 1 秒 <span>线程 3</span></li></ol></div>
+</div>
+<div class="foot">数据来源：线程、函数数、共享变量由解析器自动得出；大块里的白话和步骤取自线程入口函数的 AI 说明；场景由 AI 按 skill 生成并缓存在 .vibec/。点任一大块或场景步骤 → 进入 D 那种逻辑大纲（就地展开子函数，右侧对照源码）。</div>
+</div></body></html>

@@ -1,6 +1,7 @@
 import { shortName, type Fn, type GEdge, type ProjectView } from "./api";
 import CodePane from "./CodePane";
-import type { Index } from "./zones";
+import type { Index } from "./graph";
+import NoteBox from "./NoteBox";
 
 interface Props {
   onClose: () => void;
@@ -9,6 +10,8 @@ interface Props {
   version: number;
   onSelect: (id: string) => void;
   onFocus: (id: string) => void;
+  note: string;
+  onNote: (text: string) => void;
 }
 
 const STATUS = {
@@ -42,7 +45,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
   );
 }
 
-export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus }: Props) {
+export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote }: Props) {
   const a = fn.annotation;
   const [label, cls] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
@@ -59,7 +62,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus 
           </span>
         </div>
         <div className="ins-actions">
-          <button onClick={() => onFocus(fn.id)}>进入积木视图</button>
+          <button onClick={() => onFocus(fn.id)}>看逻辑</button>
           <button onClick={() => copy(fn.id)} title="复制函数 ID，可在 harness 里用 vibec show <ID>">
             复制 ID
           </button>
@@ -84,6 +87,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus 
             在 harness 里运行 <code>vibec stale</code>，让 AI 按 skill 补白话说明。
           </div>
         )}
+        <NoteBox value={note} onSave={onNote} />
         <div className="ins-grid">
           <Links title="谁调用它" edges={ix.inc.get(fn.id) ?? []} pick={(e) => e.from} ix={ix} onSelect={onSelect} />
           <Links title="它调用谁" edges={ix.out.get(fn.id) ?? []} pick={(e) => e.to} ix={ix} onSelect={onSelect} />
