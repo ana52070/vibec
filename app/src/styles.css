@@ -221,8 +221,6 @@ code, .mono { font-family: var(--mono); }
 .welcome .big { font-size: 64px; }
 .welcome { margin-top: 20vh; }
 
-/* 窄窗口：画布占满，代码视角变成右侧抽屉，侧栏隐藏 */
-}
 
 /* 没有说明时的提示条 */
 .banner { display: flex; align-items: center; gap: 10px; padding: 8px 18px; background: var(--note); border-bottom: 1px solid #eadb9c; color: #4a3d0c; font-size: 12.5px; }
