@@ -88,7 +88,7 @@ fn touch_recent(app: &AppHandle, path: &Path) {
 }
 
 #[tauri::command]
-fn recent_list(app: AppHandle) -> Vec<RecentView> {
+async fn recent_list(app: AppHandle) -> Vec<RecentView> {
     load_recent(&app)
         .into_iter()
         .map(|r| {
@@ -105,7 +105,7 @@ fn recent_list(app: AppHandle) -> Vec<RecentView> {
 }
 
 #[tauri::command]
-fn recent_remove(app: AppHandle, path: String) -> R<()> {
+async fn recent_remove(app: AppHandle, path: String) -> R<()> {
     let mut v = load_recent(&app);
     v.retain(|r| r.path != path);
     save_recent(&app, &v)
@@ -169,7 +169,7 @@ async fn scan_dirs(path: String) -> R<ScanResult> {
 }
 
 #[tauri::command]
-fn init_project(path: String, include: Vec<String>) -> R<()> {
+async fn init_project(path: String, include: Vec<String>) -> R<()> {
     let root = canon(&path)?;
     let mut c = store::load_config(&root).unwrap_or_default();
     // 空 = 扫描全部（排除第三方/构建目录）；否则只扫描勾选的子目录
@@ -236,7 +236,7 @@ fn show_launcher(app: &AppHandle) -> R<()> {
 }
 
 #[tauri::command]
-fn open_launcher(app: AppHandle) -> R<()> {
+async fn open_launcher(app: AppHandle) -> R<()> {
     show_launcher(&app)
 }
 
@@ -389,7 +389,7 @@ fn on_path() -> bool {
 }
 
 #[tauri::command]
-fn tools_status() -> Tools {
+async fn tools_status() -> Tools {
     let sp = skill_path();
     let cur = std::fs::read_to_string(&sp).ok();
     Tools {
@@ -403,7 +403,7 @@ fn tools_status() -> Tools {
 
 /// 把 skill 写到 ~/.claude/skills/vibec/SKILL.md（Claude Code 的用户级 skill 目录）
 #[tauri::command]
-fn install_skill() -> R<String> {
+async fn install_skill() -> R<String> {
     let p = skill_path();
     std::fs::create_dir_all(p.parent().unwrap()).map_err(err)?;
     std::fs::write(&p, SKILL_MD).map_err(err)?;
@@ -412,7 +412,7 @@ fn install_skill() -> R<String> {
 
 /// 把自带 vibec.exe 的目录加进“用户”PATH（只改当前用户，不需要管理员）
 #[tauri::command]
-fn install_cli() -> R<String> {
+async fn install_cli() -> R<String> {
     let dir = cli_dir().ok_or("没有找到随软件安装的 vibec.exe")?;
     let d = dir.to_string_lossy().to_string();
     #[cfg(windows)]
@@ -448,7 +448,11 @@ pub fn run() {
                     // 最后一个工程窗口关掉 → 回到启动器（和 JetBrains 一样）
                     let others = app.webview_windows().keys().any(|l| l.starts_with("p-") && l != w.label());
                     if !others {
-                        let _ = show_launcher(app);
+                        // 不在窗口事件回调里直接建窗口（Windows 上会死锁），交给异步任务
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = show_launcher(&app);
+                        });
                     }
                 }
             }
