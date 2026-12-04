@@ -26,16 +26,17 @@ import { CARD_W, PER_ROW, buildLanes, placeLanes, type LEdge, type Size } from "
 // ---------- 节点 ----------
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string };
+/** 线程入口卡片自带列标题，拖动时标题跟着走 */
+type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; head?: HeadData };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
-type AnyNode = Node<HeadData, "head"> | Node<CardData, "card"> | Node<StickyData, "sticky">;
+type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky">;
 
-const HeadNode = memo(({ data }: NodeProps<Node<HeadData, "head">>) => (
-  <div className="lhead" style={{ borderLeftColor: data.color + "55" }}>
+const LaneHead = ({ data }: { data: HeadData }) => (
+  <div className="lhead">
     <div className="lhead-t" style={{ color: data.color }}>
       {data.title}
       {(data.hidden > 0 || data.expanded) && (
-        <button className="lhead-more" onClick={(e) => (e.stopPropagation(), data.onToggle(data.root))}>
+        <button className="lhead-more nodrag" onClick={(e) => (e.stopPropagation(), data.onToggle(data.root))}>
           {data.expanded ? "收起" : `+${data.hidden}`}
         </button>
       )}
@@ -45,7 +46,7 @@ const HeadNode = memo(({ data }: NodeProps<Node<HeadData, "head">>) => (
       {data.from && <> · 由 {data.from} 开出</>}
     </div>
   </div>
-));
+);
 
 /** 注意事项只取第一句，完整内容在悬停提示和右栏里 */
 const firstClause = (s: string) => {
@@ -57,6 +58,8 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
   const { fn } = data;
   const a = fn.annotation;
   return (
+    <>
+    {data.head && <LaneHead data={data.head} />}
     <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
       <Handle id="t" type="target" position={Position.Top} style={{ left: 40 }} />
       <Handle id="l" type="target" position={Position.Left} />
@@ -84,6 +87,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
       {data.note && <div className="pcard-note">✎ {data.note}</div>}
       {data.via && <div className="pcard-via">经 {data.via.join(" → ")}</div>}
     </div>
+    </>
   );
 });
 
@@ -109,7 +113,7 @@ const StickyNode = memo(({ data }: NodeProps<Node<StickyData, "sticky">>) => {
   );
 });
 
-const nodeTypes = { head: HeadNode, card: CardNode, sticky: StickyNode };
+const nodeTypes = { card: CardNode, sticky: StickyNode };
 
 // ---------- 边：只走横竖 ----------
 
@@ -223,20 +227,6 @@ function Inner({ project, ix, selected, notes, stickies, onStickies, onSelect, o
     const size = (id: string) => measured.current.get(id) ?? estimate(ix.byId.get(id)!, detail, notes[id], viaOf(id));
     const lay = placeLanes(model, size);
     const ns: AnyNode[] = [];
-    const lanes = model.lanes.filter((l) => l.root !== model.boot);
-    lanes.forEach((l, i) => {
-      const h = lay.heads[i];
-      ns.push({
-        id: "head:" + l.root,
-        type: "head",
-        position: { x: h.x, y: h.y },
-        style: { width: h.width, height: h.height },
-        data: { title: l.title, sub: l.sub, from: l.from && l.from !== model.boot ? shortName(ix.byId.get(l.from)!) : undefined, color: l.color, root: l.root, hidden: l.hidden, expanded: expanded.has(l.root), onToggle: toggle },
-        draggable: false,
-        selectable: false,
-        zIndex: -1,
-      } as AnyNode);
-    });
     for (const l of model.lanes)
       for (const id of l.visible) {
         const sp = saved[id];
@@ -244,7 +234,18 @@ function Inner({ project, ix, selected, notes, stickies, onStickies, onSelect, o
           id,
           type: "card",
           position: sp ? { x: sp[0], y: sp[1] } : lay.pos.get(id)!,
-          data: { fn: ix.byId.get(id)!, color: l.color, entry: id === l.root, detail, via: l.via.get(id), note: notes[id] },
+          data: {
+            fn: ix.byId.get(id)!,
+            color: l.color,
+            entry: id === l.root,
+            detail,
+            via: l.via.get(id),
+            note: notes[id],
+            head:
+              id === l.root && id !== model.boot
+                ? { title: l.title, sub: l.sub, from: l.from && l.from !== model.boot ? shortName(ix.byId.get(l.from)!) : undefined, color: l.color, root: l.root, hidden: l.hidden, expanded: expanded.has(l.root), onToggle: toggle }
+                : undefined,
+          },
           selected: id === selected,
         } as AnyNode);
       }

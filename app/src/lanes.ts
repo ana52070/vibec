@@ -271,7 +271,8 @@ export const CARD_W = 300;
 const INDENT = 26;
 const LANE_GAP = 150;
 const V_GAP = 34;
-const HEAD_H = 56;
+/** 入口卡片上方的列标题高度（标题是入口卡片的一部分） */
+const HEAD_H = 50;
 /** 线程太多时换行：每行最多几列 */
 export const PER_ROW = 5;
 
@@ -307,13 +308,14 @@ export function placeLanes(m: LaneModel, size: (id: string) => Size): Placed {
       top = rowBottom + 70;
     }
     // 被同一行别的列开出来的线程：从开它的那张卡的高度开始，连线就是一条横线
-    let y = top + HEAD_H;
+    let y = top;
     for (const e of m.edges)
       if (e.kind === "spawn" && e.to === l.root && !e.boot) {
         const p = pos.get(e.from);
-        if (p && p.y >= top) y = Math.max(y, p.y);
+        // 让入口卡片的卡身和开它的那张卡对齐（标题在卡身上方）
+        if (p && p.y >= top) y = Math.max(y, p.y - HEAD_H);
       }
-    const startY = y;
+    const startY = y + HEAD_H;
     for (const v of l.visible) {
       pos.set(v, { x: x + INDENT * (l.depth.get(v) ?? 0), y });
       y += size(v).height + V_GAP;

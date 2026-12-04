@@ -78,15 +78,14 @@ code, .mono { font-family: var(--mono); }
 .canvas { flex: 1; min-height: 0; background: var(--bg); }
 
 /* ===================== 线程画布 ===================== */
-.react-flow__node-head { pointer-events: none !important; }
-.lhead { width: 100%; height: 100%; border-left: 1px dashed; padding: 0 0 0 14px; }
+.lhead { height: 50px; padding: 0 0 0 2px; cursor: grab; }
 .lhead-t { font-family: var(--serif); font-weight: 700; font-size: 17px; display: flex; align-items: center; gap: 8px; }
 .lhead-s { font-family: var(--mono); font-size: 11px; color: var(--mute); margin-top: 2px; }
-.lhead-more { pointer-events: auto; font-family: var(--sans); font-size: 11px; padding: 0 8px; color: var(--mute); }
+.lhead-more { font-family: var(--sans); font-size: 11px; padding: 0 8px; color: var(--mute); }
 
-.pcard { width: 300px; background: #fff; border: 1px solid var(--rule); border-radius: 8px; padding: 11px 14px 12px; line-height: 1.45; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.03); transition: box-shadow 0.15s, border-color 0.15s; }
+.pcard { position: relative; width: 300px; background: #fff; border: 1px solid var(--rule); border-radius: 8px; padding: 11px 14px 12px; line-height: 1.45; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.03); transition: box-shadow 0.15s, border-color 0.15s; }
 .pcard:hover { box-shadow: 0 8px 24px rgba(60, 50, 30, 0.1); border-color: #cfc6b4; }
-.pcard.entry { border-top: 4px solid; }
+.pcard.entry { border-top-width: 4px; border-top-style: solid; }
 .pcard.st-missing { border-style: dashed; }
 .pcard.st-stale { border-color: #e9b4b4; }
 .pcard.selected { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
