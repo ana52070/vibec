@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vibec-core", "crates/vibec-cli"]
+members = ["crates/vibec-core", "crates/vibec-cli", "app/src-tauri"]
 
 [profile.release]
 opt-level = 3

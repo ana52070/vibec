@@ -48,7 +48,11 @@ const SYNC_HINTS: &[&str] = &[
 const SPAWN_HINTS: &[&str] = &["thread", "async", "jthread", "emplace_back", "submit", "enqueue"];
 
 pub fn is_sync_type(ty: &str) -> bool {
-    let t = ty.to_ascii_lowercase();
+    let t = ty.to_ascii_lowercase().replace(' ', "");
+    // atomic<bool> 多是 running_/online_ 这类开关标志，不代表数据流，不算
+    if t.contains("atomic<bool>") || t.contains("atomic_bool") || t.contains("atomic_flag") {
+        return false;
+    }
     SYNC_HINTS.iter().any(|h| t.contains(h))
 }
 
@@ -355,7 +359,9 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
     if n.child_count() == 0 {
         st.hasher.update(text(n, src).as_bytes());
         st.hasher.update(b" ");
-        if kind == "identifier" {
+        // type_identifier：`std::unique_lock<std::mutex> lock(m_);` 会被解析成函数声明（most vexing parse），
+        // m_ 变成了“类型”。之后会与类成员求交集，所以多收集无害。
+        if kind == "identifier" || kind == "type_identifier" {
             st.idents.insert(text(n, src).to_string());
         }
         return;
