@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>方案 A · 泳道时序</title>
+<style>
+:root{--ink:#111;--mute:#777;--rule:#e4e4e4;--red:#d62828;--blue:#1d4ed8;--green:#0f8a5f;--amber:#b45309;--sans:"Inter","Helvetica Neue","Microsoft YaHei UI",sans-serif;--mono:"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;font-family:var(--sans);color:var(--ink);background:#fff}
+header{display:flex;align-items:baseline;gap:18px;padding:18px 28px;border-bottom:3px solid var(--ink)}
+header h1{margin:0;font-size:22px;letter-spacing:-.5px}header .tag{font-size:12px;color:var(--mute)}
+.scen{display:flex;gap:0;padding:0 28px;border-bottom:1px solid var(--rule)}
+.scen div{padding:12px 16px;font-size:13px;color:var(--mute);border-bottom:3px solid transparent;cursor:pointer}
+.scen div.on{color:var(--ink);font-weight:700;border-color:var(--red)}
+.board{position:relative;padding:20px 28px 40px;overflow-x:auto}
+.grid{display:grid;grid-template-columns:170px repeat(7,190px);row-gap:0;position:relative}
+.lane{grid-column:1;display:flex;flex-direction:column;justify-content:center;padding:14px 12px 14px 0;border-top:1px solid var(--rule);min-height:118px}
+.lane b{font-size:14px}.lane span{font-size:11px;color:var(--mute);font-family:var(--mono)}
+.lane i{display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:middle}
+.cell{border-top:1px solid var(--rule);min-height:118px;padding:14px 10px;display:flex;align-items:center}
+.step{position:relative;background:#fff;border:1.5px solid var(--ink);padding:9px 11px 9px;width:100%;font-size:13px;line-height:1.45;z-index:2}
+.step .n{position:absolute;left:-1.5px;top:-20px;font-size:11px;font-weight:800;background:var(--ink);color:#fff;padding:1px 7px}
+.step .fn{display:block;margin-top:5px;font-family:var(--mono);font-size:11px;color:var(--mute)}
+.step.ext{border-style:dashed;background:#fafafa}
+.step.hot{border-color:var(--red);box-shadow:4px 4px 0 rgba(214,40,40,.15)}
+.step .warn{display:block;margin-top:6px;font-size:11px;color:var(--red)}
+.loopband{position:absolute;border:2px dashed #bbb;border-radius:2px;z-index:1;pointer-events:none}
+.loopband span{position:absolute;top:-11px;left:10px;background:#fff;padding:0 6px;font-size:11px;color:var(--mute);font-weight:700}
+svg.wires{position:absolute;left:0;top:0;pointer-events:none;z-index:3;overflow:visible}
+.legend{display:flex;gap:26px;padding:14px 28px;border-top:1px solid var(--rule);font-size:12px;color:var(--mute)}
+.legend em{display:inline-block;width:28px;border-top:2px solid var(--ink);vertical-align:middle;margin-right:6px}
+.note{margin:0 28px 30px;padding:14px 18px;background:#f6f6f4;font-size:13px;line-height:1.7;max-width:1100px}
+.note b{color:var(--red)}
+</style></head><body>
+<header><h1>方案 A · 泳道时序</h1><span class="tag">每个线程一条泳道，时间从左往右。像看示波器 / 时序图那样读程序。</span></header>
+<div class="scen"><div class="on">场景：网页打开自动跟踪 → 相机转到预置位</div><div>启动流程</div><div>网页修改相机 IP</div><div>PLC 高度变化</div></div>
+<div class="board">
+<div class="grid" id="g">
+  <div class="lane" style="grid-row:1"><b><i style="background:#999"></i>浏览器</b><span>外部</span></div>
+  <div class="lane" style="grid-row:2"><b><i style="background:var(--green)"></i>网页线程</b><span>task_webserver</span></div>
+  <div class="lane" style="grid-row:3"><b><i style="background:var(--blue)"></i>跟踪线程</b><span>task_modbusTCP</span></div>
+  <div class="lane" style="grid-row:4"><b><i style="background:var(--amber)"></i>相机线程 ×N</b><span>move_camera_thread</span></div>
+  <div class="lane" style="grid-row:5"><b><i style="background:#999"></i>PLC / 相机</b><span>外部设备</span></div>
+
+  <!-- 空白格子 -->
+  <script>for(let r=1;r<=5;r++)for(let c=2;c<=8;c++)document.write(`<div class="cell" style="grid-row:${r};grid-column:${c}" id="c${r}-${c}"></div>`)</script>
+</div>
+<svg class="wires" id="w"></svg>
+</div>
+<div class="legend"><span><em></em>同一线程内的下一步</span><span><em style="border-color:var(--red);border-top-style:dashed"></em>跨线程交接（唤醒 / 共享变量）</span><span><em style="border-color:#999;border-top-style:dotted"></em>与外部设备通信</span><span>⬚ 虚线框 = 循环</span></div>
+<div class="note">怎么读：沿着编号 <b>①→⑨</b> 走。<b>红色虚线</b>表示控制权从一个线程交到另一个线程，这是多线程程序里最容易出 bug 的地方。点击任意方块，右侧会弹出代码（样稿里没有做）。</div>
+
+<script>
+const steps=[
+ [1,2,'1','用户在网页上点“开启自动跟踪”','GET /track_state_cfg.cgi?cam_preset_task_state=1','ext'],
+ [2,2,'2','收到请求，按网址分给 deal_strack_state','Handle_Request_Message()'],
+ [2,3,'3','把跟踪开关改成 1，存进 track.json','deal_strack_state()','', '开关改写没有加锁'],
+ [2,4,'4','拿锁，发信号叫醒跟踪线程','pthread_cond_signal(&cond)','hot'],
+ [3,4,'5','醒来，进入跟踪循环','task_modbusTCP() · while(1)'],
+ [5,5,'6','PLC 返回起升高度、箱型','Modbus TCP 读寄存器','ext'],
+ [3,5,'7','读 PLC 数据存进 track_config','parse_modbus_data()'],
+ [3,6,'8','按高度算出第几号预置位，和上次一样就跳过','Preset_caculate_deal()'],
+ [4,7,'9','每台在线相机开一个线程，发 ONVIF“转到预置位”，最多等 1 秒','move_camera_thread() → ptz_camera_goto_preset()'],
+ [5,8,'10','相机云台转到预置位','ONVIF GotoPreset','ext'],
+ [3,8,'11','睡 Read_interval 毫秒，回到 ⑦','usleep(Read_interval*1000)'],
+];
+for(const [r,c,n,t,fn,cls,warn] of steps){
+  document.getElementById(`c${r}-${c}`).innerHTML=`<div class="step ${cls||''}" id="s${n}"><span class="n">${n}</span>${t}<span class="fn">${fn}</span>${warn?`<span class="warn">⚠ ${warn}</span>`:''}</div>`;
+}
+const wires=[[1,2,'k'],[2,3,'k'],[3,4,'k'],[4,5,'x','cond 唤醒'],[5,7,'k'],[7,6,'e'],[6,7,'e'],[7,8,'k'],[8,9,'x','新建线程'],[9,10,'e'],[8,11,'k'],[9,11,'x','pthread_join 等全部转完']];
+function draw(){
+  const svg=document.getElementById('w'),b=document.querySelector('.board').getBoundingClientRect();
+  svg.setAttribute('width',b.width);svg.setAttribute('height',b.height);
+  let h='<defs>'+['k','x','e'].map(k=>`<marker id="m${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${k==='x'?'#d62828':k==='e'?'#999':'#111'}"/></marker>`).join('')+'</defs>';
+  for(const [a,z,k,label] of wires){
+    const A=document.getElementById('s'+a).getBoundingClientRect(),Z=document.getElementById('s'+z).getBoundingClientRect();
+    let x1,y1,x2,y2;
+    if(Math.abs(A.left-Z.left)<5){x1=A.left+A.width/2;y1=A.top<Z.top?A.bottom:A.top;x2=x1;y2=A.top<Z.top?Z.top-18:Z.bottom}
+    else{x1=A.right;y1=A.top+A.height/2;x2=Z.left;y2=Z.top+Z.height/2}
+    x1-=b.left;x2-=b.left;y1-=b.top;y2-=b.top;
+    const mx=(x1+x2)/2;
+    const d=Math.abs(x1-x2)<5?`M${x1},${y1}L${x2},${y2}`:`M${x1},${y1}L${mx},${y1}L${mx},${y2}L${x2},${y2}`;
+    const col=k==='x'?'#d62828':k==='e'?'#999':'#111';
+    h+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="${k==='x'?2.2:1.4}" ${k==='x'?'stroke-dasharray="7 4"':k==='e'?'stroke-dasharray="2 3"':''} marker-end="url(#m${k})"/>`;
+    if(label)h+=`<text x="${mx+6}" y="${(y1+y2)/2}" font-size="11.5" font-weight="700" fill="#d62828" style="paint-order:stroke;stroke:#fff;stroke-width:4px">${label}</text>`;
+  }
+  // 循环框：跟踪线程 ⑤~⑪
+  const s5=document.getElementById('s7').getBoundingClientRect(),s11=document.getElementById('s11').getBoundingClientRect(),s9=document.getElementById('s9').getBoundingClientRect(),s6=document.getElementById('s6').getBoundingClientRect();
+  h+=`<rect x="${s5.left-b.left-8}" y="${s5.top-b.top-28}" width="${s11.right-s5.left+16}" height="${s6.bottom-s5.top+36}" fill="none" stroke="#bbb" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${s5.left-b.left}" y="${s5.top-b.top-33}" font-size="11.5" font-weight="700" fill="#777">循环 while(1)：跟踪开着就一直重复 ⑦ → ⑪</text>`;
+  svg.innerHTML=h;
+}
+addEventListener('load',draw);addEventListener('resize',draw);
+</script>
+</body></html>
