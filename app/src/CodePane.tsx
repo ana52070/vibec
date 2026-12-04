@@ -1,5 +1,4 @@
-import { cpp } from "@codemirror/lang-cpp";
-import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { cppExtensions } from "./codeTheme";
 import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
@@ -63,8 +62,7 @@ export default function CodePane({ file, from, to, focus, version }: Props) {
         doc: text,
         extensions: [
           lineNumbers(),
-          cpp(),
-          syntaxHighlighting(defaultHighlightStyle),
+          ...cppExtensions(),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           deco.current.of(decorations(state, from, to, null)),

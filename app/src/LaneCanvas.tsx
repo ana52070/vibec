@@ -190,6 +190,7 @@ function estimate(f: Fn, detail: boolean, note?: string, via?: string[]): Size {
 // ---------- 画布 ----------
 
 interface Props {
+  onOpenFile?: (rel: string, line: number) => void;
   project: ProjectView;
   ix: Index;
   selected: string | null;
@@ -204,7 +205,14 @@ interface Props {
 
 const VIEW = "lanes";
 
-function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onOpen }: Props) {
+function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onOpen, onOpenFile }: Props) {
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("pointerdown", close); window.addEventListener("keydown", close); window.addEventListener("blur", close);
+    return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("keydown", close); window.removeEventListener("blur", close); };
+  }, [menu]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState(false);
   const [showVars, setShowVars] = useState(false);
@@ -224,8 +232,8 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       return n;
     });
 
-  // 写了备注的、审阅中改动过的函数一定画出来
-  const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? [])]), [notes, changed]);
+  // 编辑器定位的目标也要展开，保证折叠卡片能被选中并移入视野。
+  const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? []), ...(selected ? [selected] : [])]), [notes, changed, selected]);
   const model = useMemo(() => buildLanes(project, ix, expanded, pinned), [project, ix, expanded, pinned]);
   const viaOf = (id: string) => model.lanes[model.laneOf.get(id) ?? -1]?.via.get(id);
 
@@ -260,6 +268,11 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
           selected: id === selected,
         } as AnyNode);
       }
+    // 不属于现有线程的定位目标临时展示在右侧，切换选择后随之收起。
+    if (selected && ix.byId.has(selected) && !ns.some(n => n.id === selected)) {
+      const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 100;
+      ns.push({ id: selected, type: "card", position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], change: changed?.get(selected) } });
+    }
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
     setNodes(ns);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -341,7 +354,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     const inside = sx >= 0 && sy >= 0 && sx + w * zoom <= el.width && sy + h * zoom <= el.height;
     if (!inside) rf.setCenter(n.position.x + w / 2, n.position.y + h / 2, { zoom: Math.max(zoom, 0.8), duration: 350 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+  }, [selected, nodes, initialized]);
 
   const persist = (_: unknown, node: AnyNode) => {
     if (node.type === "sticky") {
@@ -383,6 +396,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}
       onNodeClick={(_, n) => n.type === "card" && onSelect(n.id)}
+      onNodeContextMenu={(e, n) => { if (n.type !== "card") return; e.preventDefault(); setMenu({ id: n.id, x: Math.min(e.clientX, window.innerWidth - 170), y: Math.min(e.clientY, window.innerHeight - 90) }); }}
       onNodeDoubleClick={(_, n) => n.type === "card" && onOpen(n.id)}
       onPaneClick={() => onSelect(null)}
       onNodeDragStop={persist}
@@ -393,6 +407,10 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       minZoom={0.1}
       maxZoom={2}
     >
+      {menu && <div className="ed-context" role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()}>
+        <button role="menuitem" disabled={!onOpenFile} onClick={() => { const f = ix.byId.get(menu.id); if (f) onOpenFile?.(f.file, f.line); setMenu(null); }}>打开源码</button>
+        <button role="menuitem" onClick={() => { onOpen(menu.id); setMenu(null); }}>看逻辑</button>
+      </div>}
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#e2dccf" />
       <Controls showInteractive={false} position="bottom-left" />
       {model.vars.length > 0 && (

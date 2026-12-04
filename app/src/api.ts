@@ -141,6 +141,9 @@ export interface Changes {
   functions: ChangedFn[];
 }
 
+export interface FileMeta { text: string; mtime: number }
+export interface LineChanges { added: [number, number][]; modified: [number, number][]; deleted: number[] }
+
 export const inTauri = "__TAURI_INTERNALS__" in window;
 
 export interface SearchQuery {
@@ -183,6 +186,13 @@ const web = {
     if (q.maxResults !== undefined) params.set("max", String(q.maxResults));
     return getJson(`/__vibec/grep?${params}`) as Promise<SearchResult>;
   },
+  readFileMeta: (rel: string): Promise<FileMeta> => getJson(`/__vibec/file-meta?rel=${encodeURIComponent(rel)}`),
+  writeFile: async (rel: string, content: string, expectedMtime?: number): Promise<number> => {
+    const r = await fetch("/__vibec/write", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rel, content, expectedMtime }) });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  },
+  fileLineChanges: (rel: string): Promise<LineChanges> => getJson(`/__vibec/file-changes?rel=${encodeURIComponent(rel)}`),
   open: async (_path: string) => {
     const r = await fetch("/__vibec/view");
     if (!r.ok) throw new Error(await r.text());
@@ -215,6 +225,9 @@ export const api = inTauri
       searchText: (q: SearchQuery) => invoke<SearchResult>("search_text", { q }),
       open: (path: string) => invoke<ProjectView>("open_project", { path }),
       reload: () => invoke<ProjectView>("reload"),
+      readFileMeta: (rel: string) => invoke<FileMeta>("read_file_meta", { rel }),
+      writeFile: (rel: string, content: string, expectedMtime?: number) => invoke<number>("write_file", { rel, content, expectedMtime: expectedMtime ?? null }),
+      fileLineChanges: (rel: string) => invoke<LineChanges>("file_line_changes", { rel }),
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),
       saveLayout: (view: string, positions: Record<string, [number, number]>) => invoke<void>("save_layout", { view, positions }),

@@ -36,6 +36,8 @@ enum Cmd {
         #[arg(long, default_value_t = 2000)]
         max_results: usize,
     },
+    /// 文件工作区行标记（JSON 输出）
+    FileChanges { rel: String },
     /// 工程概览：模块、线程、说明覆盖率
     Map {
         #[arg(long)]
@@ -121,6 +123,7 @@ fn run() -> Result<()> {
             vibec_core::search::compile_query(&q).context("搜索表达式无效")?;
             println!("{}", serde_json::to_string(&vibec_core::search::search(&cli.dir, &q))?);
         }
+        Cmd::FileChanges { rel } => println!("{}", serde_json::to_string(&vibec_core::git::file_line_changes(&cli.dir, &rel)?)?),
         Cmd::Init { include } => {
             let p = Project::open(&cli.dir)?;
             let mut c = p.config.clone();
