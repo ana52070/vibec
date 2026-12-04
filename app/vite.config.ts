@@ -41,7 +41,8 @@ function vibecWeb(): Plugin {
           res.setHeader("content-type", "text/plain; charset=utf-8");
           res.end(fs.readFileSync(p));
         } else if (url.pathname === "/__vibec/git-info" || url.pathname === "/__vibec/git-changes") {
-          const args = url.pathname.endsWith("info") ? ["git-info"] : ["changes", url.searchParams.get("target") ?? "worktree", "--json"];
+          const q = (k: string) => url.searchParams.get(k);
+          const args = url.pathname.endsWith("info") ? ["git-info", ...(q("ref") ? ["--ref", q("ref")!] : []), ...(q("author") ? ["--author", q("author")!] : [])] : ["changes", url.searchParams.get("target") ?? "worktree", "--json"];
           execFile(exe, ["-C", root, ...args], { maxBuffer: 64 << 20 }, (err, out, errOut) => {
             res.statusCode = err ? 500 : 200;
             res.setHeader("content-type", "application/json; charset=utf-8");

@@ -50,11 +50,18 @@ pub struct GitInfo {
     pub base: Option<String>,
     /// 未提交的文件数
     pub dirty: usize,
-    /// 当前分支相对主线的提交；在主线上时是最近 30 个提交
+    /// 正在查看的分支（log_ref）的提交，最新在前
     pub commits: Vec<Commit>,
+    /// 本地分支
+    pub branches: Vec<String>,
+    /// 最近提交里出现过的作者
+    pub authors: Vec<String>,
+    /// 当前分支相对主线多出来的提交数
+    pub ahead: usize,
 }
 
-pub fn info(root: &Path) -> GitInfo {
+/// log_ref：查看哪个分支的提交（默认 HEAD，只看不 checkout）；author：只看这个作者
+pub fn info(root: &Path, log_ref: Option<&str>, author: Option<&str>) -> GitInfo {
     if git(root, &["rev-parse", "--is-inside-work-tree"]).is_err() {
         return GitInfo::default();
     }
@@ -65,11 +72,13 @@ pub fn info(root: &Path) -> GitInfo {
         .map(|s| s.to_string())
         .filter(|b| Some(b) != branch.as_ref());
     let dirty = git(root, &["status", "--porcelain", "-z"]).map(|o| o.split(|&b| b == 0).filter(|s| !s.is_empty()).count()).unwrap_or(0);
-    let range = base.as_ref().map(|b| format!("{b}..HEAD"));
-    let mut args = vec!["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct", "-n", "60"];
-    if let Some(r) = &range {
-        args.push(r);
+    let rf = log_ref.filter(|r| !r.is_empty()).unwrap_or("HEAD").to_string();
+    let au = author.filter(|a| !a.is_empty()).map(|a| format!("--author={a}"));
+    let mut args = vec!["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct", "-n", "100", rf.as_str()];
+    if let Some(a) = &au {
+        args.push(a);
     }
+    args.push("--");
     let commits = git_s(root, &args)
         .unwrap_or_default()
         .lines()
@@ -78,7 +87,15 @@ pub fn info(root: &Path) -> GitInfo {
             (p.len() == 5).then(|| Commit { sha: p[0].into(), short: p[1].into(), subject: p[2].into(), author: p[3].into(), time: p[4].parse().unwrap_or(0) })
         })
         .collect();
-    GitInfo { is_repo: true, branch, base, dirty, commits }
+    let branches = git_s(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads"]).unwrap_or_default().lines().map(String::from).collect();
+    let mut authors: Vec<String> = vec![];
+    for a in git_s(root, &["log", "--format=%an", "-n", "300", "--all"]).unwrap_or_default().lines() {
+        if !authors.iter().any(|x| x == a) {
+            authors.push(a.to_string());
+        }
+    }
+    let ahead = base.as_ref().and_then(|b| git_s(root, &["rev-list", "--count", &format!("{b}..HEAD")]).ok()).and_then(|n| n.parse().ok()).unwrap_or(0);
+    GitInfo { is_repo: true, branch, base, dirty, commits, branches, authors, ahead }
 }
 
 #[derive(Debug, Serialize, Clone, Copy, PartialEq)]
@@ -105,6 +122,8 @@ pub struct ChangedFn {
     pub new: Option<String>,
     /// 新函数体哈希（删除时为旧的），用来记“已审”
     pub hash: String,
+    /// 新版本里改动的行，相对函数首行的偏移 [起, 止]（给函数逻辑视图标出改了哪几行）
+    pub ranges: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, Serialize)]
@@ -154,13 +173,17 @@ fn overlaps(rs: &[(u32, u32)], a: u32, b: u32) -> bool {
     rs.iter().any(|&(x, y)| x <= b && a <= y)
 }
 
+fn rel_ranges(rs: &[(u32, u32)], a: u32, b: u32) -> Vec<[u32; 2]> {
+    rs.iter().filter(|&&(x, y)| x <= b && a <= y).map(|&(x, y)| [x.max(a) - a, y.min(b) - a]).collect()
+}
+
 fn body(src: &str, a: u32, b: u32) -> String {
     src.lines().skip(a.saturating_sub(1) as usize).take((b + 1 - a) as usize).collect::<Vec<_>>().join("\n")
 }
 
 /// target：`worktree`（未提交的改动）、`branch`（本分支相对主线的全部改动，含未提交）、或某个提交的 sha
 pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
-    let gi = info(root);
+    let gi = info(root, None, None);
     if !gi.is_repo {
         bail!("这个工程不是 git 仓库");
     }
@@ -240,6 +263,7 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
                     old: Some(body(&old_src, o.line, o.end_line)),
                     new: Some(body(&new_src, f.line, f.end_line)),
                     hash: f.hash.clone(),
+                    ranges: rel_ranges(&new_r, f.line, f.end_line),
                 }),
                 None => out.push(ChangedFn {
                     id: f.id.clone(),
@@ -252,6 +276,7 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
                     old: None,
                     new: Some(body(&new_src, f.line, f.end_line)),
                     hash: f.hash.clone(),
+                    ranges: rel_ranges(&new_r, f.line, f.end_line),
                 }),
             }
         }
@@ -268,6 +293,7 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
                     old: Some(body(&old_src, o.line, o.end_line)),
                     new: None,
                     hash: o.hash.clone(),
+                    ranges: vec![],
                 });
             }
         }

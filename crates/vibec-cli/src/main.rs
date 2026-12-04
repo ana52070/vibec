@@ -66,7 +66,13 @@ enum Cmd {
     },
     /// git 概况（分支、主线、未提交文件数、提交列表），JSON 输出
     #[command(name = "git-info")]
-    GitInfo,
+    GitInfo {
+        /// 查看哪个分支的提交（默认 HEAD）
+        #[arg(long = "ref")]
+        log_ref: Option<String>,
+        #[arg(long)]
+        author: Option<String>,
+    },
     Init {
         /// 只扫描这些目录，可多次指定
         #[arg(long)]
@@ -171,9 +177,9 @@ fn run() -> Result<()> {
                 }
             }
         }
-        Cmd::GitInfo => {
+        Cmd::GitInfo { log_ref, author } => {
             let p = Project::open(&cli.dir)?;
-            println!("{}", serde_json::to_string_pretty(&vibec_core::git::info(&p.root))?);
+            println!("{}", serde_json::to_string_pretty(&vibec_core::git::info(&p.root, log_ref.as_deref(), author.as_deref()))?);
         }
         Cmd::Show { id, no_code } => {
             let p = Project::open(&cli.dir)?;

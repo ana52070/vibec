@@ -113,6 +113,9 @@ export interface GitInfo {
   base: string | null;
   dirty: number;
   commits: Commit[];
+  branches: string[];
+  authors: string[];
+  ahead: number;
 }
 export type ChangeKind = "added" | "modified" | "deleted";
 export interface ChangedFn {
@@ -126,6 +129,8 @@ export interface ChangedFn {
   old: string | null;
   new: string | null;
   hash: string;
+  /** 改动的行，相对函数首行的偏移 */
+  ranges: [number, number][];
 }
 export interface Changes {
   target: string;
@@ -162,7 +167,7 @@ const web = {
   saveNotes: async (notes: Record<string, string>, stickies: Sticky[]) => {
     await fetch("/__vibec/notes", { method: "POST", body: JSON.stringify({ notes, stickies }) });
   },
-  gitInfo: async (): Promise<GitInfo> => (await getJson("/__vibec/git-info")) as GitInfo,
+  gitInfo: async (ref?: string, author?: string): Promise<GitInfo> => (await getJson(`/__vibec/git-info?ref=${encodeURIComponent(ref ?? "")}&author=${encodeURIComponent(author ?? "")}`)) as GitInfo,
   gitChanges: async (target: string): Promise<Changes> => (await getJson(`/__vibec/git-changes?target=${encodeURIComponent(target)}`)) as Changes,
   saveReviewed: async (reviewed: Record<string, string>) => {
     await fetch("/__vibec/reviewed", { method: "POST", body: JSON.stringify({ reviewed }) });
@@ -177,7 +182,7 @@ export const api = inTauri
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),
       saveLayout: (view: string, positions: Record<string, [number, number]>) => invoke<void>("save_layout", { view, positions }),
       saveNotes: (notes: Record<string, string>, stickies: Sticky[]) => invoke<void>("save_notes", { notes, stickies }),
-      gitInfo: () => invoke<GitInfo>("git_info"),
+      gitInfo: (ref?: string, author?: string) => invoke<GitInfo>("git_info", { logRef: ref || null, author: author || null }),
       gitChanges: (target: string) => invoke<Changes>("git_changes", { target }),
       saveReviewed: (reviewed: Record<string, string>) => invoke<void>("save_reviewed", { reviewed }),
     }

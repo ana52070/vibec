@@ -222,14 +222,6 @@ code, .mono { font-family: var(--mono); }
 .welcome { margin-top: 20vh; }
 
 /* 窄窗口：画布占满，代码视角变成右侧抽屉，侧栏隐藏 */
-@media (max-width: 1100px) {
-  .main, .main.no-sel, .main.has-sel { grid-template-columns: 1fr; position: relative; }
-  .sidebar { display: none; }
-  .pane-right { position: absolute; right: 0; top: 0; bottom: 0; width: min(560px, 92%); box-shadow: -8px 0 24px rgba(60, 50, 30, 0.08); z-index: 10; }
-  .main.no-sel .pane-right { display: none; }
-  .root, .hint, .cov { display: none; }
-  .stats { gap: 10px; }
-  .tabs { overflow-x: auto; }
 }
 
 /* 没有说明时的提示条 */

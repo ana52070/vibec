@@ -338,9 +338,9 @@ async fn save_notes(window: WebviewWindow, st: State<'_, AppState>, notes: BTree
 // ---------- git 审阅（只读） ----------
 
 #[tauri::command]
-async fn git_info(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::git::GitInfo> {
+async fn git_info(window: WebviewWindow, st: State<'_, AppState>, log_ref: Option<String>, author: Option<String>) -> R<vibec_core::git::GitInfo> {
     let root = root_of(&st, &window)?;
-    Ok(vibec_core::git::info(&root))
+    Ok(vibec_core::git::info(&root, log_ref.as_deref(), author.as_deref()))
 }
 
 #[tauri::command]

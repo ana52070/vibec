@@ -12,6 +12,8 @@ interface Ctx {
   onOpen: (id: string) => void;
   onHover: (r: { file: string; from: number; to: number } | null) => void;
   version: number;
+  /** 函数 ID → 审阅范围里改动的行（绝对行号） */
+  changedLines?: (id: string) => [number, number][];
 }
 
 const LOG_RE = /^(printf|fprintf|perror|puts|std::cout|std::cerr|cout|cerr|LOG\w*|log\w*|spdlog::\w+|qDebug)\b/;
@@ -21,9 +23,13 @@ const label = (b: Block, c: Ctx) => c.fn.annotation?.blocks?.[String(b.line - c.
 
 /** 一行：悬停时右侧源码高亮对应行 */
 function Row({ b, c, tw, onTw, className, children }: { b: Block; c: Ctx; tw?: string; onTw?: () => void; className?: string; children: React.ReactNode }) {
+  // 判断 / 循环只看它自己那一行，其余看整块
+  const [from, to] = b.kind === "if" || b.kind === "loop" || b.kind === "switch" ? [b.line, b.line] : [b.line, b.endLine];
+  const chg = (c.changedLines?.(c.fn.id) ?? []).some(([x, y]) => x <= to && from <= y);
   return (
     <div
-      className={`ol-row ${className ?? ""}`}
+      className={`ol-row ${className ?? ""} ${chg ? "chg" : ""}`}
+      title={chg ? "这一处在当前高亮的提交 / 改动里被改过" : undefined}
       onMouseEnter={(e) => (e.stopPropagation(), c.onHover({ file: c.fn.file, from: b.line, to: b.endLine }))}
       onMouseLeave={() => c.onHover(null)}
     >
@@ -206,11 +212,12 @@ interface Props {
   onNote: (text: string) => void;
   onOpen: (id: string) => void;
   onHover: (r: { file: string; from: number; to: number } | null) => void;
+  changedLines?: (id: string) => [number, number][];
 }
 
-export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover }: Props) {
+export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover, changedLines }: Props) {
   const a = fn.annotation;
-  const c: Ctx = { ix, fn, depth: 0, onOpen, onHover, version };
+  const c: Ctx = { ix, fn, depth: 0, onOpen, onHover, version, changedLines };
   const starters = (ix.inc.get(fn.id) ?? []).filter((e) => e.kind === "spawn" || e.kind === "flow");
   const callers = (ix.inc.get(fn.id) ?? []).filter((e) => e.kind === "call");
   const [stepsOpen, setStepsOpen] = useState(false);
