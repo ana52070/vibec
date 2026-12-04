@@ -7,7 +7,8 @@ import DiffView from "./DiffView";
 import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
 import LaneCanvas from "./LaneCanvas";
-import Sidebar from "./Sidebar";
+import Explorer from "./Explorer";
+import { Resizer, useSidebarResize } from "./Resizer";
 import TitleBar, { Icon } from "./TitleBar";
 import { buildIndex } from "./graph";
 import { buildLanes } from "./lanes";
@@ -24,6 +25,7 @@ type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
 type Rail = "info" | "commits" | "worktree";
 
 export default function App() {
+  const resize = useSidebarResize();
   const [project, setProject] = useState<ProjectView | null>(null);
   const [mode, setMode] = useState<Mode>({ mode: "zones" });
   const [history, setHistory] = useState<string[]>([]);
@@ -406,10 +408,23 @@ export default function App() {
       )}
 
       {project && ix ? (
-        <div className={`body ${leftOpen ? "l-on" : "l-off"} ${rightOpen ? "r-on" : "r-off"}`}>
+        <div style={resize.style} className={`body ${leftOpen ? "l-on" : "l-off"} ${rightOpen ? "r-on" : "r-off"} ${resize.className}`}>
           <section className="pane-left">
-            <Sidebar project={project} current={mode.mode === "blocks" ? mode.id : null} selected={selected} onFn={openBlocks} />
+            <Explorer key={project.root} project={project} version={version} currentFile={sel?.file ?? cur?.file ?? null} selectedFn={selected}
+              onOpenFile={(rel, line) => {
+                const functions = project.functions.filter((f) => f.file === rel).sort((a, b) => a.line - b.line);
+                const fn = (line === undefined ? undefined : functions.find((f) => f.line <= line && f.endLine >= line)) ?? functions[0];
+                if (fn) {
+                  setMode({ mode: "zones" });
+                  setSelected(fn.id);
+                  setPicked(null);
+                  setRail("info");
+                  setInfoTab("info");
+                  setRightOpen(true);
+                }
+              }} onOpenFn={openBlocks} />
           </section>
+          <Resizer {...resize.props("left")} />
           <section className="center">
             {mode.mode === "zones" ? (
               <LaneCanvas
@@ -431,6 +446,7 @@ export default function App() {
               cur && <BlockView key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
             )}
           </section>
+          <Resizer {...resize.props("right")} />
           <section className="pane-right">
             <div className="pane-right-wrap" key={rail}>
               {rightPane()}

@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use vibec_core::{Project, ProjectView, store};
 
+mod files;
+
 const LAUNCHER: &str = "launcher";
 
 struct Opened {
@@ -448,6 +450,8 @@ pub fn run() {
             open_project,
             reload,
             read_file,
+            files::list_files,
+            files::excluded_dirs,
             function_blocks,
             save_layout,
             save_notes,

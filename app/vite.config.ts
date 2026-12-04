@@ -28,6 +28,34 @@ function vibecWeb(): Plugin {
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
           });
+        } else if (url.pathname === "/__vibec/files") {
+          // 与桌面端一致：全部文件类型、跳过内部目录、不跟随符号链接、最多两万项。
+          const walk = async () => {
+            const files: string[] = [];
+            const skipped = new Set([".git", "node_modules", "target", ".vibec"]);
+            const visit = async (dir: string, rel: string, top = false) => {
+              let entries;
+              try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
+              catch (error) { if (top) throw error; return; }
+              entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+              for (const entry of entries) {
+                if (files.length >= 20000) return;
+                if (skipped.has(entry.name) || entry.isSymbolicLink()) continue;
+                const child = rel ? `${rel}/${entry.name}` : entry.name;
+                if (entry.isDirectory()) await visit(path.join(dir, entry.name), child);
+                else if (entry.isFile()) files.push(child);
+              }
+            };
+            await visit(root, "", true);
+            return files.sort();
+          };
+          walk().then((files) => {
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.end(JSON.stringify(files));
+          }, (error) => { res.statusCode = 500; res.end(String(error)); });
+        } else if (url.pathname === "/__vibec/excluded") {
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.end(JSON.stringify([".git", ".vibec", ".vscode", ".idea", "build", "cmake-build-debug", "cmake-build-release", "out", "target", "node_modules", "3rdpart", "3rdparty", "3rd", "third_party", "thirdparty", "external", "vendor", "deps"]));
         } else if (url.pathname === "/__vibec/blocks") {
           execFile(exe, ["-C", root, "blocks", url.searchParams.get("id") ?? "", "--json"], { maxBuffer: 64 << 20 }, (err, out, errOut) => {
             res.statusCode = err ? 500 : 200;
