@@ -1,0 +1,677 @@
+//! C/C++ 静态解析：tree-sitter 抽取函数、类、成员变量、调用和线程启动。
+//! 不做完整语义分析（没有类型推导），调用解析使用启发式，宁缺毋滥。
+
+use crate::model::*;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use tree_sitter::{Node, Parser};
+
+/// 解析前的原始调用
+#[derive(Debug, Clone)]
+struct RawCall {
+    name: String,
+    qualifier: Option<String>,
+    /// 调用对象表达式（`obj.f()` / `obj->f()` 中的 obj），this 已剥掉为 None
+    object: Option<String>,
+    spawn: bool,
+}
+
+struct RawFn {
+    func: Function,
+    calls: Vec<RawCall>,
+    /// 局部变量 / 参数名 → 类型文本
+    locals: HashMap<String, String>,
+}
+
+pub struct RawFile {
+    fns: Vec<RawFn>,
+    classes: Vec<(ClassInfo, Vec<String>)>, // (类, 基类)
+}
+
+const STD_COMMON: &[&str] = &[
+    "push", "pop", "push_back", "emplace_back", "emplace", "pop_front", "push_front", "size",
+    "empty", "clear", "get", "reset", "find", "insert", "erase", "begin", "end", "lock",
+    "unlock", "try_lock", "wait", "wait_for", "wait_until", "notify_one", "notify_all", "join",
+    "joinable", "detach", "load", "store", "exchange", "at", "data", "front", "back", "swap",
+    "count", "c_str", "str", "resize", "reserve", "append", "substr", "length", "first",
+    "second", "release", "value", "has_value", "value_or", "what", "fetch_add", "fetch_sub",
+    "compare_exchange_strong", "compare_exchange_weak", "count_ns", "time_since_epoch",
+    "assign", "write", "read", "close", "open", "is_open", "good", "fail", "flush", "seekg",
+    "tellg", "getline", "contains", "cbegin", "cend", "rbegin", "rend", "top", "set",
+];
+
+const SYNC_HINTS: &[&str] = &[
+    "mutex", "condition_variable", "queue", "deque", "atomic", "future", "promise",
+    "semaphore", "channel", "ringbuffer", "ring_buffer", "latch", "barrier",
+];
+
+const SPAWN_HINTS: &[&str] = &["thread", "async", "jthread", "emplace_back", "submit", "enqueue"];
+
+pub fn is_sync_type(ty: &str) -> bool {
+    let t = ty.to_ascii_lowercase();
+    SYNC_HINTS.iter().any(|h| t.contains(h))
+}
+
+fn text<'a>(n: Node, src: &'a [u8]) -> &'a str {
+    n.utf8_text(src).unwrap_or("")
+}
+
+fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 去掉模板实参：`Foo<T>::bar` → `Foo::bar`
+fn strip_templates(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0i32;
+    for c in s.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' if depth > 0 => depth -= 1,
+            _ if depth == 0 && !c.is_whitespace() => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn split_qual(s: &str) -> Vec<String> {
+    strip_templates(s).split("::").filter(|x| !x.is_empty()).map(|x| x.to_string()).collect()
+}
+
+fn named_children(n: Node) -> Vec<Node> {
+    let mut c = n.walk();
+    n.named_children(&mut c).collect()
+}
+
+fn find_function_declarator(n: Node) -> Option<Node> {
+    if n.kind() == "function_declarator" {
+        return Some(n);
+    }
+    if let Some(d) = n.child_by_field_name("declarator") {
+        if let Some(f) = find_function_declarator(d) {
+            return Some(f);
+        }
+    }
+    for ch in named_children(n) {
+        if matches!(ch.kind(), "pointer_declarator" | "reference_declarator" | "parenthesized_declarator" | "attributed_declarator") {
+            if let Some(f) = find_function_declarator(ch) {
+                return Some(f);
+            }
+        }
+    }
+    None
+}
+
+/// 从声明器中取出变量名（穿透指针、引用、数组、初始化）
+fn declarator_name(n: Node, src: &[u8]) -> Option<String> {
+    match n.kind() {
+        "identifier" | "field_identifier" => Some(text(n, src).to_string()),
+        "function_declarator" => None,
+        _ => {
+            if let Some(d) = n.child_by_field_name("declarator") {
+                return declarator_name(d, src);
+            }
+            for ch in named_children(n) {
+                if let Some(x) = declarator_name(ch, src) {
+                    return Some(x);
+                }
+            }
+            None
+        }
+    }
+}
+
+struct Ctx {
+    ns: Vec<String>,
+    class: Vec<String>,
+}
+
+pub fn parse_file(rel: &str, source: &str) -> Option<RawFile> {
+    let mut parser = Parser::new();
+    parser.set_language(&tree_sitter_cpp::LANGUAGE.into()).ok()?;
+    let tree = parser.parse(source, None)?;
+    let src = source.as_bytes();
+    let mut out = RawFile { fns: vec![], classes: vec![] };
+    let mut ctx = Ctx { ns: vec![], class: vec![] };
+    visit(tree.root_node(), src, rel, &mut ctx, &mut out);
+    Some(out)
+}
+
+fn module_of(rel: &str) -> String {
+    match rel.rfind('/') {
+        Some(i) => rel[..i].to_string(),
+        None => ".".to_string(),
+    }
+}
+
+fn visit(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
+    match n.kind() {
+        "namespace_definition" => {
+            let name = n.child_by_field_name("name").map(|x| text(x, src).to_string()).unwrap_or_default();
+            ctx.ns.push(name);
+            if let Some(b) = n.child_by_field_name("body") {
+                for ch in named_children(b) {
+                    visit(ch, src, rel, ctx, out);
+                }
+            }
+            ctx.ns.pop();
+        }
+        "class_specifier" | "struct_specifier" | "union_specifier" => {
+            let body = n.child_by_field_name("body");
+            let name = n.child_by_field_name("name").map(|x| strip_templates(text(x, src)));
+            match (body, name) {
+                (Some(body), Some(name)) => {
+                    let name = split_qual(&name).pop().unwrap_or(name);
+                    let mut fields = vec![];
+                    for ch in named_children(body) {
+                        if ch.kind() == "field_declaration" {
+                            let ty = ch.child_by_field_name("type").map(|t| collapse_ws(text(t, src))).unwrap_or_default();
+                            let mut c = ch.walk();
+                            for d in ch.children_by_field_name("declarator", &mut c) {
+                                if find_function_declarator(d).is_some() {
+                                    continue;
+                                }
+                                if let Some(fname) = declarator_name(d, src) {
+                                    fields.push(Field { sync: is_sync_type(&ty), name: fname, ty: ty.clone() });
+                                }
+                            }
+                        }
+                    }
+                    let mut bases = vec![];
+                    for ch in named_children(n) {
+                        if ch.kind() == "base_class_clause" {
+                            for b in named_children(ch) {
+                                if matches!(b.kind(), "type_identifier" | "qualified_identifier" | "template_type") {
+                                    if let Some(last) = split_qual(text(b, src)).pop() {
+                                        bases.push(last);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out.classes.push((
+                        ClassInfo { name: name.clone(), file: rel.to_string(), line: n.start_position().row as u32 + 1, fields },
+                        bases,
+                    ));
+                    ctx.class.push(name);
+                    for ch in named_children(body) {
+                        visit(ch, src, rel, ctx, out);
+                    }
+                    ctx.class.pop();
+                }
+                (Some(body), None) => {
+                    for ch in named_children(body) {
+                        visit(ch, src, rel, ctx, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        "function_definition" => {
+            if let Some(fs) = parse_function(n, src, rel, ctx) {
+                out.fns.extend(fs);
+            }
+        }
+        _ => {
+            for ch in named_children(n) {
+                visit(ch, src, rel, ctx, out);
+            }
+        }
+    }
+}
+
+fn parse_function(n: Node, src: &[u8], rel: &str, ctx: &Ctx) -> Option<Vec<RawFn>> {
+    let body = n.child_by_field_name("body")?;
+    let fd = find_function_declarator(n.child_by_field_name("declarator")?)?;
+    let name_node = fd.child_by_field_name("declarator")?;
+    let mut segs = split_qual(text(name_node, src));
+    let name = segs.pop()?;
+    let class = if let Some(c) = ctx.class.last() {
+        Some(c.clone())
+    } else {
+        segs.pop()
+    };
+    let qual = match &class {
+        Some(c) => format!("{c}::{name}"),
+        None => {
+            let ns: Vec<&str> = ctx.ns.iter().filter(|s| !s.is_empty()).map(|s| s.as_str()).collect();
+            if ns.is_empty() { name.clone() } else { format!("{}::{}", ns.join("::"), name) }
+        }
+    };
+
+    let sig_end = body.start_byte();
+    let signature = collapse_ws(std::str::from_utf8(&src[n.start_byte()..sig_end]).unwrap_or(""));
+    let signature: String = signature.chars().take(240).collect();
+
+    let mut locals = HashMap::new();
+    if let Some(params) = fd.child_by_field_name("parameters") {
+        for p in named_children(params) {
+            let ty = p.child_by_field_name("type").map(|t| collapse_ws(text(t, src))).unwrap_or_default();
+            if let Some(d) = p.child_by_field_name("declarator") {
+                if let Some(v) = declarator_name(d, src) {
+                    locals.insert(v, ty);
+                }
+            }
+        }
+    }
+
+    let mut st = BodyState::new(locals, Owner { qual: qual.clone(), class: class.clone(), file: rel.to_string() });
+    // 构造函数初始化列表也算函数体
+    for ch in named_children(n) {
+        if ch.kind() == "field_initializer_list" {
+            walk_body(ch, src, &mut st, false);
+        }
+    }
+    walk_body(body, src, &mut st, false);
+    let subs = std::mem::take(&mut st.subs);
+    let main = st.finish(name, signature, n);
+    Some(std::iter::once(main).chain(subs).collect())
+}
+
+/// 当前正在解析的具名函数（匿名线程 lambda 挂在它名下）
+#[derive(Clone)]
+struct Owner {
+    qual: String,
+    class: Option<String>,
+    file: String,
+}
+
+struct BodyState {
+    hasher: Sha256,
+    calls: Vec<RawCall>,
+    is_loop: bool,
+    idents: HashSet<String>,
+    locals: HashMap<String, String>,
+    owner: Owner,
+    /// 匿名线程（std::thread([..]{..}) / std::async([..]{..})）
+    subs: Vec<RawFn>,
+}
+
+impl BodyState {
+    fn new(locals: HashMap<String, String>, owner: Owner) -> Self {
+        Self { hasher: Sha256::new(), calls: vec![], is_loop: false, idents: HashSet::new(), locals, owner, subs: vec![] }
+    }
+    fn finish(self, name: String, signature: String, n: Node) -> RawFn {
+        let hash = self.hasher.finalize();
+        let hash: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+        let qual = if self.owner.qual.ends_with(&name) { self.owner.qual.clone() } else { format!("{}::{}", self.owner.qual, name) };
+        RawFn {
+            func: Function {
+                id: String::new(),
+                name,
+                qual,
+                class: self.owner.class.clone(),
+                module: module_of(&self.owner.file),
+                file: self.owner.file,
+                line: n.start_position().row as u32 + 1,
+                end_line: n.end_position().row as u32 + 1,
+                signature,
+                hash,
+                is_loop: self.is_loop,
+                thread_entry: false,
+                fields: self.idents.into_iter().collect(), // 稍后与类成员求交集
+            },
+            calls: self.calls,
+            locals: self.locals,
+        }
+    }
+}
+
+/// 节点所在语句里，节点之前的文本（用来判断是不是在 std::thread(...) 里）
+fn statement_prefix(n: Node, src: &[u8]) -> String {
+    let mut p = n.parent();
+    while let Some(x) = p {
+        let k = x.kind();
+        if k.ends_with("_statement") || k == "declaration" || k == "field_initializer" || k == "compound_statement" {
+            let s = x.start_byte();
+            let e = n.start_byte();
+            if e > s {
+                return String::from_utf8_lossy(&src[s..e]).to_string();
+            }
+            return String::new();
+        }
+        p = x.parent();
+    }
+    String::new()
+}
+
+fn looks_like_spawn(prefix: &str) -> bool {
+    let p = prefix.to_ascii_lowercase();
+    SPAWN_HINTS.iter().any(|h| p.contains(h))
+}
+
+fn is_forever_cond(cond: &str) -> bool {
+    let c = cond.to_ascii_lowercase();
+    let c = c.trim_matches(|ch: char| ch == '(' || ch == ')' || ch.is_whitespace());
+    c == "true" || c == "1" || ["running", "stop", "exit", "quit", "alive", "shutdown", "ok()", "active"].iter().any(|k| c.contains(k))
+}
+
+fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
+    let kind = n.kind();
+    if kind == "comment" {
+        return;
+    }
+    if n.child_count() == 0 {
+        st.hasher.update(text(n, src).as_bytes());
+        st.hasher.update(b" ");
+        if kind == "identifier" {
+            st.idents.insert(text(n, src).to_string());
+        }
+        return;
+    }
+    let spawn_here = in_spawn;
+    match kind {
+        "call_expression" => {
+            if let Some(f) = n.child_by_field_name("function") {
+                if let Some(mut c) = raw_call(f, src) {
+                    c.spawn = in_spawn;
+                    st.calls.push(c);
+                }
+            }
+        }
+        "pointer_expression" => {
+            // &Class::method
+            if let Some(arg) = n.child_by_field_name("argument") {
+                if arg.kind() == "qualified_identifier" && text(n, src).starts_with('&') && looks_like_spawn(&statement_prefix(n, src)) {
+                    let mut segs = split_qual(text(arg, src));
+                    if let Some(name) = segs.pop() {
+                        st.calls.push(RawCall {
+                            name,
+                            qualifier: if segs.is_empty() { None } else { Some(segs.join("::")) },
+                            object: None,
+                            spawn: true,
+                        });
+                    }
+                }
+            }
+        }
+        "lambda_expression" => {
+            if !in_spawn && looks_like_spawn(&statement_prefix(n, src)) {
+                // 匿名线程：单独建一个“线程@行号”节点，里面的调用归它
+                let line = n.start_position().row as u32 + 1;
+                let name = format!("<线程@{line}>");
+                let mut sub = BodyState::new(st.locals.clone(), st.owner.clone());
+                if let Some(b) = n.child_by_field_name("body") {
+                    walk_body(b, src, &mut sub, false);
+                }
+                let nested = std::mem::take(&mut sub.subs);
+                let head = statement_prefix(n, src);
+                let sig = collapse_ws(head.trim()).chars().take(120).collect::<String>() + "[..]{..}";
+                let raw = sub.finish(name.clone(), sig, n);
+                st.hasher.update(raw.func.hash.as_bytes());
+                st.subs.push(raw);
+                st.subs.extend(nested);
+                st.calls.push(RawCall { name, qualifier: None, object: None, spawn: true });
+                return;
+            }
+        }
+        "while_statement" | "do_statement" => {
+            if let Some(c) = n.child_by_field_name("condition") {
+                if is_forever_cond(text(c, src)) {
+                    st.is_loop = true;
+                }
+            }
+        }
+        "for_statement" => {
+            if n.child_by_field_name("condition").is_none() {
+                let t = collapse_ws(text(n, src));
+                if t.starts_with("for (;;)") || t.starts_with("for(;;)") || t.starts_with("for ( ; ; )") {
+                    st.is_loop = true;
+                }
+            }
+        }
+        "field_expression" => {
+            if let (Some(a), Some(f)) = (n.child_by_field_name("argument"), n.child_by_field_name("field")) {
+                if text(a, src) == "this" {
+                    st.idents.insert(text(f, src).to_string());
+                }
+            }
+        }
+        "declaration" => {
+            let ty = n.child_by_field_name("type").map(|t| collapse_ws(text(t, src))).unwrap_or_default();
+            let mut c = n.walk();
+            for d in n.children_by_field_name("declarator", &mut c) {
+                if let Some(v) = declarator_name(d, src) {
+                    st.locals.insert(v, ty.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+    let mut c = n.walk();
+    let children: Vec<Node> = n.children(&mut c).collect();
+    for ch in children {
+        walk_body(ch, src, st, spawn_here);
+    }
+}
+
+fn raw_call(f: Node, src: &[u8]) -> Option<RawCall> {
+    match f.kind() {
+        "identifier" => Some(RawCall { name: text(f, src).to_string(), qualifier: None, object: None, spawn: false }),
+        "qualified_identifier" => {
+            let mut segs = split_qual(text(f, src));
+            let name = segs.pop()?;
+            Some(RawCall { name, qualifier: if segs.is_empty() { None } else { Some(segs.join("::")) }, object: None, spawn: false })
+        }
+        "template_function" => {
+            let n = f.child_by_field_name("name")?;
+            raw_call(n, src)
+        }
+        "field_expression" => {
+            let field = f.child_by_field_name("field")?;
+            let name = strip_templates(text(field, src));
+            let obj = f.child_by_field_name("argument").map(|a| collapse_ws(text(a, src))).unwrap_or_default();
+            let obj = obj.trim_start_matches("this->").trim_start_matches('*').trim().to_string();
+            let object = if obj == "this" || obj.is_empty() { None } else { Some(obj) };
+            Some(RawCall { name, qualifier: None, object, spawn: false })
+        }
+        _ => None,
+    }
+}
+
+/// 从类型文本中找出一个项目内的类名，如 `std::unique_ptr<LidarProcessor>` → LidarProcessor
+fn class_in_type(ty: &str, classes: &HashMap<String, usize>) -> Option<String> {
+    let mut found = None;
+    let mut cur = String::new();
+    for ch in ty.chars().chain(std::iter::once(' ')) {
+        if ch.is_alphanumeric() || ch == '_' {
+            cur.push(ch);
+        } else {
+            if classes.contains_key(&cur) {
+                found = Some(cur.clone());
+            }
+            cur.clear();
+        }
+    }
+    found
+}
+
+/// 把各文件的解析结果合成一张图，并做调用解析
+pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
+    let mut classes: Vec<ClassInfo> = vec![];
+    let mut class_idx: HashMap<String, usize> = HashMap::new();
+    let mut bases: HashMap<String, Vec<String>> = HashMap::new();
+    let mut fns: Vec<RawFn> = vec![];
+    for r in raws {
+        for (c, b) in r.classes {
+            if let Some(&i) = class_idx.get(&c.name) {
+                // 同名类合并字段（比如条件编译的两个版本）
+                for f in c.fields {
+                    if !classes[i].fields.iter().any(|x| x.name == f.name) {
+                        classes[i].fields.push(f);
+                    }
+                }
+            } else {
+                class_idx.insert(c.name.clone(), classes.len());
+                classes.push(c.clone());
+            }
+            bases.entry(c.name).or_default().extend(b);
+        }
+        fns.extend(r.fns);
+    }
+
+    // 子类表：Base → [Derived...]（传递闭包）
+    let mut derived: HashMap<String, Vec<String>> = HashMap::new();
+    for (d, bs) in &bases {
+        for b in bs {
+            derived.entry(b.clone()).or_default().push(d.clone());
+        }
+    }
+    let all_derived = |base: &str| -> Vec<String> {
+        let mut out = vec![];
+        let mut stack = vec![base.to_string()];
+        let mut seen = HashSet::new();
+        while let Some(x) = stack.pop() {
+            if let Some(ds) = derived.get(&x) {
+                for d in ds {
+                    if seen.insert(d.clone()) {
+                        out.push(d.clone());
+                        stack.push(d.clone());
+                    }
+                }
+            }
+        }
+        out
+    };
+
+    // 分配 ID
+    let mut seen_ids: HashMap<String, u32> = HashMap::new();
+    for f in fns.iter_mut() {
+        let base = format!("{}#{}", f.func.file, f.func.qual);
+        let n = seen_ids.entry(base.clone()).or_insert(0);
+        *n += 1;
+        f.func.id = if *n == 1 { base } else { format!("{base}~{n}") };
+        // 成员变量：标识符与本类字段求交集
+        let mut fields: Vec<String> = match f.func.class.as_ref().and_then(|c| class_idx.get(c)) {
+            Some(&ci) => classes[ci].fields.iter().filter(|x| f.func.fields.contains(&x.name)).map(|x| x.name.clone()).collect(),
+            None => vec![],
+        };
+        fields.sort();
+        f.func.fields = fields;
+    }
+
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, f) in fns.iter().enumerate() {
+        by_name.entry(f.func.name.clone()).or_default().push(i);
+    }
+
+    let mut edges: Vec<Edge> = vec![];
+    let mut edge_set: HashSet<(usize, usize, bool)> = HashSet::new();
+    let mut entries: HashSet<usize> = HashSet::new();
+
+    for (i, f) in fns.iter().enumerate() {
+        let my_class = f.func.class.clone();
+        for call in &f.calls {
+            let Some(cands) = by_name.get(&call.name) else { continue };
+            let (targets, inferred): (Vec<usize>, bool) = resolve(call, f, &my_class, cands, &fns, &classes, &class_idx, &all_derived);
+            for t in targets {
+                if edge_set.insert((i, t, call.spawn)) {
+                    if call.spawn {
+                        entries.insert(t);
+                    }
+                    edges.push(Edge {
+                        from: fns[i].func.id.clone(),
+                        to: fns[t].func.id.clone(),
+                        kind: if call.spawn { EdgeKind::Spawn } else { EdgeKind::Call },
+                        label: None,
+                        inferred,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut functions: Vec<Function> = fns.into_iter().map(|f| f.func).collect();
+    for i in entries {
+        functions[i].thread_entry = true;
+    }
+    Graph { root: root.to_string(), files, functions, classes, edges }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve(
+    call: &RawCall,
+    caller: &RawFn,
+    my_class: &Option<String>,
+    cands: &[usize],
+    fns: &[RawFn],
+    classes: &[ClassInfo],
+    class_idx: &HashMap<String, usize>,
+    all_derived: &dyn Fn(&str) -> Vec<String>,
+) -> (Vec<usize>, bool) {
+    let of_class = |c: &str| -> Vec<usize> { cands.iter().copied().filter(|&j| fns[j].func.class.as_deref() == Some(c)).collect() };
+    let virtual_dispatch = |c: &str| -> Vec<usize> {
+        let ds = all_derived(c);
+        cands.iter().copied().filter(|&j| fns[j].func.class.as_ref().is_some_and(|x| ds.contains(x))).collect()
+    };
+
+    if let Some(q) = &call.qualifier {
+        if q.starts_with("std") || q.starts_with("boost") {
+            return (vec![], false);
+        }
+        let last = q.rsplit("::").next().unwrap_or(q);
+        if class_idx.contains_key(last) {
+            return (of_class(last), false);
+        }
+        // 命名空间限定的自由函数
+        let v: Vec<usize> = cands.iter().copied().filter(|&j| fns[j].func.class.is_none() && fns[j].func.qual.ends_with(&format!("{q}::{}", call.name))).collect();
+        if !v.is_empty() {
+            return (v, false);
+        }
+        return (if cands.len() == 1 { cands.to_vec() } else { vec![] }, true);
+    }
+
+    if let Some(obj) = &call.object {
+        // 取对象的“根变量名”：a_.b → a_，ptr->x → ptr
+        let root_var: String = obj.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let whole_simple = root_var.len() == obj.len();
+        let ty = caller
+            .locals
+            .get(&root_var)
+            .cloned()
+            .or_else(|| my_class.as_ref().and_then(|c| class_idx.get(c)).and_then(|&ci| classes[ci].fields.iter().find(|f| f.name == root_var).map(|f| f.ty.clone())));
+        if let (Some(ty), true) = (&ty, whole_simple) {
+            match class_in_type(ty, class_idx) {
+                Some(cls) => {
+                    let direct = of_class(&cls);
+                    if !direct.is_empty() {
+                        return (direct, false);
+                    }
+                    return (virtual_dispatch(&cls), true);
+                }
+                None => {
+                    // 已知类型但不是项目类（如 std::vector），不连
+                    if !ty.is_empty() && ty != "auto" && !ty.ends_with("auto") {
+                        return (vec![], false);
+                    }
+                }
+            }
+        }
+        if STD_COMMON.contains(&call.name.as_str()) {
+            return (vec![], false);
+        }
+        return (if cands.len() == 1 { cands.to_vec() } else { vec![] }, true);
+    }
+
+    // 裸调用：优先本类，其次本文件自由函数，再次唯一候选
+    if let Some(c) = my_class {
+        let v = of_class(c);
+        if !v.is_empty() {
+            return (v, false);
+        }
+    }
+    let free: Vec<usize> = cands.iter().copied().filter(|&j| fns[j].func.class.is_none()).collect();
+    let same_file: Vec<usize> = free.iter().copied().filter(|&j| fns[j].func.file == caller.func.file).collect();
+    if !same_file.is_empty() {
+        return (same_file, false);
+    }
+    if free.len() == 1 {
+        return (free, false);
+    }
+    if cands.len() == 1 && my_class.is_some() {
+        // 可能是基类方法
+        return (cands.to_vec(), true);
+    }
+    (vec![], false)
+}

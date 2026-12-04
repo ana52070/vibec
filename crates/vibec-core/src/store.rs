@@ -1,0 +1,133 @@
+//! `.vibec/` 目录：语义层（AI 白话说明）+ 布局层 + 配置。结构层不落盘。
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const DIR: &str = ".vibec";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    /// 只扫描这些相对路径前缀（空 = 全部）
+    #[serde(default)]
+    pub include: Vec<String>,
+    /// 跳过这些目录名（任意层级）
+    #[serde(default = "default_exclude")]
+    pub exclude: Vec<String>,
+}
+
+pub fn default_exclude() -> Vec<String> {
+    [
+        ".git", ".vibec", ".vscode", ".idea", "build", "cmake-build-debug", "cmake-build-release", "out", "target",
+        "node_modules", "3rdpart", "3rdparty", "3rd", "third_party", "thirdparty", "external", "vendor", "deps",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { include: vec![], exclude: default_exclude() }
+    }
+}
+
+/// 一个函数的白话说明
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Annotation {
+    /// 写说明时函数体的哈希；与当前不一致 = 过期
+    pub hash: String,
+    /// 一句话：这个函数干嘛的
+    pub summary: String,
+    /// 3~6 行白话步骤
+    #[serde(default)]
+    pub steps: Vec<String>,
+    /// 需要注意的地方（坑、风险、物理单位）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// unix 秒
+    #[serde(default)]
+    pub updated: u64,
+}
+
+/// AI 推断的跨函数数据流（解析拿不到的：队列、回调、共享缓存…）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Flow {
+    pub from: String,
+    pub to: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Annotations {
+    #[serde(default = "one")]
+    pub version: u32,
+    #[serde(default)]
+    pub functions: BTreeMap<String, Annotation>,
+    #[serde(default)]
+    pub flows: Vec<Flow>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// 画布布局：视图 key → 节点 id → [x, y]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Layout {
+    #[serde(default)]
+    pub views: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+}
+
+pub fn dir(root: &Path) -> PathBuf {
+    root.join(DIR)
+}
+
+fn read_json<T: for<'de> Deserialize<'de> + Default>(p: &Path) -> Result<T> {
+    if !p.exists() {
+        return Ok(T::default());
+    }
+    let s = std::fs::read_to_string(p).with_context(|| format!("读取 {}", p.display()))?;
+    let s = s.trim_start_matches('\u{feff}');
+    serde_json::from_str(s).with_context(|| format!("解析 {}", p.display()))
+}
+
+fn write_json<T: Serialize>(p: &Path, v: &T) -> Result<()> {
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let s = serde_json::to_string_pretty(v)?;
+    // 先写临时文件再改名，避免写一半被 UI 读到
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, s + "\n")?;
+    std::fs::rename(&tmp, p)?;
+    Ok(())
+}
+
+pub fn load_config(root: &Path) -> Result<Config> {
+    read_json(&dir(root).join("config.json"))
+}
+pub fn save_config(root: &Path, c: &Config) -> Result<()> {
+    write_json(&dir(root).join("config.json"), c)
+}
+pub fn load_annotations(root: &Path) -> Result<Annotations> {
+    read_json(&dir(root).join("annotations.json"))
+}
+pub fn save_annotations(root: &Path, a: &Annotations) -> Result<()> {
+    write_json(&dir(root).join("annotations.json"), a)
+}
+pub fn load_layout(root: &Path) -> Result<Layout> {
+    read_json(&dir(root).join("layout.json"))
+}
+pub fn save_layout(root: &Path, l: &Layout) -> Result<()> {
+    write_json(&dir(root).join("layout.json"), l)
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}

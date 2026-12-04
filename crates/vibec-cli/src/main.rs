@@ -1,0 +1,215 @@
+//! vibec CLI —— 给任意 harness（Claude Code / Codex / …）用的接口。
+//! 典型循环：`vibec stale` 列出待写说明的函数 → `vibec show <id>` 读代码 → `vibec annotate` 写回白话。
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use std::io::Read;
+use std::path::PathBuf;
+use vibec_core::{AnnotateInput, Project, Status};
+
+#[derive(Parser)]
+#[command(name = "vibec", version, about = "vibec：代码 ⇄ 画布 映射工具的命令行接口")]
+struct Cli {
+    /// 工程根目录（默认当前目录）
+    #[arg(short = 'C', long = "dir", global = true, default_value = ".")]
+    dir: PathBuf,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// 工程概览：模块、线程、说明覆盖率
+    Map {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 列出缺说明或说明已过期的函数（按重要程度排序）
+    Stale {
+        /// 最多列出几个
+        #[arg(short, long, default_value_t = 20)]
+        limit: usize,
+        /// 少于这么多行的函数不要求写说明（过期的仍会列出）
+        #[arg(long, default_value_t = 4)]
+        min_lines: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 查看一个函数：代码、调用关系、当前说明
+    Show {
+        /// 函数 ID（如 src/main.cpp#main），或唯一的限定名/短名
+        id: String,
+        /// 不打印源码
+        #[arg(long)]
+        no_code: bool,
+    },
+    /// 写入白话说明。从 stdin 或 --file 读 JSON：{"functions":[{"id","summary","steps":[],"note"}],"flows":[{"from","to","label"}]}
+    Annotate {
+        #[arg(short, long)]
+        file: Option<PathBuf>,
+    },
+    /// 删除已不存在函数的说明
+    Prune,
+    /// 生成 .vibec/config.json（include/exclude）
+    Init {
+        /// 只扫描这些目录，可多次指定
+        #[arg(long)]
+        include: Vec<String>,
+    },
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("错误：{e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn tag(s: Status) -> &'static str {
+    match s {
+        Status::Fresh => "最新",
+        Status::Stale => "过期",
+        Status::Missing => "缺失",
+    }
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Init { include } => {
+            let p = Project::open(&cli.dir)?;
+            let mut c = p.config.clone();
+            if !include.is_empty() {
+                c.include = include;
+            }
+            vibec_core::store::save_config(&p.root, &c)?;
+            println!("已写入 {}", p.root.join(".vibec/config.json").display());
+        }
+        Cmd::Map { json } => {
+            let p = Project::open(&cli.dir)?;
+            let v = p.view();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(());
+            }
+            println!("工程：{}", v.root);
+            println!("文件 {} · 函数 {} · 说明 最新 {} / 过期 {} / 缺失 {}", v.stats.files, v.stats.total, v.stats.fresh, v.stats.stale, v.stats.missing);
+            let mut mods: std::collections::BTreeMap<&str, usize> = Default::default();
+            for f in &v.functions {
+                *mods.entry(f.func.module.as_str()).or_default() += 1;
+            }
+            println!("\n模块：");
+            for (m, n) in mods {
+                println!("  {m:<40} {n} 个函数");
+            }
+            println!("\n线程：");
+            for r in &v.thread_map.roots {
+                let f = p.func(r).unwrap();
+                let n = v.thread_map.groups.get(r).map(|g| g.len()).unwrap_or(0);
+                let sync = v.thread_map.sync.get(r).map(|s| s.join(", ")).unwrap_or_default();
+                println!("  {} [{}:{}] 涉及 {} 个函数{}", f.qual, f.file, f.line, n, if sync.is_empty() { String::new() } else { format!(" · 同步对象: {sync}") });
+            }
+        }
+        Cmd::Stale { limit, min_lines, json } => {
+            let p = Project::open(&cli.dir)?;
+            let todo = p.todo(min_lines);
+            if json {
+                let items: Vec<_> = todo
+                    .iter()
+                    .take(limit)
+                    .map(|(f, s)| serde_json::json!({"id": f.id, "status": s, "file": f.file, "line": f.line, "endLine": f.end_line, "threadEntry": f.thread_entry, "loop": f.is_loop}))
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"total": todo.len(), "items": items}))?);
+                return Ok(());
+            }
+            if todo.is_empty() {
+                println!("全部说明都是最新的 ✓");
+                return Ok(());
+            }
+            println!("待处理 {} 个（显示前 {}）：", todo.len(), limit.min(todo.len()));
+            for (f, s) in todo.iter().take(limit) {
+                let mut flags = vec![];
+                if f.thread_entry {
+                    flags.push("线程入口");
+                }
+                if f.is_loop {
+                    flags.push("常驻循环");
+                }
+                println!("  [{}] {}  ({}:{}-{}){}", tag(*s), f.id, f.file, f.line, f.end_line, if flags.is_empty() { String::new() } else { format!(" {}", flags.join("/")) });
+            }
+        }
+        Cmd::Show { id, no_code } => {
+            let p = Project::open(&cli.dir)?;
+            let f = p.find(&id)?;
+            println!("ID      {}", f.id);
+            println!("位置    {}:{}-{}", f.file, f.line, f.end_line);
+            println!("签名    {}", f.signature);
+            println!("状态    {}{}{}", tag(p.status(f)), if f.thread_entry { " · 线程入口" } else { "" }, if f.is_loop { " · 常驻循环" } else { "" });
+            if !f.fields.is_empty() {
+                println!("成员    {}", f.fields.join(", "));
+            }
+            let callers = p.callers(&f.id);
+            if !callers.is_empty() {
+                println!("被调用  {}", callers.iter().map(|e| e.from.as_str()).collect::<Vec<_>>().join("  "));
+            }
+            let callees = p.callees(&f.id);
+            if !callees.is_empty() {
+                println!(
+                    "调用    {}",
+                    callees.iter().map(|e| format!("{}{}", if e.kind == vibec_core::model::EdgeKind::Spawn { "⇒线程 " } else { "" }, e.to)).collect::<Vec<_>>().join("  ")
+                );
+            }
+            if let Some(a) = p.ann.functions.get(&f.id) {
+                println!("\n当前说明：{}", a.summary);
+                for (i, s) in a.steps.iter().enumerate() {
+                    println!("  {}. {}", i + 1, s);
+                }
+                if !a.note.is_empty() {
+                    println!("  注意：{}", a.note);
+                }
+            }
+            if !no_code {
+                println!("\n---- 源码 ----");
+                for (i, l) in p.source_of(f)?.lines().enumerate() {
+                    println!("{:>5} | {}", f.line as usize + i, l);
+                }
+            }
+        }
+        Cmd::Annotate { file } => {
+            let s = match file {
+                Some(f) => std::fs::read_to_string(&f).with_context(|| format!("读取 {}", f.display()))?,
+                None => {
+                    let mut s = String::new();
+                    std::io::stdin().read_to_string(&mut s)?;
+                    s
+                }
+            };
+            let s = s.trim_start_matches('\u{feff}');
+            let input: AnnotateInput = match serde_json::from_str::<AnnotateInput>(s) {
+                Ok(i) => i,
+                Err(_) => {
+                    // 也接受单个对象或数组
+                    if let Ok(item) = serde_json::from_str::<vibec_core::AnnotateItem>(s) {
+                        AnnotateInput { functions: vec![item], flows: vec![] }
+                    } else {
+                        AnnotateInput { functions: serde_json::from_str(s).context("JSON 格式不对")?, flows: vec![] }
+                    }
+                }
+            };
+            let mut p = Project::open(&cli.dir)?;
+            let (n, errs) = p.annotate(input)?;
+            println!("已写入 {n} 条");
+            for e in &errs {
+                eprintln!("  ✗ {e}");
+            }
+            if !errs.is_empty() {
+                std::process::exit(2);
+            }
+        }
+        Cmd::Prune => {
+            let mut p = Project::open(&cli.dir)?;
+            println!("清理了 {} 条", p.prune()?);
+        }
+    }
+    Ok(())
+}
