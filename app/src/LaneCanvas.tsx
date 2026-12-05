@@ -10,6 +10,7 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
   useNodesInitialized,
   useNodesState,
   useReactFlow,
@@ -23,6 +24,7 @@ import { api, shortName, type Answer, type ChangeKind, type Fn, type ProjectView
 import { answerStatus } from "./answers";
 import type { Index } from "./graph";
 import { CARD_W, PER_ROW, buildLanes, placeLanes, type LEdge, type Size } from "./lanes";
+import ContextMenu, { type MenuState } from "./ContextMenu";
 
 // ---------- 节点 ----------
 
@@ -209,18 +211,24 @@ interface Props {
 const VIEW = "lanes";
 
 function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onOpen, onOpenFile, answers }: Props) {
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    window.addEventListener("pointerdown", close); window.addEventListener("keydown", close); window.addEventListener("blur", close);
-    return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("keydown", close); window.removeEventListener("blur", close); };
-  }, [menu]);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [panning, setPanning] = useState(false);
+  const [rightPressed, setRightPressed] = useState(false);
+  const rightDown = useRef<{ x: number; y: number; id: string | null; moved: boolean } | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState(false);
   const [showVars, setShowVars] = useState(false);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([]);
   const rf = useReactFlow<AnyNode>();
+  const clearSelection = () => { setNodes(ns => ns.map(n => n.selected ? { ...n, selected: false } : n)); onSelect(null); };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !(e.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) clearSelection();
+    };
+    const stop = () => { rightDown.current = null; setPanning(false); setRightPressed(false); };
+    window.addEventListener("keydown", key); window.addEventListener("pointerup", stop); window.addEventListener("pointercancel", stop); window.addEventListener("blur", stop);
+    return () => { window.removeEventListener("keydown", key); window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); window.removeEventListener("blur", stop); };
+  }, [onSelect, setNodes]);
   const initialized = useNodesInitialized();
   const [saved, setSaved] = useState<Record<string, [number, number]>>(() => project.layout.views[VIEW] ?? {});
   const measured = useRef<Map<string, Size>>(new Map());
@@ -278,7 +286,10 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       ns.push({ id: selected, type: "card", position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected) } });
     }
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
-    setNodes(ns);
+    setNodes(previous => {
+      const selection = new Map(previous.map(n => [n.id, n.selected]));
+      return ns.map(n => ({ ...n, selected: selection.get(n.id) ?? n.selected }));
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, detail, notes, stickies, saved, pass, changed, answers]);
 
@@ -360,16 +371,16 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, nodes, initialized]);
 
-  const persist = (_: unknown, node: AnyNode) => {
-    if (node.type === "sticky") {
-      const id = node.id.slice(7);
-      onStickies(stickies.map((s) => (s.id === id ? { ...s, x: Math.round(node.position.x), y: Math.round(node.position.y) } : s)));
-      return;
-    }
-    if (node.type !== "card") return;
-    const positions = { ...saved, [node.id]: [Math.round(node.position.x), Math.round(node.position.y)] as [number, number] };
-    setSaved(positions);
-    api.saveLayout(VIEW, positions).catch(console.error);
+  const persist = (_: unknown, node: AnyNode, moved: AnyNode[]) => {
+    const all = moved?.length ? moved : [node];
+    const stickyNodes = new Map(all.filter(n => n.type === "sticky").map(n => [n.id.slice(7), n]));
+    if (stickyNodes.size) onStickies(stickies.map(s => {
+      const n = stickyNodes.get(s.id);
+      return n ? { ...s, x: Math.round(n.position.x), y: Math.round(n.position.y) } : s;
+    }));
+    const positions = { ...saved };
+    for (const n of all) if (n.type === "card") positions[n.id] = [Math.round(n.position.x), Math.round(n.position.y)];
+    if (all.some(n => n.type === "card")) { setSaved(positions); api.saveLayout(VIEW, positions).catch(console.error); }
   };
 
   // 初次只铺满第一行（线程很多时整张图太小看不清）
@@ -384,26 +395,61 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     requestAnimationFrame(() => rf.fitView({ padding: 0.08, duration: 250, maxZoom: 1, nodes: firstRow() }));
   };
 
-  const addSticky = () => {
+  const addStickyAt = (point?: { x: number; y: number }) => {
     const el = document.querySelector(".canvas")?.getBoundingClientRect();
-    const c = rf.screenToFlowPosition({ x: (el?.left ?? 0) + (el?.width ?? 800) / 2 - 100, y: (el?.top ?? 0) + 80 });
-    onStickies([...stickies, { id: Date.now().toString(36), x: Math.round(c.x), y: Math.round(c.y), text: "" }]);
+    const c = rf.screenToFlowPosition(point ?? { x: (el?.left ?? 0) + (el?.width ?? 800) / 2 - 100, y: (el?.top ?? 0) + 80 });
+    onStickies([...stickies, { id: crypto.randomUUID(), x: Math.round(c.x), y: Math.round(c.y), text: "" }]);
   };
 
   const cols = model.lanes.map((l) => (l.root === model.boot ? "main" : l.title));
 
   return (
+    <div className={`exm-canvas ${panning ? "exm-panning" : ""}`} onContextMenu={e => e.preventDefault()}
+      onPointerDownCapture={e => {
+        if (e.button !== 2 || (e.target as HTMLElement).closest(".cm, .react-flow__panel, textarea, input, button")) return;
+        setMenu(null);
+        // React Flow 给可拖节点加 nopan；右键期间释放节点平移拦截。
+        setRightPressed(true);
+        rightDown.current = { x: e.clientX, y: e.clientY, id: (e.target as HTMLElement).closest(".react-flow__node")?.getAttribute("data-id") ?? null, moved: false };
+      }}
+      onPointerMoveCapture={e => {
+        const down = rightDown.current;
+        if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 4) { down.moved = true; setPanning(true); }
+      }}
+      onPointerUpCapture={e => {
+        const down = rightDown.current;
+        rightDown.current = null; setPanning(false); setRightPressed(false);
+        if (e.button !== 2 || !down || down.moved || Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 4) return;
+        const n = down.id ? rf.getNode(down.id) : null;
+        if (n?.type === "card") {
+          const f = n.data.fn;
+          setMenu({ x: e.clientX, y: e.clientY, items: [
+            { label: "打开源码", disabled: !onOpenFile, onClick: () => onOpenFile?.(f.file, f.line) },
+            { label: "看逻辑", onClick: () => onOpen(n.id) },
+          ] });
+        } else if (!n) setMenu({ x: e.clientX, y: e.clientY, items: [
+          { label: "新建便签", onClick: () => addStickyAt({ x: e.clientX, y: e.clientY }) },
+          { label: "适应视图", onClick: () => { void rf.fitView({ padding: 0.08, duration: 250 }); } },
+          { label: "重置此视图布局", onClick: reset },
+        ] });
+      }}>
     <ReactFlow
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}
-      onNodeClick={(_, n) => n.type === "card" && onSelect(n.id)}
-      onNodeContextMenu={(e, n) => { if (n.type !== "card") return; e.preventDefault(); setMenu({ id: n.id, x: Math.min(e.clientX, window.innerWidth - 170), y: Math.min(e.clientY, window.innerHeight - 90) }); }}
+      onNodeClick={(e, n) => { if (n.type === "card" && !e.shiftKey && !e.ctrlKey && !e.metaKey && rf.getNodes().filter(n => n.selected).length <= 1) onSelect(n.id); }}
       onNodeDoubleClick={(_, n) => n.type === "card" && onOpen(n.id)}
-      onPaneClick={() => onSelect(null)}
+      onPaneClick={clearSelection}
       onNodeDragStop={persist}
+      onSelectionDragStop={(_, moved) => { if (moved.length) persist(_, moved[0], moved); }}
+      panOnDrag={[1, 2]}
+      nodesDraggable={!rightPressed}
+      selectionOnDrag
+      selectionMode={SelectionMode.Partial}
+      selectionKeyCode={null}
+      deleteKeyCode={null}
       nodesConnectable={false}
       edgesFocusable={false}
       elevateNodesOnSelect={false}
@@ -411,10 +457,6 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       minZoom={0.1}
       maxZoom={2}
     >
-      {menu && <div className="ed-context" role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()}>
-        <button role="menuitem" disabled={!onOpenFile} onClick={() => { const f = ix.byId.get(menu.id); if (f) onOpenFile?.(f.file, f.line); setMenu(null); }}>打开源码</button>
-        <button role="menuitem" onClick={() => { onOpen(menu.id); setMenu(null); }}>看逻辑</button>
-      </div>}
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#e2dccf" />
       <Controls showInteractive={false} position="bottom-left" />
       {model.vars.length > 0 && (
@@ -458,13 +500,15 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
           <input type="checkbox" checked={detail} onChange={(e) => setDetail(e.target.checked)} /> 卡片显示步骤
         </label>
         <div className="plegend-b">
-          <button onClick={addSticky}>+ 便签</button>
+          <button onClick={() => addStickyAt()}>+ 便签</button>
           <button onClick={reset} disabled={!Object.keys(saved).length} title="清除拖动过的位置">
             重排
           </button>
         </div>
       </Panel>
     </ReactFlow>
+    {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+    </div>
   );
 }
 

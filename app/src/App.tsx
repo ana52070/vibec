@@ -48,6 +48,14 @@ export default function App() {
   const setActiveTab = (_key: string) => editorGroups.showCanvas();
   const [reveal, setReveal] = useState<{ rel: string; key: number }>();
   const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); };
+  const refreshExplorer = () => { api.reload().then(p => { setProject(p); setVersion(v => v + 1); }).catch(e => setError(String(e))); };
+  const pathMatches = (rel: string, prefix: string) => rel === prefix || rel.startsWith(prefix + "/");
+  const explorerRenamed = (from: string, to: string) => {
+    editorGroups.dispatch({ type: "rename", from, to }); refreshExplorer();
+  };
+  const explorerDeleted = (rel: string) => {
+    editorGroups.dispatch({ type: "close", ids: editorGroups.state.tabs.filter(t => pathMatches(t.rel, rel)).map(t => t.id) }); refreshExplorer();
+  };
 
   // 左栏：资源管理器 / 搜索；Ctrl+P 快速打开；Ctrl+Shift+F 全工程搜索
   const [leftTab, setLeftTab] = useState<"explorer" | "search">("explorer");
@@ -487,6 +495,12 @@ export default function App() {
                 currentFile={activeTab !== "canvas" ? activeTab : sel?.file ?? cur?.file ?? null}
                 selectedFn={selected}
                 onOpenFile={openFile}
+                onLocate={locate}
+                onRenamed={explorerRenamed}
+                onBeforeRename={rel => { if (editorGroups.state.tabs.some(t => t.dirty && pathMatches(t.rel, rel))) throw new Error("请先保存该路径下已修改的文件，再重命名"); }}
+                onBeforeDelete={rel => { if (editorGroups.state.tabs.some(t => t.dirty && pathMatches(t.rel, rel))) throw new Error("请先保存或关闭该路径下已修改的文件，再删除"); }}
+                onDeleted={explorerDeleted}
+                onRefresh={refreshExplorer}
                 onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))}
               />
             </div>

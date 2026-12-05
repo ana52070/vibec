@@ -8,7 +8,9 @@ export type GroupsAction =
   | { type: "dirty"; id: string; dirty: boolean }
   | { type: "close"; ids: string[] }
   | { type: "split"; id: string; newId: string }
-  | { type: "move"; id: string; group: GroupId; index: number };
+  | { type: "move"; id: string; group: GroupId; index: number }
+  /** 资源管理器改名：from 是文件或文件夹，前缀匹配的标签都换成新路径 */
+  | { type: "rename"; from: string; to: string };
 export const initialGroups = (): GroupsState => ({ tabs: [], active: ["canvas", null], current: 0 });
 
 export function closeCandidates(s: GroupsState, group: GroupId, id: string, kind: CloseKind): string[] {
@@ -46,6 +48,10 @@ export function reduceGroups(s: GroupsState, a: GroupsAction): GroupsState {
     case "split": {
       const tab = s.tabs.find(t => t.id === a.id);
       return tab ? reduceGroups(s, { type: "open", group: 1, rel: tab.rel, line: tab.line, id: a.newId }) : s;
+    }
+    case "rename": {
+      const hit = (rel: string) => rel === a.from || rel.startsWith(a.from + "/");
+      return { ...s, tabs: s.tabs.map(t => hit(t.rel) ? { ...t, rel: a.to + t.rel.slice(a.from.length) } : t) };
     }
     case "move": {
       const tab = s.tabs.find(t => t.id === a.id);

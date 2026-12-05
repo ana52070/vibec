@@ -6,13 +6,13 @@ export function buildTree(files: string[]): TreeNode[] {
   const roots: TreeNode[] = [];
   const nodes = new Map<string, TreeNode>();
   for (const file of files) {
-    const parts = file.split("/");
+    const parts = file.replace(/\/$/, "").split("/");
     let siblings = roots;
     for (let i = 0; i < parts.length; i++) {
       const path = parts.slice(0, i + 1).join("/");
       let node = nodes.get(path);
       if (!node) {
-        node = { path, name: parts[i], ...(i < parts.length - 1 ? { children: [] } : {}) };
+        node = { path, name: parts[i], ...(i < parts.length - 1 || file.endsWith("/") ? { children: [] } : {}) };
         nodes.set(path, node);
         siblings.push(node);
       }
