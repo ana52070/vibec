@@ -573,3 +573,8 @@ body { font-size: var(--set-ui-font-size); }
 .sc-init-row .mono { flex: 1; }
 .sc-init-row.ex { color: var(--mute); }
 .sc-toggle { font-size: 11px; color: var(--mute); }
+
+/* 窄窗口：状态栏不撑出横向滚动，左侧统计项先收缩，右侧编辑器信息保持完整 */
+.statusbar { overflow: hidden; min-width: 0; }
+.statusbar > .sb-i { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sb-editor { flex: none; }
