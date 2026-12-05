@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Compartment, EditorState, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
-import { bracketMatching, indentOnInput } from "@codemirror/language";
+import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { search, searchKeymap, openSearchPanel, gotoLine } from "@codemirror/search";
 import { api, inTauri, type Encoding, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
@@ -9,6 +9,7 @@ import { resolveName, type Index } from "./graph";
 import ContextMenu, { type MenuState } from "./ContextMenu";
 import { cppExtensions } from "./codeTheme";
 import { answerStatus } from "./answers";
+import { useSettings, useResolvedTheme } from './settings';
 
 export interface EditorProps {
   rel: string;
@@ -87,6 +88,19 @@ function wordAt(v: EditorView, pos: number) {
 export interface EditorHandle { save(): Promise<boolean> }
 
 const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref) {
+  const settings = useSettings(), theme = useResolvedTheme();
+  const settingsRef = useRef(settings); settingsRef.current = settings;
+  const appearance = useRef(new Compartment());
+  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saveRef = useRef<() => Promise<unknown>>(async () => true);
+  const settingsExtensions = () => [
+    ...cppExtensions(theme === 'dark'),
+    EditorView.theme({ '&': { fontSize: `${settings['editor.fontSize']}px` }, '.cm-scroller': { fontFamily: settings['editor.fontFamily'] } }),
+    EditorState.tabSize.of(settings['editor.tabSize']), indentUnit.of(' '.repeat(settings['editor.tabSize'])),
+    settings['editor.wordWrap'] ? EditorView.lineWrapping : [],
+    settings['editor.highlightActiveLine'] ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
+    settings['editor.showGitGutter'] ? gutter({ class: 'ed-git-gutter', markers: v => v.state.field(gitField), initialSpacer: () => new GitMarker('spacer') }) : [],
+  ];
   const latest = useRef(props); latest.current = props;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -124,7 +138,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       to: v.state.doc.line(Math.max(1, Math.min(fn.endLine, v.state.doc.lines))).to,
     }));
     const ranges: Range<Decoration>[] = [];
-    for (const f of mapped.current) if (f.fn.annotation) ranges.push(Decoration.widget({ widget: new Summary(f.fn, id => latest.current.onOpenFn(id)), block: true, side: -1 }).range(f.from));
+    for (const f of mapped.current) if (settingsRef.current['editor.showAnnotations'] && f.fn.annotation) ranges.push(Decoration.widget({ widget: new Summary(f.fn, id => latest.current.onOpenFn(id)), block: true, side: -1 }).range(f.from));
     v.dispatch({ effects: setDecorations.of(Decoration.set(ranges, true)) });
     setCursorFn(currentFn(v)?.id ?? null);
   };
@@ -153,6 +167,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     if (v.state.readOnly) return false;
     if (diskConflict.current) { setConflict(true); return false; }
     busy.current = true; generation.current++;
+    let saved = false;
     const text = v.state.doc.toString();
     try {
       const content = crlf.current ? text.replace(/\n/g, "\r\n") : text;
@@ -160,6 +175,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       const mtime = await api.writeFile(latest.current.rel, content, meta.mtime, targetEncoding);
       baseline.current = { text: content, mtime, encoding: targetEncoding };
       setEncoding(targetEncoding); reopenEncoding.current = undefined;
+      saved = true;
       markDirty(v.state.doc.toString() !== text);
       setError(""); await refreshGit();
       window.dispatchEvent(new CustomEvent("vibec:file-saved", { detail: latest.current.rel }));
@@ -171,7 +187,13 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
         try { diskConflict.current = await api.readFileMeta(latest.current.rel, reopenEncoding.current); } catch (readError) { setError(String(readError)); }
       } else setError(`保存失败：${String(e)}`);
       return false;
-    } finally { busy.current = false; }
+    } finally {
+      busy.current = false;
+      if (saved && dirty.current && settingsRef.current['editor.autoSave'] === 'afterDelay') {
+        clearTimeout(autoSaveTimer.current);
+        autoSaveTimer.current = setTimeout(() => void saveRef.current(), 1000);
+      }
+    }
   };
   const reopen = async (target: Encoding) => {
     if (busy.current || !view.current) return;
@@ -217,6 +239,14 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     else { const c = v.coordsAtPos(pos); if (c) setCandidates({ list, x: Math.min(c.left, window.innerWidth - 380), y: Math.min(c.bottom, window.innerHeight - 240) }); }
     return true;
   };
+  saveRef.current = save;
+  useEffect(() => {
+    const v = view.current;
+    if (v) { v.dispatch({ effects: appearance.current.reconfigure(settingsExtensions()) }); syncAnnotations(v); }
+    clearTimeout(autoSaveTimer.current);
+    if (settings['editor.autoSave'] === 'afterDelay' && dirty.current) autoSaveTimer.current = setTimeout(() => void saveRef.current(), 1000);
+    return () => clearTimeout(autoSaveTimer.current);
+  }, [settings, theme, ready]);
   useEffect(() => {
     let cancelled = false;
     api.readFileMeta(props.rel).then(meta => {
@@ -224,13 +254,13 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       baseline.current = meta; crlf.current = meta.text.includes("\r\n"); setEncoding(meta.encoding);
       const tooLarge = new TextEncoder().encode(meta.text).length > 2 * 1024 * 1024; setLarge(tooLarge);
       const v = new EditorView({ parent: host.current, state: EditorState.create({ doc: normalize(meta.text), extensions: [
-        ...cppExtensions(), annotations, emphasis, review, gitField,
+        appearance.current.of(settingsExtensions()), annotations, emphasis, review, gitField,
         EditorState.phrases.of({ "Find": "查找", "Replace": "替换", "next": "下一个", "previous": "上一个", "all": "全部", "match case": "区分大小写", "regexp": "正则表达式", "by word": "全字匹配", "replace": "替换", "replace all": "全部替换", "close": "关闭", "Go to line": "跳转到行", "go": "跳转", "current match": "当前匹配", "on line": "所在行", "replaced match on line $": "已替换第 $ 行的匹配", "replaced $ matches": "已替换 $ 处匹配" }),
-        gutter({ class: "ed-git-gutter", markers: v => v.state.field(gitField), initialSpacer: () => new GitMarker("spacer") }),
-        lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), drawSelection(), bracketMatching(), indentOnInput(), undoHistory.current.of(history()), search(),
+        lineNumbers(), drawSelection(), bracketMatching(), indentOnInput(), undoHistory.current.of(history()), search(),
         writable.current.of([EditorState.readOnly.of(tooLarge), EditorView.editable.of(!tooLarge)]),
         keymap.of([{ key: "Mod-s", run: () => { void save(); return true; } }, { key: "Mod-f", run: openSearchPanel }, { key: "Mod-g", run: gotoLine }, { key: "F12", run: v => chooseDefinition(v, v.state.selection.main.head) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         EditorView.domEventHandlers({
+          blur: () => { if (settingsRef.current['editor.autoSave'] === 'blur') void saveRef.current(); return false; },
           click: (e, v) => { if (!e.ctrlKey && !e.metaKey) return false; const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); if (p == null) return false; e.preventDefault(); return chooseDefinition(v, p); },
           mousemove: (e, v) => {
             const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); const w = p == null ? null : wordAt(v, p);
@@ -241,6 +271,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
           keyup: (e, v) => { if (e.key === "Control" || e.key === "Meta") v.dispatch({ effects: setEmphasis.of(Decoration.none) }); return false; },
         }),
         hoverTooltip((v, pos) => {
+          if (!settingsRef.current['editor.showAnnotations']) return null;
           const w = wordAt(v, pos); if (!w) return null;
           const f = resolveName(latest.current.ix, w.name, latest.current.rel); if (!f?.annotation) return null;
           return { pos: w.from, end: w.to, above: true, create: () => {
@@ -256,6 +287,8 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
         }),
         EditorView.updateListener.of(update => {
           if (update.docChanged) {
+            clearTimeout(autoSaveTimer.current);
+            if (settingsRef.current['editor.autoSave'] === 'afterDelay') autoSaveTimer.current = setTimeout(() => void saveRef.current(), 1000);
             mapped.current = mapped.current.map(f => ({ ...f, from: update.changes.mapPos(f.from, 1), to: update.changes.mapPos(f.to, 1) }));
             markDirty(update.state.doc.toString() !== normalize(baseline.current?.text ?? ""));
           }

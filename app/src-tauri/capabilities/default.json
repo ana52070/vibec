@@ -4,6 +4,7 @@
   "description": "启动器和工程窗口权限",
   "windows": [
     "launcher",
+    "settings",
     "p-*"
   ],
   "permissions": [

@@ -5,6 +5,9 @@ import { inTauri } from "./api";
 
 /** 线条图标，风格接近 lucide */
 export const Icon = {
+  settings: (
+    <svg viewBox="0 0 24 24"><path d="m9 3-.7 2.2-2 .9-2.1-.5-2 3.4 1.5 1.7v2.6L2.2 15l2 3.4 2.1-.5 2 .9L9 21h4l.7-2.2 2-.9 2.1.5 2-3.4-1.5-1.7v-2.6L19.8 9l-2-3.4-2.1.5-2-.9L13 3z"/><circle cx="11" cy="12" r="3"/></svg>
+  ),
   left: (
     <svg viewBox="0 0 24 24">
       <rect x="3" y="4" width="18" height="16" rx="2" />

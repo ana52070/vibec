@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { DEFAULTS, mergeSettings, isExcluded } from '../src/settingsModel.ts';
+assert.equal(DEFAULTS['appearance.zoom'], 100);
+assert.equal(mergeSettings({'appearance.zoom': 900})['appearance.zoom'], 100);
+assert.equal(mergeSettings({'editor.wordWrap': 'yes'})['editor.wordWrap'], false);
+assert.equal(mergeSettings({'editor.tabSize': 3})['editor.tabSize'], 4);
+assert.equal(mergeSettings(null)['editor.fontSize'], 13);
+assert.equal(mergeSettings({'appearance.theme':'dark'})['appearance.theme'], 'dark');
+assert.equal(isExcluded('src/vendor/a.cpp', 'src/vendor'), true);
+assert.equal(isExcluded('src/vendor2/a.cpp', 'src/vendor'), false);
+assert.equal(isExcluded('src/vendor/a.cpp', './src\\vendor/\nother'), true);
+console.log('通过：默认值、损坏配置、范围校验、枚举校验、目录边界');

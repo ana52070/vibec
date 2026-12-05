@@ -1,3 +1,4 @@
+import { useSettings } from './settings';
 import {
   Background,
   BackgroundVariant,
@@ -23,7 +24,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api, shortName, type Answer, type ChangeKind, type Fn, type ProjectView, type Sticky } from "./api";
 import { answerStatus } from "./answers";
 import type { Index } from "./graph";
-import { CARD_W, PER_ROW, buildLanes, placeLanes, type LEdge, type Size } from "./lanes";
+import { CARD_W, buildLanes, placeLanes, type LEdge, type Size } from "./lanes";
 import ContextMenu, { type MenuState } from "./ContextMenu";
 
 // ---------- 节点 ----------
@@ -216,7 +217,10 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
   const [rightPressed, setRightPressed] = useState(false);
   const rightDown = useRef<{ x: number; y: number; id: string | null; moved: boolean } | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [detail, setDetail] = useState(false);
+  const settings = useSettings();
+  const perRow = settings['canvas.lanesPerRow'];
+  const [detail, setDetail] = useState(settings['canvas.detail']);
+  useEffect(() => setDetail(settings['canvas.detail']), [settings['canvas.detail']]);
   const [showVars, setShowVars] = useState(false);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([]);
   const rf = useReactFlow<AnyNode>();
@@ -245,7 +249,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
 
   // 编辑器定位的目标也要展开，保证折叠卡片能被选中并移入视野。
   const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? []), ...(selected ? [selected] : [])]), [notes, changed, selected]);
-  const model = useMemo(() => buildLanes(project, ix, expanded, pinned), [project, ix, expanded, pinned]);
+  const model = useMemo(() => buildLanes(project, ix, expanded, pinned, settings['canvas.cardsPerLane']), [project, ix, expanded, pinned, settings['canvas.cardsPerLane']]);
   const viaOf = (id: string) => model.lanes[model.laneOf.get(id) ?? -1]?.via.get(id);
 
   const stickyChange = (id: string) => (s: Sticky | null) => onStickies(s ? stickies.map((x) => (x.id === id ? s : x)) : stickies.filter((x) => x.id !== id));
@@ -253,7 +257,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
   // 结构或尺寸变化 → 重新排
   useEffect(() => {
     const size = (id: string) => measured.current.get(id) ?? estimate(ix.byId.get(id)!, detail, notes[id], viaOf(id));
-    const lay = placeLanes(model, size);
+    const lay = placeLanes(model, size, perRow);
     const ns: AnyNode[] = [];
     for (const l of model.lanes)
       for (const id of l.visible) {
@@ -291,7 +295,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       return ns.map(n => ({ ...n, selected: selection.get(n.id) ?? n.selected }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, detail, notes, stickies, saved, pass, changed, answers]);
+  }, [model, detail, notes, stickies, saved, pass, changed, answers, perRow]);
 
   // 第一次渲染完拿到真实尺寸，再排一次
   useEffect(() => {
@@ -325,7 +329,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     const rowOf = (id: string) => {
       if (id === model.boot) return 0;
       const i = nonBoot.indexOf(model.lanes[model.laneOf.get(id) ?? -1]?.root);
-      return i < 0 ? 0 : Math.floor(i / PER_ROW);
+      return i < 0 ? 0 : Math.floor(i / perRow);
     };
     return model.edges.map((e) => {
       const active = !!selected && (e.from === selected || e.to === selected);
@@ -351,7 +355,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         hidden: far && !active,
       };
     });
-  }, [model, selected]);
+  }, [model, selected, perRow]);
 
   useEffect(() => {
     setNodes((ns) => ns.map((n) => (n.type !== "card" || n.selected === (n.id === selected) ? n : { ...n, selected: n.id === selected })));
@@ -385,7 +389,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
 
   // 初次只铺满第一行（线程很多时整张图太小看不清）
   const firstRow = () => {
-    const lanes = model.lanes.filter((l) => l.root !== model.boot).slice(0, PER_ROW);
+    const lanes = model.lanes.filter((l) => l.root !== model.boot).slice(0, perRow);
     return [...(model.boot ? [model.boot] : []), ...lanes.flatMap((l) => l.visible)].map((id) => ({ id }));
   };
 
@@ -457,7 +461,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       minZoom={0.1}
       maxZoom={2}
     >
-      <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#e2dccf" />
+      <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--rule)" />
       <Controls showInteractive={false} position="bottom-left" />
       {model.vars.length > 0 && (
         <Panel position="top-right" className="pvars">

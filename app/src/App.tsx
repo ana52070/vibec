@@ -18,19 +18,22 @@ import { Resizer, useSidebarResize } from "./Resizer";
 import TitleBar, { Icon } from "./TitleBar";
 import { buildIndex } from "./graph";
 import { buildLanes } from "./lanes";
+import { useSettings, type Settings } from './settings';
+import { isExcluded } from './settingsModel';
 
 /** 工程窗口由启动器打开：index.html?root=<工程路径>；浏览器预览模式下由 VIBEC_ROOT 决定 */
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
-const harnessPrompt = (root: string, pending: PendingAnswer[]) =>
-  `请先完整阅读 ${root}/.vibec/SKILL.md（vibec 的工作规则），然后按它更新这个工程的画布说明。工程目录：${root}
-先运行 vibec -C "${root}" stale -l 30，按 skill 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。` + answersPrompt(pending);
+const harnessPrompt = (root: string, settings: Settings, pending: PendingAnswer[]) =>
+  `${settings['prompt.includeSkillPath'] ? `请先完整阅读 ${root}/.vibec/SKILL.md（vibec 的工作规则），然后按它更新这个工程的画布说明。` : '请更新这个工程的画布说明。'}工程目录：${root}
+先运行 vibec -C "${root}" stale -l 30，按 vibec 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。${settings['prompt.extra'].trim() ? '\n\n' + settings['prompt.extra'] : ''}` + answersPrompt(pending);
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
 /** 右侧图标栏：详情 / 提交 / 未提交改动 */
 type Rail = "info" | "commits" | "worktree";
 
 export default function App() {
+  const settings = useSettings();
   const resize = useSidebarResize();
   const [project, setProject] = useState<ProjectView | null>(null);
   const [mode, setMode] = useState<Mode>({ mode: "zones" });
@@ -77,7 +80,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (quickOpen) api.listFiles().then(setFiles, () => {});
-  }, [quickOpen]);
+  }, [quickOpen, settings['files.exclude']]);
 
 
   // 用户层：备注和便签（只由用户写，存在 .vibec/layout.json）
@@ -255,7 +258,7 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const copyPrompt = () => {
     if (!project) return;
-    navigator.clipboard.writeText(harnessPrompt(project.root, pending)).catch(e => setError(String(e)));
+    navigator.clipboard.writeText(harnessPrompt(project.root, settings, pending)).catch(e => setError(String(e)));
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
   };
@@ -412,6 +415,7 @@ export default function App() {
       <TitleBar
         right={
           <div className="tb-r">
+            <button className="icon-btn" title="设置（Ctrl+,）" onClick={() => void api.openSettings()}>{Icon.settings}</button>
             <button className="icon-btn" title="回到启动器（切换工程）" onClick={pick}>
               {Icon.home}
             </button>
@@ -488,8 +492,8 @@ export default function App() {
             </div>
             <div className="left-body" style={{ display: leftTab === "explorer" ? undefined : "none" }}>
               <Explorer
-                key={project.root}
-                project={project}
+                key={project.root + settings['files.exclude']}
+                project={{ ...project, functions: project.functions.filter(f => !isExcluded(f.file, settings['files.exclude'])) }}
                 version={version}
                 reveal={reveal}
                 currentFile={activeTab !== "canvas" ? activeTab : sel?.file ?? cur?.file ?? null}
@@ -565,7 +569,7 @@ export default function App() {
       )}
 
       {project && (
-        <QuickOpen open={quickOpen} onClose={() => setQuickOpen(false)} files={files} project={project} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
+        <QuickOpen open={quickOpen} onClose={() => setQuickOpen(false)} files={files.filter(f => !isExcluded(f, settings['files.exclude']))} project={{ ...project, functions: project.functions.filter(f => !isExcluded(f.file, settings['files.exclude'])) }} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
       )}
       {project && s && (
         <footer className="statusbar">
