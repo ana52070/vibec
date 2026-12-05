@@ -1,5 +1,6 @@
 // 共用右键菜单（仿 VS Code）：资源管理器、标签页、画布卡片都用它
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export type MenuItem =
   | { label: string; onClick: () => void; hint?: string; disabled?: boolean; danger?: boolean }
@@ -35,16 +36,17 @@ export default function ContextMenu({ x, y, items, onClose }: MenuState & { onCl
       window.removeEventListener("resize", onClose);
     };
   }, [onClose]);
-  return (
-    <div ref={ref} className="cm" style={{ left: pos.x, top: pos.y }} role="menu" onContextMenu={(e) => e.preventDefault()}>
+  // 挂到 body 上，避免被所在容器的布局（如 .center > * 的 flex）影响
+  return createPortal(
+    <div ref={ref} className="ctxm" style={{ left: pos.x, top: pos.y }} role="menu" onContextMenu={(e) => e.preventDefault()}>
       {items.map((it, i) =>
         it === "-" ? (
-          <div key={i} className="cm-sep" />
+          <div key={i} className="ctxm-sep" />
         ) : (
           <button
             key={i}
             role="menuitem"
-            className={`cm-item ${it.danger ? "cm-danger" : ""}`}
+            className={`ctxm-item ${it.danger ? "ctxm-danger" : ""}`}
             disabled={it.disabled}
             onClick={() => { onClose(); it.onClick(); }}
           >
@@ -53,6 +55,7 @@ export default function ContextMenu({ x, y, items, onClose }: MenuState & { onCl
           </button>
         ),
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
