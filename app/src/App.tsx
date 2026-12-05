@@ -623,7 +623,7 @@ export default function App() {
           </section>
           <nav className="rail">
             <button className={`review-rail ${rail === "review" && rightOpen ? "on" : ""}`} title={`审阅 · ${unreviewed} 个未审`} aria-label="审阅" onClick={() => openRail("review")}>
-              {Icon.diff}{unreviewed > 0 && <span className="review-badge">{unreviewed}</span>}
+              {Icon.review}{unreviewed > 0 && <span className="review-badge">{unreviewed}</span>}
             </button>
             <button className={rail === "notes" && rightOpen ? "on" : ""} title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
             <button className={rail === "info" && rightOpen ? "on" : ""} title="详情 / 源码" onClick={() => openRail("info")}>

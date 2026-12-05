@@ -112,7 +112,7 @@ enum Cmd {
         #[arg(long)]
         no_code: bool,
     },
-    /// 写入白话说明。从 stdin 或 --file 读 JSON：{"functions":[{"id","summary","steps":[],"note"}],"flows":[{"from","to","label"}]}
+    /// 写入白话说明。从 stdin 或 --file 读 JSON：{"functions":[{"id","summary","steps":[],"note","review":[]}],"flows":[{"from","to","label"}]}
     Annotate {
         #[arg(short, long)]
         file: Option<PathBuf>,
