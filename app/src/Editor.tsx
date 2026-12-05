@@ -25,6 +25,7 @@ export interface EditorProps {
   onOpenFile: (rel: string, line?: number) => void;
   onOpenFn: (id: string) => void;
   onLocate: (id: string) => void;
+  onAddToNotes?: (text: string) => void;
 }
 const setDecorations = StateEffect.define<DecorationSet>();
 const annotations = StateField.define<DecorationSet>({
@@ -419,7 +420,16 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     {large && <div className="ed-notice">文件超过 2MB，当前以只读方式打开。</div>}
     {error && <div className="ed-error" role="alert" onClick={() => setError("")}>{error}</div>}
     {!ready && !error && <div className="ed-notice">正在读取源码…</div>}
-    <div className="ed-host" ref={host} />
+    <div className="ed-host" ref={host} onContextMenu={e => {
+      const v = view.current, selection = v?.state.selection.main;
+      if (!v || !selection || selection.empty || !props.onAddToNotes) return;
+      e.preventDefault();
+      const code = v.state.sliceDoc(selection.from, selection.to);
+      const line = v.state.doc.lineAt(selection.from).number;
+      // 采用比选中源码中的反引号更长的围栏。
+      const fence = '`'.repeat(Math.max(3, ...Array.from(code.matchAll(/`+/g), m => m[0].length + 1)));
+      setEncodingMenu({ x: e.clientX, y: e.clientY, items: [{ label: '加入笔记', onClick: () => props.onAddToNotes?.(`${props.rel}:${line}\n\n${fence}\n${code}\n${fence}`) }] });
+    }} />
     {encodingMenu && <ContextMenu {...encodingMenu} onClose={() => setEncodingMenu(null)} />}
     {candidates && <div className="ed-candidates" role="menu" style={{ left: candidates.x, top: candidates.y }} onPointerDown={e => e.stopPropagation()}>{candidates.list.map(f => <button key={f.id} role="menuitem" onClick={() => { props.onOpenFile(f.file, f.line); setCandidates(null); }}>{f.qual}<small>{f.file}:{f.line}</small></button>)}</div>}
   </div>;

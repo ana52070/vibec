@@ -73,8 +73,8 @@ export function useSidebarResize() {
 }
 
 type ResizerProps = ReturnType<ReturnType<typeof useSidebarResize>["props"]>;
-export function Resizer({ side, width, active, ...events }: ResizerProps) {
-  return <div {...events} role="separator" tabIndex={0} aria-label={side === "left" ? "调整左侧栏宽度" : "调整右侧栏宽度"}
-    aria-orientation="vertical" aria-valuemin={limits[side].min} aria-valuemax={limits[side].max} aria-valuenow={width}
-    className={`rz-handle rz-${side}${active ? " rz-active" : ""}`} title="拖动调宽，双击恢复默认" />;
+export function Resizer({ side, width, active, ...events }: ResizerProps | (Omit<ResizerProps, "side"> & { side: "bottom" })) {
+  return <div {...events} role="separator" tabIndex={0} aria-label={side === "bottom" ? "调整终端高度" : side === "left" ? "调整左侧栏宽度" : "调整右侧栏宽度"}
+    aria-orientation={side === "bottom" ? "horizontal" : "vertical"} aria-valuemin={side === "bottom" ? 120 : limits[side].min} aria-valuemax={side === "bottom" ? 700 : limits[side].max} aria-valuenow={width}
+    className={`rz-handle rz-${side}${active ? " rz-active" : ""}`} title={side === "bottom" ? "拖动调整高度，双击恢复默认" : "拖动调宽，双击恢复默认"} />;
 }

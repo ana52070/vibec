@@ -8,6 +8,7 @@ export const DEFAULTS = {
   'editor.autoSave': 'off' as 'off' | 'blur' | 'afterDelay',
   'files.encoding': 'auto' as 'auto' | 'utf8' | 'gbk', 'files.exclude': '',
   'canvas.cardsPerLane': 4, 'canvas.lanesPerRow': 5, 'canvas.detail': false,
+  'terminal.shell': '',
   'prompt.extra': '', 'prompt.includeSkillPath': true,
   'general.showLauncherOnClose': true, 'general.restoreTabs': true,
 };

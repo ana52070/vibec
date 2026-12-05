@@ -594,3 +594,28 @@ body { font-size: var(--set-ui-font-size); }
 .review-actions label { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .rail .review-rail { position: relative; }
 .review-badge { position: absolute; right: 1px; top: 1px; min-width: 15px; padding: 1px 3px; font-size: 10px; font-weight: 700; background: #d56a15; color: white; border-radius: 3px; }
+/* 终端和工程 Markdown 笔记 */
+.term-panel { min-height: 120px; min-width: 0; flex-direction: column; background: var(--paper); border-top: 1px solid var(--rule); position: relative; }
+.term-panel .rz-bottom { position: absolute; top: -3px; left: 0; right: 0; width: auto; height: 6px; cursor: row-resize; }
+.term-panel .rz-bottom::after { top: 2px; bottom: auto; left: 0; right: 0; height: 2px; width: auto; }
+.term-toolbar { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 8px; border-bottom: 1px solid var(--rule); font-size: 11px; flex: none; }
+.term-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; }
+.term-tab { display: flex; flex: none; border-bottom: 2px solid transparent; }
+.term-tab.on { border-color: var(--accent); background: var(--hover); }
+.term-toolbar button,.sb-term { background: transparent; border: 0; color: var(--ink); padding: 4px 6px; font: inherit; white-space: nowrap; }
+.term-toolbar button:hover,.sb-term:hover { background: var(--hover); }
+.term-toolbar button:disabled { opacity: .45; }
+.term-session { flex: 1; min-height: 0; min-width: 0; flex-direction: column; overflow: hidden; }
+.term-host { flex: 1; min-height: 0; overflow: hidden; padding: 5px 8px; }
+.term-host .xterm { height: 100%; }
+.term-fallback { flex: 1; display: grid; place-items: center; color: var(--mute); font-size: 13px; }
+.term-error,.term-exit { padding: 4px 10px; font-size: 11px; overflow-wrap: anywhere; flex: none; }
+.term-error { color: var(--red); }
+.term-exit { color: var(--mute); border-top: 1px solid var(--rule); }
+.pn-panel { height: 100%; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 14px; }
+.pn-panel header { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.pn-panel header span { color: var(--mute); font-size: 11px; overflow-wrap: anywhere; }
+.pn-panel label { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.pn-panel textarea { flex: 1; min-height: 80px; width: 100%; box-sizing: border-box; resize: none; padding: 10px; line-height: 1.7; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); font: 12px/1.7 var(--mono); }
+.pn-panel textarea:focus { outline: 1px solid var(--accent); }
+.pn-panel small { color: var(--mute); font-size: 11px; }

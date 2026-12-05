@@ -212,6 +212,8 @@ const fsRequest = async (op: string, data: object): Promise<void> => {
   if (!r.ok) throw new Error(await r.text());
 };
 const web = {
+  readProjectNotes: (): Promise<string> => getJson("/__vibec/project-notes"),
+  writeProjectNotes: async (content: string): Promise<void> => { const r = await fetch("/__vibec/project-notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }); if (!r.ok) throw new Error(await r.text()); },
   gitStatus: (): Promise<GitStatus> => getJson("/__vibec/git-status"),
   gitStage: (paths: string[]) => gitPost<void>("stage", { paths }),
   gitUnstage: (paths: string[]) => gitPost<void>("unstage", { paths }),
@@ -289,6 +291,8 @@ const web = {
 
 export const api = inTauri
   ? {
+      readProjectNotes: () => invoke<string>("read_project_notes"),
+      writeProjectNotes: (content: string) => invoke<void>("write_project_notes", { content }),
       gitStatus: () => invoke<GitStatus>("git_status"),
       gitStage: (paths: string[]) => invoke<void>("git_stage", { paths }),
       gitUnstage: (paths: string[]) => invoke<void>("git_unstage", { paths }),
@@ -393,3 +397,11 @@ export const launcher = inTauri
 
 /** 显示用短名：匿名线程 `<线程@251>` → `线程@251` */
 export const shortName = (f: Fn) => (f.name.startsWith("<") ? f.name.slice(1, -1) : f.name + "()");
+
+// 终端输出保持字节流，由 xterm 连续执行 UTF-8 解码。
+export const terminalApi = {
+  spawn: (cols: number, rows: number) => invoke<string>('term_spawn', { cols, rows }),
+  write: (id: string, data: string) => invoke<void>('term_write', { id, data }),
+  resize: (id: string, cols: number, rows: number) => invoke<void>('term_resize', { id, cols, rows }),
+  kill: (id: string) => invoke<void>('term_kill', { id }),
+};

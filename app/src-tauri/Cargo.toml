@@ -19,3 +19,4 @@ notify = "6"
 anyhow = "1"
 trash = "5"
 vibec-core = { path = "../../crates/vibec-core" }
+portable-pty = "0.9"

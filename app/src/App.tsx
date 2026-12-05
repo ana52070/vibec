@@ -5,6 +5,8 @@ import { answersPrompt, pendingAnswers, type PendingAnswer } from "./answers";
 import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
+import TerminalPanel from "./Terminal";
+import NotesPanel, { useProjectNotes } from "./NotesPanel";
 import EditorWorkspace from "./EditorWorkspace";
 import EditorStatusBar from "./EditorStatusBar";
 import { useEditorGroups } from "./useEditorGroups";
@@ -32,13 +34,25 @@ const harnessPrompt = (root: string, settings: Settings, pending: PendingAnswer[
 先运行 vibec -C "${root}" stale -l 30，按 vibec 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。${settings['prompt.extra'].trim() ? '\n\n' + settings['prompt.extra'] : ''}` + answersPrompt(pending);
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
-/** 右侧图标栏：审阅 / 详情 / 提交 / 未提交改动 */
-type Rail = "review" | "info" | "commits" | "worktree";
+/** 右侧图标栏：审阅 / 笔记 / 详情 / 提交 / 未提交改动 */
+type Rail = "review" | "notes" | "info" | "commits" | "worktree";
 
 export default function App() {
   const settings = useSettings();
   const resize = useSidebarResize();
   const [project, setProject] = useState<ProjectView | null>(null);
+  const projectNotes = useProjectNotes(project?.root);
+  const [attachNotes, setAttachNotes] = useState(() => localStorage.getItem('vibec.notes.attach') === 'true');
+  const [terminalOpen, setTerminalOpen] = useState(() => localStorage.getItem('vibec.terminal.open') === 'true');
+  useEffect(() => { localStorage.setItem('vibec.notes.attach', String(attachNotes)); }, [attachNotes]);
+  useEffect(() => { localStorage.setItem('vibec.terminal.open', String(terminalOpen)); }, [terminalOpen]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.code === 'Backquote') { e.preventDefault(); e.stopPropagation(); setTerminalOpen(value => !value); }
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, []);
   const [projectMenu, setProjectMenu] = useState<MenuState | null>(null);
   const openProjectMenu = async (element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
@@ -303,7 +317,7 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const copyPrompt = () => {
     if (!project) return;
-    navigator.clipboard.writeText(harnessPrompt(project.root, settings, pending)).catch(e => setError(String(e)));
+    navigator.clipboard.writeText(harnessPrompt(project.root, settings, pending) + (attachNotes && projectNotes.text.trim() ? `\n\n## 我的笔记/测试记录\n\n${projectNotes.text}` : '')).catch(e => setError(String(e)));
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
   };
@@ -417,7 +431,9 @@ export default function App() {
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
   };
 
+  const appendProjectNote = (text: string) => { projectNotes.append(text); setRail('notes'); setRightOpen(true); };
   const rightPane = () => {
+    if (rail === 'notes') return <NotesPanel notes={projectNotes} attach={attachNotes} onAttach={setAttachNotes} />;
     if (rail === "commits")
       return (
         <CommitsPanel
@@ -572,7 +588,7 @@ export default function App() {
           <Resizer {...resize.props("left")} />
           <section className="center">
             <EditorWorkspace groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
-              editorProps={{ project, ix, version, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate }}
+              editorProps={{ project, ix, version, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote }}
               ranges={rel => changes?.functions.filter(f => f.file === rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []}
               onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}>
             {mode.mode === "zones" ? (
@@ -597,6 +613,7 @@ export default function App() {
               cur && <BlockView answer={answers[cur.id]} onAnswer={a => setAnswer(cur.id, a)} onOpenFile={openFile} key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
             )}
             </EditorWorkspace>
+            <TerminalPanel open={terminalOpen} onClose={() => setTerminalOpen(false)} onAddToNotes={appendProjectNote} />
           </section>
           <Resizer {...resize.props("right")} />
           <section className="pane-right">
@@ -608,6 +625,7 @@ export default function App() {
             <button className={`review-rail ${rail === "review" && rightOpen ? "on" : ""}`} title={`审阅 · ${unreviewed} 个未审`} aria-label="审阅" onClick={() => openRail("review")}>
               {Icon.diff}{unreviewed > 0 && <span className="review-badge">{unreviewed}</span>}
             </button>
+            <button className={rail === "notes" && rightOpen ? "on" : ""} title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
             <button className={rail === "info" && rightOpen ? "on" : ""} title="详情 / 源码" onClick={() => openRail("info")}>
               {Icon.doc}
             </button>
@@ -652,6 +670,7 @@ export default function App() {
           <span className="sb-i link" onClick={copyPrompt} title="复制一段提示词给 harness：读 .vibec/SKILL.md，补写 / 更新白话说明">
             {copied ? "已复制 ✓" : `复制给 AI 的提示词${pending.length ? ` · ${pending.length} 条回答` : ""}`}
           </span>
+          <button className="sb-term" aria-pressed={terminalOpen} title="切换终端（Ctrl+`）" onClick={() => setTerminalOpen(value => !value)}>终端</button>
           {flash && <span className="sb-i flash">{flash}</span>}
           {editorGroups.currentTab ? <EditorStatusBar groups={editorGroups} /> : <span className="sb-hint">{mode.mode === "zones" ? "单击看详情 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</span>}
         </footer>
