@@ -120,7 +120,7 @@ pub fn search(root: &Path, q: &SearchQuery) -> SearchResult {
         {
             continue;
         }
-        let content = String::from_utf8_lossy(&bytes);
+        let (content, _) = crate::text::decode(&bytes);
         let mut hits = Vec::new();
         for (line, text) in content.lines().enumerate() {
             for m in pattern.find_iter(text) {
@@ -179,6 +179,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn gbk_chinese_columns() {
+        let f = Fixture::new();
+        f.put("main.c", b"// \xd6\xd0\xce\xc4 needle\r\n");
+        let r = search(&f.0, &f.query("中文"));
+        assert_eq!(r.total, 1);
+        assert_eq!(r.files[0].hits[0].col, 3);
+        assert_eq!(r.files[0].hits[0].len, 2);
+        assert_eq!(r.files[0].hits[0].text, "// 中文 needle");
+    }
     #[test]
     fn plain_case_word_and_regex() {
         let f = Fixture::new();

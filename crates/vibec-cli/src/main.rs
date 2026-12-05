@@ -19,6 +19,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// 读取源码，可指定编码重新打开
+    ReadFile {
+        rel: String,
+        #[arg(long)]
+        encoding: Option<vibec_core::text::Enc>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 从 UTF-8 标准输入读取内容，按指定编码保存源码
+    WriteFile {
+        rel: String,
+        #[arg(long, default_value = "utf-8")]
+        encoding: vibec_core::text::Enc,
+        #[arg(long)]
+        expected_mtime: Option<u64>,
+    },
     /// 全工程文本搜索，输出 JSON
     Grep {
         query: String,
@@ -117,6 +133,16 @@ fn tag(s: Status) -> &'static str {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::ReadFile { rel, encoding, json } => {
+            let meta = vibec_core::text::read_file(&cli.dir, &rel, encoding)?;
+            if json { println!("{}", serde_json::to_string(&meta)?); }
+            else { print!("{}", meta.text); }
+        }
+        Cmd::WriteFile { rel, encoding, expected_mtime } => {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)?;
+            println!("{}", vibec_core::text::write_file(&cli.dir, &rel, &text, encoding, expected_mtime)?);
+        }
         Cmd::Grep { query, case_sensitive, whole_word, regex, include, all, max_results } => {
             anyhow::ensure!(cli.dir.is_dir(), "不是目录：{}", cli.dir.display());
             let q = vibec_core::search::SearchQuery { query, case_sensitive, whole_word, regex, include, include_excluded: all, max_results };

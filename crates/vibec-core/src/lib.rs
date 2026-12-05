@@ -12,6 +12,7 @@ pub mod model;
 pub mod search;
 pub mod store;
 pub mod threads;
+pub mod text;
 
 use anyhow::{Result, bail};
 use model::*;
@@ -79,7 +80,7 @@ pub fn build_graph(root: &Path, cfg: &Config) -> Graph {
     let mut raws = vec![];
     for rel in &files {
         let Ok(bytes) = std::fs::read(root.join(rel)) else { continue };
-        let src = String::from_utf8_lossy(&bytes);
+        let (src, _) = text::decode(&bytes);
         if let Some(r) = cpp::parse_file(rel, &src) {
             raws.push(r);
         }
@@ -136,7 +137,7 @@ impl Project {
 
     pub fn source_of(&self, f: &Function) -> Result<String> {
         let s = std::fs::read(self.root.join(&f.file))?;
-        let s = String::from_utf8_lossy(&s);
+        let (s, _) = text::decode(&s);
         Ok(s.lines().skip(f.line as usize - 1).take((f.end_line - f.line + 1) as usize).collect::<Vec<_>>().join("\n"))
     }
 
@@ -248,7 +249,7 @@ impl Project {
     /// 函数体积木
     pub fn blocks(&self, f: &Function) -> Result<Vec<blocks::Block>> {
         let s = std::fs::read(self.root.join(&f.file))?;
-        let s = String::from_utf8_lossy(&s);
+        let (s, _) = text::decode(&s);
         blocks::function_blocks(&s, f).ok_or_else(|| anyhow::anyhow!("无法解析 {} 的函数体", f.id))
     }
 
