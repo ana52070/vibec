@@ -22,7 +22,14 @@ function vibecWeb(): Plugin {
           return res.end("浏览器预览需要设置环境变量 VIBEC_ROOT");
         }
         const url = new URL(req.url, "http://x");
-        if (url.pathname === "/__vibec/view") {
+        if (url.pathname === "/__vibec/symbols") {
+          const args = ["-C", root, "symbols", "--json", "--prefix", url.searchParams.get("prefix") ?? "", "--limit", "100"];
+          execFile(exe, args, { maxBuffer: 64 << 20 }, (err, out, errOut) => {
+            res.statusCode = err ? 500 : 200;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.end(err ? errOut || String(err) : out);
+          });
+        } else if (url.pathname === "/__vibec/view") {
           execFile(exe, ["-C", root, "map", "--json"], { maxBuffer: 256 << 20 }, (err, out, errOut) => {
             res.statusCode = err ? 500 : 200;
             res.setHeader("content-type", "application/json; charset=utf-8");
@@ -248,6 +255,8 @@ function vibecWeb(): Plugin {
 }
 
 export default defineConfig({
+  // 各工作树独立缓存，避免共享 node_modules 时预览依赖版本相互覆盖。
+  cacheDir: path.resolve(import.meta.dirname, "../target/vite-cache"),
   plugins: [react(), vibecWeb()],
   clearScreen: false,
   server: {

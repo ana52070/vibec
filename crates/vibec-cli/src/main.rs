@@ -19,6 +19,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// 列出全部工程符号（包括库头文件），可按前缀过滤
+    Symbols {
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        prefix: Option<String>,
+        #[arg(long, default_value_t = 200000)]
+        limit: usize,
+    },
     /// 读取源码，可指定编码重新打开
     ReadFile {
         rel: String,
@@ -138,6 +147,12 @@ fn tag(s: Status) -> &'static str {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Symbols { json, prefix, limit } => {
+            let items = vibec_core::symbols::scan_disk(&cli.dir)?;
+            let items = if let Some(prefix) = prefix { vibec_core::symbols::matching(items, &prefix, limit) } else { items.into_iter().take(limit).collect() };
+            if json { println!("{}", serde_json::to_string(&items)?); }
+            else { for s in items { println!("{}\t{}\t{}\t{}:{}", s.name, s.kind, s.detail, s.file, s.line); } }
+        }
         Cmd::ReadFile { rel, encoding, json } => {
             let meta = vibec_core::text::read_file(&cli.dir, &rel, encoding)?;
             if json { println!("{}", serde_json::to_string(&meta)?); }

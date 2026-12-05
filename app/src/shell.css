@@ -477,3 +477,24 @@ body { font-size: var(--set-ui-font-size); }
 [data-theme=dark] :is(.ed-tabs,.ex-row.ex-selected) { background:var(--hover); color:var(--ink); }
 [data-theme=dark] .plegend { background:var(--paper); color:var(--ink); }
 [data-theme=dark] .pcard-steps { color:var(--mute); }
+
+/* ac-：工程补全，颜色跟随主题 */
+.cm-tooltip.cm-tooltip-autocomplete { background: var(--paper); color: var(--ink); border: 1px solid var(--rule); box-shadow: 0 4px 18px #0003; font-family: var(--mono); }
+.cm-tooltip-autocomplete > ul { max-width: min(800px, 85vw) !important; }
+.cm-tooltip-autocomplete ul li { padding: 4px 9px !important; }
+.cm-tooltip-autocomplete ul li[aria-selected] { background: var(--hover) !important; color: var(--ink) !important; outline: 1px solid var(--accent); outline-offset: -1px; }
+.cm-completionDetail { color: var(--mute); margin-left: 24px; font-style: normal; max-width: 480px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; white-space: nowrap; }
+.cm-completionInfo { background: var(--paper) !important; color: var(--ink); border: 1px solid var(--rule); padding: 8px; font: 11px var(--mono); }
+.cm-completionIcon { opacity: 1 !important; font-size: 10px; margin-right: 6px; }
+.cm-completionIcon::after { display: inline-block; width: 15px; height: 15px; line-height: 15px; text-align: center; border: 1px solid currentColor; }
+.cm-tooltip-autocomplete .cm-completionIcon-function::after { content: 'f'; color: #b38bd9; }
+.cm-tooltip-autocomplete .cm-completionIcon-constant::after { content: '#'; color: #c18d43; }
+.cm-tooltip-autocomplete .cm-completionIcon-variable::after { content: 'v'; color: #629bc4; }
+.cm-tooltip-autocomplete .cm-completionIcon-type::after, .cm-tooltip-autocomplete .cm-completionIcon-namespace::after { content: 'T'; color: #56a797; }
+.cm-tooltip-autocomplete .cm-completionIcon-enum::after { content: 'E'; color: #b89c57; }
+.cm-tooltip-autocomplete .cm-completionIcon-keyword::after { content: 'K'; color: #b38bd9; }
+.cm-tooltip-autocomplete .cm-completionIcon-text::after { content: 'a'; color: var(--mute); }
+/* sb-：当前活动文件状态 */
+.sb-editor { margin-left: auto; display: flex; align-items: center; gap: 16px; white-space: nowrap; font-size: 11px; }
+.sb-editor button { border: 0; background: transparent; color: inherit; font: inherit; padding: 3px 5px; cursor: pointer; }
+.sb-editor button:hover { background: var(--hover); }

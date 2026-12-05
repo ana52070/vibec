@@ -1,8 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Compartment, EditorState, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
+import { Compartment, EditorState, RangeSet, StateEffect, StateField, Prec, type Range } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentMore, indentLess } from "@codemirror/commands";
+import { acceptCompletion, autocompletion, completionKeymap, type CompletionContext, type Completion } from "@codemirror/autocomplete";
 import { search, searchKeymap, openSearchPanel, gotoLine } from "@codemirror/search";
 import { api, inTauri, type Encoding, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
 import { resolveName, type Index } from "./graph";
@@ -19,6 +20,7 @@ export interface EditorProps {
   ix: Index;
   version: number;
   highlightRanges?: [number, number][];
+  onStatus?: (info: EditorStatus) => void;
   onDirty: (rel: string, dirty: boolean) => void;
   onOpenFile: (rel: string, line?: number) => void;
   onOpenFn: (id: string) => void;
@@ -85,7 +87,28 @@ function wordAt(v: EditorView, pos: number) {
   return w && /^[A-Za-z_][\w]*$/.test(v.state.sliceDoc(w.from, w.to)) ? { ...w, name: v.state.sliceDoc(w.from, w.to) } : null;
 }
 
-export interface EditorHandle { save(): Promise<boolean> }
+export interface EditorStatus { line: number; column: number; selected: number; tabs: boolean; tabSize: number; encoding: Encoding; eol: "CRLF" | "LF"; language: string }
+export interface EditorHandle {
+  save(): Promise<boolean>;
+  reopen(enc: Encoding): Promise<void>;
+  saveAs(enc: Encoding): Promise<boolean>;
+  setEol(eol: "CRLF" | "LF"): void;
+  openEncodingMenu(button: HTMLButtonElement): void;
+}
+function insertTab(v: EditorView): boolean {
+  if (acceptCompletion(v)) return true;
+  if (v.state.readOnly) return false;
+  if (v.state.selection.ranges.some(r => v.state.doc.lineAt(r.from).number !== v.state.doc.lineAt(r.to).number)) return indentMore(v);
+  const text = usesTabs(v.state.doc.toString()) ? "\t" : " ".repeat(v.state.tabSize);
+  v.dispatch(v.state.replaceSelection(text), { scrollIntoView: true, userEvent: "input" });
+  return true;
+}
+function usesTabs(text: string): boolean {
+  return (text.match(/^\t/gm)?.length ?? 0) > (text.match(/^ +\S/gm)?.length ?? 0);
+}
+const keywords = "alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default define delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register reinterpret_cast requires restrict return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq _Alignas _Alignof _Atomic _BitInt _Bool _Complex _Generic _Imaginary _Noreturn _Static_assert _Thread_local".split(" ");
+const completionTypes: Record<string, string> = { macro: "constant", function: "function", variable: "variable", type: "type", enum: "enum", namespace: "namespace" };
+
 
 const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref) {
   const settings = useSettings(), theme = useResolvedTheme();
@@ -96,7 +119,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
   const settingsExtensions = () => [
     ...cppExtensions(theme === 'dark'),
     EditorView.theme({ '&': { fontSize: `${settings['editor.fontSize']}px` }, '.cm-scroller': { fontFamily: settings['editor.fontFamily'] } }),
-    EditorState.tabSize.of(settings['editor.tabSize']), indentUnit.of(' '.repeat(settings['editor.tabSize'])),
+    EditorState.tabSize.of(settings['editor.tabSize']), indentUnit.of(usesTabs(view.current?.state.doc.toString() ?? baseline.current?.text ?? '') ? '\t' : ' '.repeat(settings['editor.tabSize'])),
     settings['editor.wordWrap'] ? EditorView.lineWrapping : [],
     settings['editor.highlightActiveLine'] ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
     settings['editor.showGitGutter'] ? gutter({ class: 'ed-git-gutter', markers: v => v.state.field(gitField), initialSpacer: () => new GitMarker('spacer') }) : [],
@@ -124,6 +147,37 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
   const [cursorFn, setCursorFn] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<{ list: Fn[]; x: number; y: number } | null>(null);
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reportStatus = () => {
+    const v = view.current; if (!v || !baseline.current) return;
+    const r = v.state.selection.main, line = v.state.doc.lineAt(r.head);
+    const ext = latest.current.rel.split('.').pop()?.toLowerCase();
+    latest.current.onStatus?.({ line: line.number, column: r.head - line.from + 1,
+      selected: v.state.selection.ranges.reduce((n, r) => n + r.to - r.from, 0), tabs: usesTabs(v.state.doc.toString()), tabSize: v.state.tabSize,
+      encoding: baseline.current.encoding, eol: crlf.current ? "CRLF" : "LF",
+      language: ext === 'c' || ext === 'h' ? 'C' : ['cpp','hpp','cc','cxx','hh','hxx'].includes(ext ?? '') ? 'C++' : '纯文本' });
+  };
+  const changed = () => {
+    const text = view.current?.state.doc.toString() ?? "";
+    return (crlf.current ? text.replace(/\n/g, "\r\n") : text) !== baseline.current?.text;
+  };
+  const completionSource = async (context: CompletionContext) => {
+    const word = context.matchBefore(/[A-Za-z_][A-Za-z_0-9]*/);
+    if (!word && !context.explicit) return null;
+    const prefix = word?.text ?? "", from = word?.from ?? context.pos;
+    let symbols: Awaited<ReturnType<typeof api.complete>> = [];
+    try { symbols = await api.complete(prefix); }
+    catch (e) { setError(`工程补全读取失败：${String(e)}`); }
+    if (context.aborted) return null;
+    const options: Completion[] = symbols.map(s => ({ label: s.name, type: completionTypes[s.kind] ?? 'text', detail: s.detail, info: `${s.file}:${s.line}`, boost: s.name.toLowerCase().startsWith(prefix.toLowerCase()) ? 10 : 0 }));
+    const seen = new Set(options.map(o => o.label));
+    for (const label of keywords) if (!seen.has(label)) { seen.add(label); options.push({ label, type: 'keyword', detail: '关键字' }); }
+    for (const match of context.state.doc.toString().matchAll(/\b[A-Za-z_]\w*\b/g)) {
+      if (match.index === from && match.index + match[0].length >= context.pos) continue;
+      const label = match[0]; if (!seen.has(label)) { seen.add(label); options.push({ label, type: 'text', detail: '当前文档' }); }
+    }
+    const suffix = context.state.sliceDoc(context.pos).match(/^\w*/)?.[0].length ?? 0;
+    return { from, to: context.pos + suffix, options };
+  };
   const normalize = (text: string) => text.replace(/\r\n/g, "\n");
   const markDirty = (value: boolean) => {
     dirty.current = value; setDirty(value); latest.current.onDirty(latest.current.rel, value);
@@ -176,7 +230,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       baseline.current = { text: content, mtime, encoding: targetEncoding };
       setEncoding(targetEncoding); reopenEncoding.current = undefined;
       saved = true;
-      markDirty(v.state.doc.toString() !== text);
+      markDirty(changed()); reportStatus();
       setError(""); await refreshGit();
       window.dispatchEvent(new CustomEvent("vibec:file-saved", { detail: latest.current.rel }));
       if (!inTauri) window.dispatchEvent(new Event("vibec:editor-saved"));
@@ -219,13 +273,18 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     const rect = button.getBoundingClientRect();
     setEncodingMenu({ x: rect.left, y: rect.bottom, items: [
       { label: "通过编码重新打开 → UTF-8", onClick: () => void reopen("utf-8") },
+      { label: "通过编码重新打开 → UTF-8 BOM", onClick: () => void reopen("utf-8-bom") },
       { label: "通过编码重新打开 → GBK", onClick: () => void reopen("gbk") },
       "-",
       { label: "通过编码保存 → UTF-8", disabled: large, onClick: () => void save("utf-8") },
+      { label: "通过编码保存 → UTF-8 BOM", disabled: large, onClick: () => void save("utf-8-bom") },
       { label: "通过编码保存 → GBK", disabled: large, onClick: () => void save("gbk") },
     ] });
   };
-  useImperativeHandle(ref, () => ({ save: () => save() }));
+  useImperativeHandle(ref, () => ({ save: () => save(), reopen, saveAs: save, openEncodingMenu,
+    setEol: eol => { if (!view.current || view.current.state.readOnly) return; crlf.current = eol === "CRLF"; markDirty(changed()); reportStatus(); }
+  }));
+  useEffect(() => { reportStatus(); }, [encoding, ready, settings]);
   const chooseDefinition = (v: EditorView, pos: number) => {
     const w = wordAt(v, pos); if (!w) return false;
     const all = latest.current.ix.byName.get(w.name) ?? [];
@@ -258,7 +317,10 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
         EditorState.phrases.of({ "Find": "查找", "Replace": "替换", "next": "下一个", "previous": "上一个", "all": "全部", "match case": "区分大小写", "regexp": "正则表达式", "by word": "全字匹配", "replace": "替换", "replace all": "全部替换", "close": "关闭", "Go to line": "跳转到行", "go": "跳转", "current match": "当前匹配", "on line": "所在行", "replaced match on line $": "已替换第 $ 行的匹配", "replaced $ matches": "已替换 $ 处匹配" }),
         lineNumbers(), drawSelection(), bracketMatching(), indentOnInput(), undoHistory.current.of(history()), search(),
         writable.current.of([EditorState.readOnly.of(tooLarge), EditorView.editable.of(!tooLarge)]),
-        keymap.of([{ key: "Mod-s", run: () => { void save(); return true; } }, { key: "Mod-f", run: openSearchPanel }, { key: "Mod-g", run: gotoLine }, { key: "F12", run: v => chooseDefinition(v, v.state.selection.main.head) }, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        autocompletion({ override: [completionSource], activateOnTyping: true, defaultKeymap: false, interactionDelay: 0,
+          optionClass: c => `ac-option ac-${c.type ?? 'text'}` }),
+        Prec.highest(keymap.of([{ key: "Tab", run: insertTab }, { key: "Shift-Tab", run: indentLess }, ...completionKeymap])),
+        keymap.of([{ key: "Mod-s", run: () => { void save(); return true; } }, { key: "Mod-f", run: openSearchPanel }, { key: "Mod-g", run: gotoLine }, { key: "F12", run: v => chooseDefinition(v, v.state.selection.main.head) }, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         EditorView.domEventHandlers({
           blur: () => { if (settingsRef.current['editor.autoSave'] === 'blur') void saveRef.current(); return false; },
           click: (e, v) => { if (!e.ctrlKey && !e.metaKey) return false; const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); if (p == null) return false; e.preventDefault(); return chooseDefinition(v, p); },
@@ -290,9 +352,9 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
             clearTimeout(autoSaveTimer.current);
             if (settingsRef.current['editor.autoSave'] === 'afterDelay') autoSaveTimer.current = setTimeout(() => void saveRef.current(), 1000);
             mapped.current = mapped.current.map(f => ({ ...f, from: update.changes.mapPos(f.from, 1), to: update.changes.mapPos(f.to, 1) }));
-            markDirty(update.state.doc.toString() !== normalize(baseline.current?.text ?? ""));
+            markDirty(changed());
           }
-          if (update.docChanged || update.selectionSet) { setCursorFn(currentFn(update.view)?.id ?? null); setCandidates(null); }
+          if (update.docChanged || update.selectionSet) { reportStatus(); setCursorFn(currentFn(update.view)?.id ?? null); setCandidates(null); }
         }),
       ] }) });
       view.current = v; syncAnnotations(v); setReady(true); void refreshGit();
@@ -345,7 +407,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     catch (e) { setError(String(e)); }
   };
   return <div className="ed-editor">
-    <div className="ed-toolbar"><span className="ed-path" title={props.rel}>{props.rel}{isDirty && " ●"}</span><button className="enc-trigger" disabled={!ready} title="选择源码编码" aria-haspopup="menu" onClick={e => openEncodingMenu(e.currentTarget)}>{encoding === "gbk" ? "GBK" : encoding === "utf-8-bom" ? "UTF-8 BOM" : "UTF-8"}</button><button disabled={!cursorFn} onClick={() => cursorFn && props.onLocate(cursorFn)}>在画布上定位</button><button disabled={!cursorFn} onClick={() => cursorFn && props.onOpenFn(cursorFn)}>看逻辑</button><button disabled={!isDirty || large} onClick={() => void save()}>保存</button></div>
+    <div className="ed-toolbar"><span className="ed-path" title={props.rel}>{props.rel}{isDirty && " ●"}</span><button disabled={!cursorFn} onClick={() => cursorFn && props.onLocate(cursorFn)}>在画布上定位</button><button disabled={!cursorFn} onClick={() => cursorFn && props.onOpenFn(cursorFn)}>看逻辑</button><button disabled={!isDirty || large} onClick={() => void save()}>保存</button></div>
     {conflict && <div className="ed-conflict">磁盘上的文件被修改了（可能是 AI 改的）<button onClick={() => void useDisk()}>用磁盘版本</button><button onClick={() => void keepMine()}>保留我的修改（下次保存会覆盖）</button></div>}
     {large && <div className="ed-notice">文件超过 2MB，当前以只读方式打开。</div>}
     {error && <div className="ed-error" role="alert" onClick={() => setError("")}>{error}</div>}

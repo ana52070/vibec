@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "./api";
-import type { EditorHandle } from "./Editor";
+import type { EditorHandle, EditorStatus } from "./Editor";
 import { initialGroups, reduceGroups, type GroupId } from "./editorGroups";
 
 export interface CloseRequest { ids: string[]; window: boolean }
 export function useEditorGroups() {
   const [state, dispatch] = useReducer(reduceGroups, undefined, initialGroups);
   const latest = useRef(state); latest.current = state;
+  const [statuses, setStatuses] = useState<Record<string, EditorStatus>>({});
   const editors = useRef(new Map<string, EditorHandle>());
   const [closing, setClosing] = useState<CloseRequest | null>(null);
   const [saving, setSaving] = useState(false);
@@ -101,6 +102,6 @@ export function useEditorGroups() {
     return () => { disposed = true; unlisten?.(); window.removeEventListener("beforeunload", beforeUnload); window.removeEventListener("keydown", keydown, true); };
   }, []);
   const currentTab = state.tabs.find(t => t.id === state.active[state.current]);
-  return { state, dispatch, editors, openFile, showCanvas, activate, currentTab, saveIds, requestClose, closing, saving, error, cancelClose, confirmClose };
+  return { state, dispatch, editors, statuses, setStatuses, openFile, showCanvas, activate, currentTab, saveIds, requestClose, closing, saving, error, cancelClose, confirmClose };
 }
 export type EditorGroups = ReturnType<typeof useEditorGroups>;
