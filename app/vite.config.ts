@@ -63,7 +63,12 @@ function vibecWeb(): Plugin {
             try {
               const data = JSON.parse(body);
               const op = url.pathname.slice("/__vibec/fs-".length);
-              if (op === "create-file") await fs.promises.writeFile(checked(data.rel, true), "", { flag: "wx" });
+              if (op === "set-library") {
+                checked(data.rel);
+                if (typeof data.library !== "boolean") throw new Error("库标记必须是布尔值");
+                await new Promise<void>((resolve, reject) => execFile(exe, ["-C", root, "scope", "--json", data.library ? "--set-library" : "--unset-library", data.rel], { windowsHide: true }, error => error ? reject(error) : resolve()));
+              }
+              else if (op === "create-file") await fs.promises.writeFile(checked(data.rel, true), "", { flag: "wx" });
               else if (op === "create-dir") await fs.promises.mkdir(checked(data.rel, true));
               else if (op === "rename") await fs.promises.rename(checked(data.from), checked(data.to, true));
               else if (op === "delete") {
@@ -115,7 +120,9 @@ function vibecWeb(): Plugin {
           }, (error) => { res.statusCode = 500; res.end(String(error)); });
         } else if (url.pathname === "/__vibec/excluded") {
           res.setHeader("content-type", "application/json; charset=utf-8");
-          res.end(JSON.stringify([".git", ".vibec", ".vscode", ".idea", "build", "cmake-build-debug", "cmake-build-release", "out", "target", "node_modules", "3rdpart", "3rdparty", "3rd", "third_party", "thirdparty", "external", "vendor", "deps"]));
+          const configPath = path.join(root, ".vibec/config.json");
+          const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8").replace(/^\uFEFF/, "")) : {};
+          res.end(JSON.stringify(config.exclude ?? [".git", ".vibec", ".vscode", ".idea", "build", "cmake-build-debug", "cmake-build-release", "out", "target", "node_modules"]));
         } else if (url.pathname === "/__vibec/grep") {
           if (req.method !== "GET") { res.statusCode = 405; return res.end("仅支持 GET"); }
           const params = url.searchParams;

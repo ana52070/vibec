@@ -285,7 +285,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         } as AnyNode);
       }
     // 不属于现有线程的定位目标临时展示在右侧，切换选择后随之收起。
-    if (selected && ix.byId.has(selected) && !ns.some(n => n.id === selected)) {
+    if (selected && ix.byId.has(selected) && !ix.byId.get(selected)!.library && !ns.some(n => n.id === selected)) {
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 100;
       ns.push({ id: selected, type: "card", position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected) } });
     }

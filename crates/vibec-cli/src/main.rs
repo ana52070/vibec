@@ -39,6 +39,15 @@ enum Cmd {
     Unstage { #[arg(required = true, num_args = 1..)] paths: Vec<String> },
     /// 手动提交暂存区
     Commit { #[arg(short = 'm', long)] message: String },
+    /// 查询分析范围，或手动标记库代码
+    Scope {
+        #[arg(long)]
+        json: bool,
+        #[arg(long, conflicts_with = "unset_library")]
+        set_library: Option<String>,
+        #[arg(long)]
+        unset_library: Option<String>,
+    },
     /// 读取源码，可指定编码重新打开
     ReadFile {
         rel: String,
@@ -164,6 +173,20 @@ fn run() -> Result<()> {
             if json { println!("{}", serde_json::to_string(&items)?); }
             else { for s in items { println!("{}\t{}\t{}\t{}:{}", s.name, s.kind, s.detail, s.file, s.line); } }
         }
+        Cmd::Scope { json, set_library, unset_library } => {
+            if let Some(path) = set_library { vibec_core::scope::set_library(&cli.dir, &path, true)?; }
+            if let Some(path) = unset_library { vibec_core::scope::set_library(&cli.dir, &path, false)?; }
+            let cfg = vibec_core::store::load_config(&cli.dir)?;
+            let report = vibec_core::scope::report(&cli.dir, &cfg);
+            if json { println!("{}", serde_json::to_string_pretty(&report)?); }
+            else {
+                for d in report.directories {
+                    println!("{} · {} · {} 个文件 · {}", d.path, if d.library { "库代码" } else { "工程代码" }, d.files, d.reason);
+                    if let Some(candidate) = d.candidate { println!("  候选：{candidate}"); }
+                }
+                for warning in report.warnings { println!("提示：{warning}"); }
+            }
+        }
         Cmd::ReadFile { rel, encoding, json } => {
             let meta = vibec_core::text::read_file(&cli.dir, &rel, encoding)?;
             if json { println!("{}", serde_json::to_string(&meta)?); }
@@ -222,7 +245,7 @@ fn run() -> Result<()> {
             println!("工程：{}", v.root);
             println!("文件 {} · 函数 {} · 说明 最新 {} / 过期 {} / 缺失 {}", v.stats.files, v.stats.total, v.stats.fresh, v.stats.stale, v.stats.missing);
             let mut mods: std::collections::BTreeMap<&str, usize> = Default::default();
-            for f in &v.functions {
+            for f in v.functions.iter().filter(|f| !f.library) {
                 *mods.entry(f.func.module.as_str()).or_default() += 1;
             }
             println!("\n模块：");

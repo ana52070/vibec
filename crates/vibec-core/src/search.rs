@@ -238,9 +238,9 @@ mod tests {
             f.put(&format!("{d}/x.cpp"), "needle");
         }
         let mut q = f.query("needle");
-        assert_eq!(search(&f.0, &q).total, 2);
+        assert_eq!(search(&f.0, &q).total, 3);
         q.include = Some("*.cpp".into());
-        assert_eq!(search(&f.0, &q).total, 1);
+        assert_eq!(search(&f.0, &q).total, 2);
         q.include_excluded = true;
         assert_eq!(search(&f.0, &q).total, 2);
         q.include = Some("src/".into());

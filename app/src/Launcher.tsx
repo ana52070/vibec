@@ -61,6 +61,7 @@ function RecentRow({ r, onOpen, onRemove }: { r: RecentItem; onOpen: () => void;
 /** 初始化：勾选要扫描的子目录 */
 function InitPanel({ scan, onCancel, onDone }: { scan: ScanResult; onCancel: () => void; onDone: () => void }) {
   const [on, setOn] = useState<Set<string>>(() => new Set(scan.dirs.filter((d) => !d.excluded).map((d) => d.name)));
+  const [libraries, setLibraries] = useState(() => new Set(scan.dirs.filter(d => d.library).map(d => d.name)));
   const [busy, setBusy] = useState(false);
   const total = scan.dirs.filter((d) => on.has(d.name)).reduce((s, d) => s + d.files, 0);
   const toggle = (n: string) =>
@@ -72,26 +73,28 @@ function InitPanel({ scan, onCancel, onDone }: { scan: ScanResult; onCancel: () 
     });
   const go = async () => {
     setBusy(true);
-    // 默认勾选（全部非第三方目录 + 根目录文件）都选上 → 存成“全部扫描”，以后新加的目录也会自动包含
+    // 默认扫描目录（包括库）都选上时存成全部扫描，以后新增目录也自动包含
     const defaults = scan.dirs.filter((d) => !d.excluded).map((d) => d.name);
     const all = defaults.every((n) => on.has(n)) && scan.dirs.filter((d) => d.excluded).every((d) => !on.has(d.name));
-    await launcher.init(scan.path, all ? [] : [...on].filter((n) => n !== "."));
+    await launcher.init(scan.path, all ? [] : [...on].filter(n => n !== "."), [...libraries], scan.dirs.filter(d => d.library && !libraries.has(d.name)).map(d => d.name));
     onDone();
   };
   return (
     <div className="lp">
       <div className="lp-h">初始化工程</div>
       <div className="lp-p">{scan.path}</div>
-      <p className="lp-t">vibec 会在这个文件夹里建一个 <code>.vibec/</code>，用来放给 AI 的规则（SKILL.md）、AI 写的白话说明、你的备注和画布布局。不会改动源码。选择要分析的目录：</p>
+      <p className="lp-t">vibec 会在这个文件夹里建一个 <code>.vibec/</code>，用来放给 AI 的规则（SKILL.md）、AI 写的白话说明、你的备注和画布布局。不会改动源码。选择要扫描的目录，库代码保留解析与跳转：</p>
       <div className="lp-dirs">
         {scan.dirs.length === 0 && <div className="dim">这个文件夹里没有找到 C/C++ 源码</div>}
         {scan.dirs.map((d) => (
-          <label key={d.name} className={d.excluded ? "ex" : ""}>
-            <input type="checkbox" checked={on.has(d.name)} onChange={() => toggle(d.name)} />
+          <div key={d.name} className={"sc-init-row " + (d.excluded ? "ex" : "")}>
+            <input type="checkbox" aria-label={`扫描 ${d.name}`} checked={on.has(d.name)} onChange={() => toggle(d.name)} />
             <span className="mono">{d.name === "." ? "（根目录下的文件）" : d.name + "/"}</span>
             <em>{d.files} 个文件</em>
-            {d.excluded && <em>第三方 / 构建输出，默认不分析</em>}
-          </label>
+            {d.excluded && <em>构建输出，默认不扫描</em>}
+            {d.name !== "." && <button type="button" className={libraries.has(d.name) ? "sc-badge" : "sc-toggle"} aria-pressed={libraries.has(d.name)} onClick={() => setLibraries(old => { const next = new Set(old); if (next.has(d.name)) next.delete(d.name); else next.add(d.name); return next; })}>{libraries.has(d.name) ? "库" : "工程代码"}</button>}
+            {d.library && <em>{d.reason}，默认不分析</em>}
+          </div>
         ))}
       </div>
       <div className="lp-f">

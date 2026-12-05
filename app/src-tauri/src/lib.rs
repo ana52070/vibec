@@ -160,8 +160,10 @@ async fn project_brief(path: String) -> R<Brief> {
 struct DirInfo {
     name: String,
     files: usize,
-    /// 默认排除的目录（第三方库、构建输出）
+    /// 默认完全跳过的构建和工具目录
     excluded: bool,
+    library: bool,
+    reason: String,
 }
 
 #[derive(Serialize)]
@@ -176,9 +178,10 @@ struct ScanResult {
 #[tauri::command]
 async fn scan_dirs(path: String) -> R<ScanResult> {
     let root = canon(&path)?;
-    let cfg = store::Config { include: vec![], exclude: [".git", ".vibec", "node_modules", ".idea", ".vscode", "target"].iter().map(|s| s.to_string()).collect() };
+    let cfg = store::Config { include: vec![], exclude: [".git", ".vibec", "node_modules", ".idea", ".vscode", "target"].iter().map(|s| s.to_string()).collect(), ..Default::default() };
     let files = vibec_core::scan_files(&root, &cfg);
     let default_ex = store::default_exclude();
+    let scope = vibec_core::scope::detect(&root, &cfg);
     let mut by: BTreeMap<String, usize> = BTreeMap::new();
     for f in &files {
         let top = if f.contains('/') { f.split('/').next().unwrap().to_string() } else { ".".to_string() };
@@ -186,23 +189,34 @@ async fn scan_dirs(path: String) -> R<ScanResult> {
     }
     let dirs = by
         .into_iter()
-        .map(|(name, files)| DirInfo { excluded: default_ex.iter().any(|x| x.eq_ignore_ascii_case(&name)), name, files })
+        .map(|(name, files)| DirInfo {
+            excluded: default_ex.iter().any(|x| x.eq_ignore_ascii_case(&name)),
+            library: scope.is_library(&name),
+            reason: scope.decision(&name).map(|r| r.reason.clone()).unwrap_or_default(), name, files,
+        })
         .collect();
     Ok(ScanResult { initialized: root.join(store::DIR).is_dir(), path: root.to_string_lossy().to_string(), dirs })
 }
 
 #[tauri::command]
-async fn init_project(path: String, include: Vec<String>) -> R<()> {
+async fn init_project(path: String, include: Vec<String>, library: Option<Vec<String>>, not_library: Option<Vec<String>>) -> R<()> {
     let root = canon(&path)?;
     let mut c = store::load_config(&root).unwrap_or_default();
-    // 空 = 扫描全部（排除第三方/构建目录）；否则只扫描勾选的子目录
+    // 空 = 扫描全部（跳过构建目录）；否则只扫描勾选的子目录
     c.include = include.into_iter().filter(|i| i != ".").collect();
+    if let Some(library) = library { c.library = library; }
+    if let Some(not_library) = not_library { c.not_library = not_library; }
     store::save_config(&root, &c).map_err(err)?;
     store::ensure_skill(&root).map_err(err)?;
     Ok(())
 }
 
 // ---------- 窗口 ----------
+
+#[tauri::command]
+async fn set_library(window: WebviewWindow, st: State<'_, AppState>, path: String, library: bool) -> R<()> {
+    vibec_core::scope::set_library(&root_of(&st, &window)?, &path, library).map_err(err)
+}
 
 fn label_for(path: &Path) -> String {
     // FNV-1a，窗口 label 只能用字母数字
@@ -519,6 +533,7 @@ pub fn run() {
             recent_remove,
             project_brief,
             scan_dirs,
+            set_library,
             init_project,
             open_project_window,
             open_launcher,

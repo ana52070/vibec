@@ -16,12 +16,22 @@ pub struct Config {
     /// 跳过这些目录名（任意层级）
     #[serde(default = "default_exclude")]
     pub exclude: Vec<String>,
+    /// 库代码路径前缀：解析但不进入分析视图
+    #[serde(default)]
+    pub library: Vec<String>,
+    #[serde(default = "enabled")]
+    pub library_auto: bool,
+    /// 手动纳入工程分析的路径前缀
+    #[serde(default)]
+    pub not_library: Vec<String>,
 }
+
+fn enabled() -> bool { true }
 
 pub fn default_exclude() -> Vec<String> {
     [
         ".git", ".vibec", ".vscode", ".idea", "build", "cmake-build-debug", "cmake-build-release", "out", "target",
-        "node_modules", "3rdpart", "3rdparty", "3rd", "third_party", "thirdparty", "external", "vendor", "deps",
+        "node_modules",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -30,7 +40,7 @@ pub fn default_exclude() -> Vec<String> {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { include: vec![], exclude: default_exclude() }
+        Self { include: vec![], exclude: default_exclude(), library: vec![], library_auto: true, not_library: vec![] }
     }
 }
 

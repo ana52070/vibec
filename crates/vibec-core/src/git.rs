@@ -351,8 +351,10 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
     files.retain(|(_, f)| wanted(f, cfg));
 
     let show = |rev: &str, path: &str| -> String { git(root, &["show", &format!("{rev}:{path}")]).map(|b| crate::text::decode(&b).0).unwrap_or_default() };
+    let scope = crate::scope::detect(root, cfg);
     let mut out = vec![];
     for (st, path) in &files {
+        if scope.is_library(path) { continue; }
         let old_src = if *st == 'A' { String::new() } else { show(&from, path) };
         let new_src = match (&to, *st) {
             (_, 'D') => String::new(),

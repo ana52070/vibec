@@ -17,6 +17,7 @@ export interface Annotation {
 }
 
 export interface Fn {
+  library: boolean;
   id: string;
   name: string;
   qual: string;
@@ -80,7 +81,14 @@ export interface ThreadMap {
   edges: GEdge[];
 }
 
+export interface ScopeRule { path: string; library: boolean; reason: string }
+export function isLibrary(project: ProjectView, path: string): boolean {
+  const rules = (project.scope?.rules ?? []).filter(r => path === r.path || path.startsWith(r.path + "/"));
+  rules.sort((a, b) => Number(b.reason.startsWith("手动")) - Number(a.reason.startsWith("手动")) || b.path.length - a.path.length || Number(a.library) - Number(b.library));
+  return rules[0]?.library ?? false;
+}
 export interface ProjectView {
+  scope?: { rules: ScopeRule[] };
   root: string;
   files: string[];
   functions: Fn[];
@@ -203,6 +211,7 @@ const web = {
   gitStage: (paths: string[]) => gitPost<void>("stage", { paths }),
   gitUnstage: (paths: string[]) => gitPost<void>("unstage", { paths }),
   gitCommit: (message: string) => gitPost<string>("commit", { message }),
+  setLibrary: (path: string, library: boolean) => fsRequest("set-library", { rel: path, library }),
   saveAnswers: async (answers: Record<string, Answer>) => {
     const r = await fetch("/__vibec/answers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) });
     if (!r.ok) throw new Error(await r.text());
@@ -275,6 +284,7 @@ export const api = inTauri
       gitCommit: (message: string) => invoke<string>("git_commit", { message }),
       saveAnswers: (answers: Record<string, Answer>) => invoke<void>("save_answers", { answers }),
       listDirs: () => invoke<string[]>("list_dirs"),
+      setLibrary: (path: string, library: boolean) => invoke<void>("set_library", { path, library }),
       createFile: (rel: string) => invoke<void>("create_file", { rel }),
       createDir: (rel: string) => invoke<void>("create_dir", { rel }),
       renamePath: (from: string, to: string) => invoke<void>("rename_path", { from, to }),
@@ -332,7 +342,7 @@ export interface Brief {
 export interface ScanResult {
   path: string;
   initialized: boolean;
-  dirs: { name: string; files: number; excluded: boolean }[];
+  dirs: { name: string; files: number; excluded: boolean; library?: boolean; reason?: string }[];
 }
 export interface Tools {
   cliOnPath: boolean;
@@ -346,7 +356,7 @@ export const launcher = inTauri
       remove: (path: string) => invoke<void>("recent_remove", { path }),
       brief: (path: string) => invoke<Brief>("project_brief", { path }),
       scan: (path: string) => invoke<ScanResult>("scan_dirs", { path }),
-      init: (path: string, include: string[]) => invoke<void>("init_project", { path, include }),
+      init: (path: string, include: string[], library: string[], notLibrary: string[]) => invoke<void>("init_project", { path, include, library, notLibrary }),
       openWindow: (path: string) => invoke<void>("open_project_window", { path }),
       show: () => invoke<void>("open_launcher"),
       tools: () => invoke<Tools>("tools_status"),
@@ -360,8 +370,8 @@ export const launcher = inTauri
       ],
       remove: async (_p: string) => {},
       brief: async (p: string): Promise<Brief> => (p.includes("total") ? { files: 19, total: 68, fresh: 14, stale: 0, missing: 54, threads: 5 } : { files: 96, total: 612, fresh: 10, stale: 2, missing: 600, threads: 28 }),
-      scan: async (p: string): Promise<ScanResult> => ({ path: p, initialized: false, dirs: [{ name: ".", files: 3, excluded: false }, { name: "src", files: 80, excluded: false }, { name: "3rdpart", files: 412, excluded: true }, { name: "test", files: 6, excluded: false }] }),
-      init: async (_p: string, _i: string[]) => {},
+      scan: async (p: string): Promise<ScanResult> => ({ path: p, initialized: false, dirs: [{ name: ".", files: 3, excluded: false }, { name: "src", files: 80, excluded: false }, { name: "3rdpart", files: 412, excluded: false, library: true, reason: "第三方库目录" }, { name: "test", files: 6, excluded: false }] }),
+      init: async (_p: string, _i: string[], _l: string[], _n: string[]) => {},
       openWindow: async (_p: string) => {},
       show: async () => {},
       tools: async (): Promise<Tools> => ({ cliOnPath: false, cliDir: "C:/Program Files/vibec", }),
