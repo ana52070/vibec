@@ -132,6 +132,26 @@ function vibecWeb(): Plugin {
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
           });
+        } else if (url.pathname === "/__vibec/answers") {
+          if (req.method !== "POST") { res.statusCode = 405; return res.end("需要 POST"); }
+          let body = "";
+          req.on("data", (c) => (body += c));
+          req.on("end", () => {
+            try {
+              const { answers } = JSON.parse(body);
+              if (!answers || typeof answers !== "object" || Array.isArray(answers) || Object.values(answers).some((v: any) =>
+                !v || typeof v.hash !== "string" || typeof v.question !== "string" || typeof v.choice !== "string" ||
+                typeof v.custom !== "boolean" || typeof v.ignored !== "boolean" || !Number.isSafeInteger(v.at) || v.at < 0)) throw new Error("回答格式无效");
+              const f = path.join(root, ".vibec", "layout.json");
+              const l = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8").replace(/^\uFEFF/, "")) : { views: {} };
+              l.answers = answers;
+              fs.mkdirSync(path.dirname(f), { recursive: true });
+              const tmp = f + ".tmp";
+              fs.writeFileSync(tmp, JSON.stringify(l, null, 2));
+              fs.renameSync(tmp, f);
+              res.end("ok");
+            } catch (e) { res.statusCode = 400; res.end(String(e)); }
+          });
         } else if (url.pathname === "/__vibec/reviewed") {
           let body = "";
           req.on("data", (c) => (body += c));

@@ -19,7 +19,8 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { api, shortName, type ChangeKind, type Fn, type ProjectView, type Sticky } from "./api";
+import { api, shortName, type Answer, type ChangeKind, type Fn, type ProjectView, type Sticky } from "./api";
+import { answerStatus } from "./answers";
 import type { Index } from "./graph";
 import { CARD_W, PER_ROW, buildLanes, placeLanes, type LEdge, type Size } from "./lanes";
 
@@ -27,7 +28,7 @@ import { CARD_W, PER_ROW, buildLanes, placeLanes, type LEdge, type Size } from "
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
 /** 线程入口卡片自带列标题，拖动时标题跟着走 */
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean };
+type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
 type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky">;
 
@@ -87,7 +88,8 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
       )}
       {a?.note && (
         <div className="pcard-w" title={a.note}>
-          ⚠ {data.detail ? a.note : firstClause(a.note)}
+          ⚠ {firstClause(a.note)}
+          {data.answer ? <span className="qb-mark" title={answerStatus(fn, data.answer)}>✓</span> : !!a.choices?.length && <span className="qb-mark">待回答</span>}
         </div>
       )}
       {data.note && <div className="pcard-note">✎ {data.note}</div>}
@@ -190,6 +192,7 @@ function estimate(f: Fn, detail: boolean, note?: string, via?: string[]): Size {
 // ---------- 画布 ----------
 
 interface Props {
+  answers?: Record<string, Answer>;
   onOpenFile?: (rel: string, line: number) => void;
   project: ProjectView;
   ix: Index;
@@ -205,7 +208,7 @@ interface Props {
 
 const VIEW = "lanes";
 
-function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onOpen, onOpenFile }: Props) {
+function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onOpen, onOpenFile, answers }: Props) {
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   useEffect(() => {
     if (!menu) return;
@@ -258,6 +261,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
             detail,
             via: l.via.get(id),
             note: notes[id],
+            answer: answers?.[id],
             change: changed?.get(id),
             calm: !!changed && !changed.has(id),
             head:
@@ -271,12 +275,12 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     // 不属于现有线程的定位目标临时展示在右侧，切换选择后随之收起。
     if (selected && ix.byId.has(selected) && !ns.some(n => n.id === selected)) {
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 100;
-      ns.push({ id: selected, type: "card", position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], change: changed?.get(selected) } });
+      ns.push({ id: selected, type: "card", position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected) } });
     }
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
     setNodes(ns);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, detail, notes, stickies, saved, pass, changed]);
+  }, [model, detail, notes, stickies, saved, pass, changed, answers]);
 
   // 第一次渲染完拿到真实尺寸，再排一次
   useEffect(() => {

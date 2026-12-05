@@ -48,6 +48,9 @@ pub struct Annotation {
     /// 需要注意的地方（坑、风险、物理单位）
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// 需要用户确认时提供的选项
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
     /// unix 秒
     #[serde(default)]
     pub updated: u64,
@@ -94,6 +97,31 @@ pub struct Layout {
     /// git 审阅：函数 ID → 审过时的函数体哈希（函数再被改就自动变回“未审”）
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reviewed: BTreeMap<String, String>,
+    /// 函数 ID → 用户对提醒问题的回答
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub answers: BTreeMap<String, Answer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Answer {
+    pub hash: String,
+    pub question: String,
+    pub choice: String,
+    pub custom: bool,
+    pub ignored: bool,
+    pub at: u64,
+}
+
+impl Answer {
+    pub fn status(&self, hash: &str, question: &str) -> &'static str {
+        if self.ignored {
+            "已忽略"
+        } else if hash != self.hash || question != self.question {
+            "已处理"
+        } else {
+            "待 AI 处理"
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

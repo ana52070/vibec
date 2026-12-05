@@ -9,6 +9,7 @@ export interface Annotation {
   summary: string;
   steps: string[];
   note?: string;
+  choices?: string[];
   updated: number;
   /** 积木块标签：相对函数首行的行偏移 → 白话 */
   blocks?: Record<string, string>;
@@ -90,7 +91,16 @@ export interface ProjectView {
   stats: { files: number; total: number; fresh: number; stale: number; missing: number };
   /** 打开时 .vibec/SKILL.md 的同步结果：created / updated / same */
   skill?: string;
-  layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; reviewed?: Record<string, string> };
+  layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; reviewed?: Record<string, string>; answers?: Record<string, Answer> };
+}
+
+export interface Answer {
+  hash: string;
+  question: string;
+  choice: string;
+  custom: boolean;
+  ignored: boolean;
+  at: number;
 }
 
 /** 画布上的自由便签（用户层，存在 .vibec/layout.json） */
@@ -175,6 +185,10 @@ const getJson = async (u: string) => {
 
 /** 浏览器预览模式（仅 vite dev）：通过中间件调用 CLI，见 vite.config.ts */
 const web = {
+  saveAnswers: async (answers: Record<string, Answer>) => {
+    const r = await fetch("/__vibec/answers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) });
+    if (!r.ok) throw new Error(await r.text());
+  },
   listFiles: (): Promise<string[]> => getJson("/__vibec/files"),
   excludedDirs: (): Promise<string[]> => getJson("/__vibec/excluded"),
   searchText: async (q: SearchQuery): Promise<SearchResult> => {
@@ -225,6 +239,7 @@ const web = {
 
 export const api = inTauri
   ? {
+      saveAnswers: (answers: Record<string, Answer>) => invoke<void>("save_answers", { answers }),
       listFiles: () => invoke<string[]>("list_files"),
       excludedDirs: () => invoke<string[]>("excluded_dirs"),
       searchText: (q: SearchQuery) => invoke<SearchResult>("search_text", { q }),

@@ -1,6 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, inTauri, launcher, shortName, type ChangedFn, type Changes, type GitInfo, type ProjectView, type Sticky } from "./api";
+import { api, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type GitInfo, type ProjectView, type Sticky } from "./api";
+import { answersPrompt, pendingAnswers, type PendingAnswer } from "./answers";
+import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
 import Editor from "./Editor";
@@ -20,9 +22,9 @@ import { buildLanes } from "./lanes";
 /** 工程窗口由启动器打开：index.html?root=<工程路径>；浏览器预览模式下由 VIBEC_ROOT 决定 */
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
-const harnessPrompt = (root: string) =>
+const harnessPrompt = (root: string, pending: PendingAnswer[]) =>
   `请先完整阅读 ${root}/.vibec/SKILL.md（vibec 的工作规则），然后按它更新这个工程的画布说明。工程目录：${root}
-先运行 vibec -C "${root}" stale -l 30，按 skill 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。`;
+先运行 vibec -C "${root}" stale -l 30，按 skill 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。` + answersPrompt(pending);
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
 /** 右侧图标栏：详情 / 提交 / 未提交改动 */
@@ -80,6 +82,20 @@ export default function App() {
 
   // 用户层：备注和便签（只由用户写，存在 .vibec/layout.json）
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
+  const saveAnswers = useMemo(() => createAnswerSaver(api.saveAnswers), []);
+  const pending = useMemo(() => pendingAnswers(project?.functions ?? [], answers), [project, answers]);
+  const setAnswer = (id: string, answer: Answer | null) => {
+    const next = { ...answersRef.current };
+    if (answer) next[id] = answer;
+    else delete next[id];
+    answersRef.current = next;
+    setAnswers(next);
+    setProject(p => p ? { ...p, layout: { ...p.layout, answers: next } } : p);
+    saveAnswers(next).catch(e => setError(`回答保存失败：${String(e)}`));
+  };
   const [stickies, setStickies] = useState<Sticky[]>([]);
   const saveNotes = (n: Record<string, string>, st: Sticky[]) => {
     setNotes(n);
@@ -153,6 +169,7 @@ export default function App() {
         const p = await api.open(path);
         setProject(p);
         setNotes(p.layout.notes ?? {});
+        setAnswers(p.layout.answers ?? {});
         setStickies(p.layout.stickies ?? []);
         setReviewed(p.layout.reviewed ?? {});
         if (p.skill === "created" || p.skill === "updated") {
@@ -238,7 +255,7 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const copyPrompt = () => {
     if (!project) return;
-    navigator.clipboard.writeText(harnessPrompt(project.root));
+    navigator.clipboard.writeText(harnessPrompt(project.root, pending)).catch(e => setError(String(e)));
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
   };
@@ -341,7 +358,7 @@ export default function App() {
           )}
         </div>
       );
-    if (sel && ix) return <Inspector onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
+    if (sel && ix) return <Inspector answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
     if (selVar && project && ix) return <VarInspector project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
   };
@@ -494,6 +511,7 @@ export default function App() {
                 ix={ix}
                 selected={selected}
                 notes={notes}
+                answers={answers}
                 stickies={stickies}
                 changed={changedMap}
                 onStickies={(st) => saveNotes(notes, st)}
@@ -506,7 +524,7 @@ export default function App() {
                 onOpenFile={openFile}
               />
             ) : (
-              cur && <BlockView onOpenFile={openFile} key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
+              cur && <BlockView answer={answers[cur.id]} onAnswer={a => setAnswer(cur.id, a)} onOpenFile={openFile} key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
             )}
             </div>
             {tabs.map(t => <div className="ed-surface" key={t.rel} style={{ display: activeTab === t.rel ? undefined : "none" }}><Editor rel={t.rel} line={t.line} jumpKey={t.jumpKey} project={project} ix={ix} version={version} highlightRanges={changes?.functions.filter(f => f.file === t.rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []} onDirty={onDirty} onOpenFile={openFile} onOpenFn={openBlocks} onLocate={locate} /></div>)}
@@ -560,7 +578,7 @@ export default function App() {
           </span>
           {s.stale > 0 && <span className="sb-i red">待重读 {s.stale}</span>}
           <span className="sb-i link" onClick={copyPrompt} title="复制一段提示词给 harness：读 .vibec/SKILL.md，补写 / 更新白话说明">
-            {copied ? "已复制 ✓" : "复制给 AI 的提示词"}
+            {copied ? "已复制 ✓" : `复制给 AI 的提示词${pending.length ? ` · ${pending.length} 条回答` : ""}`}
           </span>
           {flash && <span className="sb-i flash">{flash}</span>}
           <span className="sb-hint">{mode.mode === "zones" ? "单击看详情 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</span>
