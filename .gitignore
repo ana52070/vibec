@@ -4,3 +4,4 @@ app/dist/
 app/src-tauri/gen/
 *.log
 app/src-tauri/binaries/
+**/.vibec/symbols-cache*.json
