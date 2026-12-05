@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Compartment, EditorState, RangeSet, StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
 import { bracketMatching, indentOnInput } from "@codemirror/language";
@@ -84,7 +84,9 @@ function wordAt(v: EditorView, pos: number) {
   return w && /^[A-Za-z_][\w]*$/.test(v.state.sliceDoc(w.from, w.to)) ? { ...w, name: v.state.sliceDoc(w.from, w.to) } : null;
 }
 
-export default function Editor(props: EditorProps) {
+export interface EditorHandle { save(): Promise<boolean> }
+
+const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref) {
   const latest = useRef(props); latest.current = props;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -144,10 +146,12 @@ export default function Editor(props: EditorProps) {
     diskConflict.current = null; setConflict(false); markDirty(false); syncAnnotations(v);
     if (!inTauri) window.dispatchEvent(new Event("vibec:editor-saved"));
   };
-  const save = async (saveEncoding?: Encoding) => {
+  const save = async (saveEncoding?: Encoding): Promise<boolean> => {
     const v = view.current, meta = baseline.current;
-    if (!v || !meta || v.state.readOnly || busy.current || (!dirty.current && !saveEncoding)) return;
-    if (diskConflict.current) { setConflict(true); return; }
+    if (!v || !meta || busy.current) return false;
+    if (!dirty.current && !saveEncoding) return true;
+    if (v.state.readOnly) return false;
+    if (diskConflict.current) { setConflict(true); return false; }
     busy.current = true; generation.current++;
     const text = v.state.doc.toString();
     try {
@@ -158,12 +162,15 @@ export default function Editor(props: EditorProps) {
       setEncoding(targetEncoding); reopenEncoding.current = undefined;
       markDirty(v.state.doc.toString() !== text);
       setError(""); await refreshGit();
+      window.dispatchEvent(new CustomEvent("vibec:file-saved", { detail: latest.current.rel }));
       if (!inTauri) window.dispatchEvent(new Event("vibec:editor-saved"));
+      return !dirty.current;
     } catch (e) {
       if (String(e).includes("CONFLICT")) {
         setConflict(true);
         try { diskConflict.current = await api.readFileMeta(latest.current.rel, reopenEncoding.current); } catch (readError) { setError(String(readError)); }
       } else setError(`保存失败：${String(e)}`);
+      return false;
     } finally { busy.current = false; }
   };
   const reopen = async (target: Encoding) => {
@@ -196,6 +203,7 @@ export default function Editor(props: EditorProps) {
       { label: "通过编码保存 → GBK", disabled: large, onClick: () => void save("gbk") },
     ] });
   };
+  useImperativeHandle(ref, () => ({ save: () => save() }));
   const chooseDefinition = (v: EditorView, pos: number) => {
     const w = wordAt(v, pos); if (!w) return false;
     const all = latest.current.ix.byName.get(w.name) ?? [];
@@ -276,7 +284,9 @@ export default function Editor(props: EditorProps) {
     void check(); void refreshGit();
     // 浏览器预览没有 Tauri 监听，定时检查打开的文档。
     const interval = window.setInterval(check, 2000);
-    return () => { cancelled = true; clearInterval(interval); };
+    const saved = (e: Event) => { if ((e as CustomEvent<string>).detail === props.rel) void check(); };
+    window.addEventListener("vibec:file-saved", saved);
+    return () => { cancelled = true; clearInterval(interval); window.removeEventListener("vibec:file-saved", saved); };
   }, [props.version, ready, props.rel]);
   useEffect(() => { const v = view.current; if (v && !dirty.current) syncAnnotations(v); }, [props.project, ready]);
   const reviewKey = JSON.stringify(props.highlightRanges ?? []);
@@ -311,4 +321,5 @@ export default function Editor(props: EditorProps) {
     {encodingMenu && <ContextMenu {...encodingMenu} onClose={() => setEncodingMenu(null)} />}
     {candidates && <div className="ed-candidates" role="menu" style={{ left: candidates.x, top: candidates.y }} onPointerDown={e => e.stopPropagation()}>{candidates.list.map(f => <button key={f.id} role="menuitem" onClick={() => { props.onOpenFile(f.file, f.line); setCandidates(null); }}>{f.qual}<small>{f.file}:{f.line}</small></button>)}</div>}
   </div>;
-}
+});
+export default Editor;

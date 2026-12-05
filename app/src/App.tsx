@@ -5,8 +5,8 @@ import { answersPrompt, pendingAnswers, type PendingAnswer } from "./answers";
 import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
-import Editor from "./Editor";
-import EditorTabs from "./EditorTabs";
+import EditorWorkspace from "./EditorWorkspace";
+import { useEditorGroups } from "./useEditorGroups";
 import DiffView from "./DiffView";
 import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
@@ -42,19 +42,11 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const ix = useMemo(() => (project ? buildIndex(project) : null), [project]);
-  const [tabs, setTabs] = useState<{ rel: string; dirty: boolean; line?: number; jumpKey: number }[]>([]);
-  const [activeTab, setActiveTab] = useState("canvas");
-  const [closing, setClosing] = useState<string | null>(null);
-  const openFile = useCallback((rel: string, line?: number) => {
-    setTabs(ts => ts.some(t => t.rel === rel) ? ts.map(t => t.rel === rel ? { ...t, line, jumpKey: t.jumpKey + 1 } : t) : [...ts, { rel, dirty: false, line, jumpKey: 0 }]);
-    setActiveTab(rel);
-  }, []);
-  const onDirty = useCallback((rel: string, dirty: boolean) => setTabs(ts => ts.map(t => t.rel === rel && t.dirty !== dirty ? { ...t, dirty } : t)), []);
-  const closeFile = (rel: string, discard = false) => {
-    if (!discard && tabs.find(t => t.rel === rel)?.dirty) { setClosing(rel); return; }
-    setTabs(ts => ts.filter(t => t.rel !== rel));
-    setActiveTab(key => key === rel ? "canvas" : key); setClosing(null);
-  };
+  const editorGroups = useEditorGroups();
+  const { openFile } = editorGroups;
+  const activeTab = editorGroups.currentTab?.rel ?? "canvas";
+  const setActiveTab = (_key: string) => editorGroups.showCanvas();
+  const [reveal, setReveal] = useState<{ rel: string; key: number }>();
   const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); };
 
   // 左栏：资源管理器 / 搜索；Ctrl+P 快速打开；Ctrl+Shift+F 全工程搜索
@@ -428,7 +420,8 @@ export default function App() {
           <span className="crumb-p" title={project?.root}>
             {name ?? "vibec"}
           </span>
-          {project && (
+          {project && activeTab !== "canvas" && <span className="crumb on et-crumb-file" title={activeTab}>{activeTab}</span>}
+          {project && activeTab === "canvas" && (
             <>
               <span className="sep">›</span>
               <button className={`crumb ${mode.mode === "zones" ? "on" : ""}`} onClick={() => (setMode({ mode: "zones" }), setHistory([]))}>
@@ -436,7 +429,7 @@ export default function App() {
               </button>
             </>
           )}
-          {cur && ix && (
+          {activeTab === "canvas" && cur && ix && (
             <>
               <span className="sep">›</span>
               {history.length > 0 && (
@@ -490,6 +483,7 @@ export default function App() {
                 key={project.root}
                 project={project}
                 version={version}
+                reveal={reveal}
                 currentFile={activeTab !== "canvas" ? activeTab : sel?.file ?? cur?.file ?? null}
                 selectedFn={selected}
                 onOpenFile={openFile}
@@ -502,9 +496,10 @@ export default function App() {
           </section>
           <Resizer {...resize.props("left")} />
           <section className="center">
-            <EditorTabs tabs={tabs} active={activeTab} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"} onActivate={setActiveTab} onClose={closeFile} />
-            {closing && <div className="ed-conflict" role="alertdialog" aria-label="关闭未保存文件"><span>{closing} 有未保存修改，是否放弃并关闭？</span><button onClick={() => closeFile(closing, true)}>放弃修改并关闭</button><button onClick={() => setClosing(null)}>继续编辑</button></div>}
-            <div className="ed-surface" style={{ display: activeTab === "canvas" ? undefined : "none" }}>
+            <EditorWorkspace groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
+              editorProps={{ project, ix, version, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate }}
+              ranges={rel => changes?.functions.filter(f => f.file === rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []}
+              onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}>
             {mode.mode === "zones" ? (
               <LaneCanvas
                 project={project}
@@ -526,8 +521,7 @@ export default function App() {
             ) : (
               cur && <BlockView answer={answers[cur.id]} onAnswer={a => setAnswer(cur.id, a)} onOpenFile={openFile} key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
             )}
-            </div>
-            {tabs.map(t => <div className="ed-surface" key={t.rel} style={{ display: activeTab === t.rel ? undefined : "none" }}><Editor rel={t.rel} line={t.line} jumpKey={t.jumpKey} project={project} ix={ix} version={version} highlightRanges={changes?.functions.filter(f => f.file === t.rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []} onDirty={onDirty} onOpenFile={openFile} onOpenFn={openBlocks} onLocate={locate} /></div>)}
+            </EditorWorkspace>
           </section>
           <Resizer {...resize.props("right")} />
           <section className="pane-right">
