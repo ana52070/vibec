@@ -29,7 +29,7 @@ fn command(root: &Path, shell: &str) -> CommandBuilder {
     let mut cmd = CommandBuilder::new(&shell);
     let name = Path::new(&shell).file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
     if name == "powershell" || name == "pwsh" {
-        cmd.args(["-NoLogo", "-NoProfile", "-NoExit", "-Command", "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)"]);
+        cmd.args(["-NoLogo", "-NoExit", "-Command", "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)"]);
     } else if cfg!(windows) && name == "cmd" { cmd.args(["/K", "chcp 65001 >nul"]); }
     cmd.cwd(root); cmd.env("TERM", "xterm-256color");
     cmd
@@ -76,7 +76,7 @@ pub async fn term_spawn(window: WebviewWindow, st: State<'_, AppState>, terminal
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
                     // 即使窗口已销毁也继续排空，避免 Windows ClosePseudoConsole 等待输出管道。
-                    Ok(n) => { let _ = output_window.emit("term-data", Data { id: output_id.clone(), data: buffer[..n].to_vec() }); }
+                    Ok(n) => { let _ = output_window.emit_to(output_window.label(), "term-data", Data { id: output_id.clone(), data: buffer[..n].to_vec() }); }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(_) => break,
                 }
@@ -90,7 +90,7 @@ pub async fn term_spawn(window: WebviewWindow, st: State<'_, AppState>, terminal
             drop(session);
             let _ = output.join();
             let (code, error) = match result { Ok(status) => (Some(status.exit_code()), None), Err(e) => (None, Some(e.to_string())) };
-            let _ = window.emit("term-exit", Exit { id: exit_id, code, error });
+            let _ = window.emit_to(window.label(), "term-exit", Exit { id: exit_id, code, error });
         });
         Ok(id)
     }).await.map_err(err)?
