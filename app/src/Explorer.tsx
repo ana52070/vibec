@@ -6,6 +6,7 @@ export interface ExplorerProps {
   project: ProjectView;
   version: number;
   currentFile: string | null;
+  reveal?: { rel: string; key: number };
   selectedFn: string | null;
   onOpenFile: (rel: string, line?: number) => void;
   onOpenFn: (id: string) => void;
@@ -28,7 +29,7 @@ function FileIcon({ name }: { name: string }) {
   return <span className={`ex-file-icon ex-icon-${kind}`} aria-hidden="true">{{ c: "C", h: "H", cpp: "C+", cc: "C+", cxx: "C+", hpp: "H+", hh: "H+", hxx: "H+" }[kind] ?? (ext.slice(0, 2) || "·")}</span>;
 }
 
-export default function Explorer({ project, version, currentFile, selectedFn, onOpenFile, onOpenFn }: ExplorerProps) {
+export default function Explorer({ project, version, currentFile, reveal, selectedFn, onOpenFile, onOpenFn }: ExplorerProps) {
   const expandedKey = `vibec.explorer.expanded:${project.root}`;
   const [expanded, setExpanded] = useState(() => new Set(savedStrings(expandedKey)));
   const [closed, setClosed] = useState(() => new Set(savedStrings("vibec.explorer.closed")));
@@ -51,23 +52,24 @@ export default function Explorer({ project, version, currentFile, selectedFn, on
   useEffect(() => { save(expandedKey, [...expanded]); }, [expandedKey, expanded]);
   useEffect(() => { save("vibec.explorer.closed", [...closed]); }, [closed]);
   useEffect(() => {
-    if (!currentFile) return;
+    const rel = currentFile ?? reveal?.rel;
+    if (!rel) return;
     setQuery("");
     setClosed((old) => { const next = new Set(old); next.delete("files"); return next; });
     setExpanded((old) => {
       const next = new Set(old);
-      const parts = currentFile.split("/");
+      const parts = rel.split("/");
       for (let i = 1; i < parts.length; i++) next.add(parts.slice(0, i).join("/"));
       return next;
     });
-  }, [currentFile]);
+  }, [currentFile, reveal?.key]);
 
   const tree = useMemo(() => buildTree(files), [files]);
   const rows = useMemo(() => visibleRows(tree, expanded, query), [tree, expanded, query]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => activeRow.current?.scrollIntoView({ block: "nearest" }));
     return () => cancelAnimationFrame(frame);
-  }, [currentFile, files, closed.has("files")]);
+  }, [currentFile, files, closed.has("files"), reveal?.key, expanded]);
   const counts = useMemo(() => fileCounts(project.functions), [project.functions]);
   const outline = useMemo(() => project.functions.filter((f) => f.file === currentFile).sort((a, b) => a.line - b.line), [project.functions, currentFile]);
   const threads = useMemo(() => {
