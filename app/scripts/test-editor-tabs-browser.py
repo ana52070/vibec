@@ -2,13 +2,15 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 import subprocess
+import os
 import re
 
-ROOT = Path("D:/vscode_project/vibec-sandbox/LD_MLScan_lingang")
+# 被测工程：环境变量 VIBEC_ROOT（与浏览器预览相同），需是 git 仓库
+ROOT = Path(os.environ["VIBEC_ROOT"])
 A, B, C = "src/common/app_arguments.h", "src/common/onceToken.h", "CMakeLists.txt"
 originals = {rel: (ROOT / rel).read_bytes() for rel in [A, B, C]}
 before = subprocess.check_output(["git", "-C", str(ROOT), "diff", "--binary"])
-OUT = Path(__file__).resolve().parents[2] / "design/v2/tabs-evidence"
+OUT = Path(os.environ.get("TEMP", "/tmp")) / "vibec-tabs-evidence"
 OUT.mkdir(parents=True, exist_ok=True)
 try:
  with sync_playwright() as p:

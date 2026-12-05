@@ -168,8 +168,15 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     try { symbols = await api.complete(prefix); }
     catch (e) { setError(`工程补全读取失败：${String(e)}`); }
     if (context.aborted) return null;
-    const options: Completion[] = symbols.map(s => ({ label: s.name, type: completionTypes[s.kind] ?? 'text', detail: s.detail, info: `${s.file}:${s.line}`, boost: s.name.toLowerCase().startsWith(prefix.toLowerCase()) ? 10 : 0 }));
-    const seen = new Set(options.map(o => o.label));
+    // 同名只留一条（定义优先于声明，后端已排好）；前缀命中优先、名字越短越靠前，避免按字母序把 USART_CR1 排到 USART1 前面
+    const seen = new Set<string>();
+    const options: Completion[] = [];
+    for (const s of symbols) {
+      if (seen.has(s.name)) continue;
+      seen.add(s.name);
+      const len = Math.min(s.name.length, 40);
+      options.push({ label: s.name, type: completionTypes[s.kind] ?? 'text', detail: s.detail, info: `${s.file}:${s.line}`, boost: s.name.toLowerCase().startsWith(prefix.toLowerCase()) ? 50 - len : -len });
+    }
     for (const label of keywords) if (!seen.has(label)) { seen.add(label); options.push({ label, type: 'keyword', detail: '关键字' }); }
     for (const match of context.state.doc.toString().matchAll(/\b[A-Za-z_]\w*\b/g)) {
       if (match.index === from && match.index + match[0].length >= context.pos) continue;

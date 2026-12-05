@@ -365,7 +365,7 @@ export const launcher = inTauri
   : {
       recent: async (): Promise<RecentItem[]> => [
         { path: "D:/work/total_project", name: "total_project", opened: Date.now() / 1000 - 3600, exists: true, initialized: true },
-        { path: "D:/work/LD_MLScan_lingang", name: "LD_MLScan_lingang", opened: Date.now() / 1000 - 86400 * 3, exists: true, initialized: true },
+        { path: "D:/work/lidar_scanner", name: "lidar_scanner", opened: Date.now() / 1000 - 86400 * 3, exists: true, initialized: true },
         { path: "D:/old/gone", name: "gone", opened: Date.now() / 1000 - 86400 * 40, exists: false, initialized: false },
       ],
       remove: async (_p: string) => {},
