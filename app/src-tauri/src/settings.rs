@@ -38,6 +38,7 @@ pub async fn open_settings(app: AppHandle) -> Result<(), String> {
         return window.set_focus().map_err(|e| e.to_string());
     }
     WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("index.html?settings=1".into()))
+        .disable_drag_drop_handler()
         .title("设置 - vibec").decorations(false).inner_size(880.0, 620.0)
         .min_inner_size(720.0, 480.0).center().build().map_err(|e| e.to_string())?;
     Ok(())

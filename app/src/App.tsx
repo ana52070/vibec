@@ -16,6 +16,7 @@ import { QuickOpen, useQuickOpenHotkey } from "./QuickOpen";
 import { SearchPanel } from "./SearchPanel";
 import { Resizer, useSidebarResize } from "./Resizer";
 import TitleBar, { Icon } from "./TitleBar";
+import ContextMenu, { type MenuState, type MenuItem } from "./ContextMenu";
 import { buildIndex } from "./graph";
 import { buildLanes } from "./lanes";
 import { useSettings, type Settings } from './settings';
@@ -36,6 +37,19 @@ export default function App() {
   const settings = useSettings();
   const resize = useSidebarResize();
   const [project, setProject] = useState<ProjectView | null>(null);
+  const [projectMenu, setProjectMenu] = useState<MenuState | null>(null);
+  const openProjectMenu = async (element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    const run = (task: Promise<void>) => { void task.catch(e => setError(String(e))); };
+    const items: MenuItem[] = [{ label: "打开其他工程…", onClick: () => run(launcher.show()) }];
+    try {
+      const normalize = (path: string) => path.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
+      const recent = (await launcher.recent()).filter(item => normalize(item.path) !== normalize(project?.root ?? '')).slice(0, 8);
+      if (recent.length) items.push("-", ...recent.map(item => ({ label: `最近工程 · ${item.name}`, hint: item.path, disabled: !item.exists, onClick: () => run(launcher.openWindow(item.path)) })));
+    } catch (e) { setError(String(e)); }
+    if (project) items.push("-", { label: "在文件资源管理器中显示工程目录", onClick: () => run(api.revealPath("")) });
+    setProjectMenu({ x: rect.left, y: rect.bottom + 4, items });
+  };
   const [mode, setMode] = useState<Mode>({ mode: "zones" });
   const [history, setHistory] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -416,9 +430,6 @@ export default function App() {
         right={
           <div className="tb-r">
             <button className="icon-btn" title="设置（Ctrl+,）" onClick={() => void api.openSettings()}>{Icon.settings}</button>
-            <button className="icon-btn" title="回到启动器（切换工程）" onClick={pick}>
-              {Icon.home}
-            </button>
             <button className={`icon-btn ${rightOpen ? "on" : ""}`} title="右侧栏" onClick={() => setRightOpen((o) => !o)}>
               {Icon.right}
             </button>
@@ -429,9 +440,9 @@ export default function App() {
           {Icon.left}
         </button>
         <div className="crumbs">
-          <span className="crumb-p" title={project?.root}>
+          <button className="crumb-p et-project-menu" title={`${project?.root ?? 'vibec'} · 点击切换工程`} aria-haspopup="menu" aria-expanded={!!projectMenu} onClick={e => void openProjectMenu(e.currentTarget)}>
             {name ?? "vibec"}
-          </span>
+          </button>
           {project && activeTab !== "canvas" && <span className="crumb on et-crumb-file" title={activeTab}>{activeTab}</span>}
           {project && activeTab === "canvas" && (
             <>
@@ -466,6 +477,7 @@ export default function App() {
           )}
         </div>
       </TitleBar>
+      {projectMenu && <ContextMenu {...projectMenu} onClose={() => setProjectMenu(null)} />}
 
       {error && (
         <div className="error" onClick={() => setError(null)}>

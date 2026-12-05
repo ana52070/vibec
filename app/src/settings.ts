@@ -1,8 +1,11 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { api, inTauri } from './api';
 import { DEFAULTS, mergeSettings, SETTINGS_STORAGE_KEY, type Settings } from './settingsModel';
 export { DEFAULTS, type Settings } from './settingsModel';
+export const ZOOM_LEVELS = [80, 90, 100, 110, 125, 150] as const;
+const normalizeZoom = (value: number) => ZOOM_LEVELS.reduce<number>((best, n) => Math.abs(n - value) < Math.abs(best - value) ? n : best, 100);
 
 let current = { ...DEFAULTS };
 let loaded: Promise<void> | undefined;
@@ -10,7 +13,7 @@ let revision = 0;
 let queue = Promise.resolve();
 let pending = 0;
 const subscribers = new Set<() => void>();
-function accept(value: unknown) { current = mergeSettings(value); revision++; subscribers.forEach(fn => fn()); }
+function accept(value: unknown) { current = mergeSettings(value); current['appearance.zoom'] = normalizeZoom(current['appearance.zoom']); revision++; subscribers.forEach(fn => fn()); }
 function receive(value: unknown) { if (!pending) accept(value); }
 async function initialize() {
   if (!loaded) loaded = (async () => {
@@ -64,17 +67,27 @@ export function SettingsEffects() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.setProperty('--set-ui-font-size', `${settings['appearance.uiFontSize']}px`);
-    const root = document.getElementById('root')!;
-    root.style.zoom = String(settings['appearance.zoom'] / 100);
-    root.style.height = `${10000 / settings['appearance.zoom']}%`;
   }, [settings, theme]);
+  useEffect(() => {
+    const root = document.getElementById('root')!;
+    const scale = settings['appearance.zoom'] / 100;
+    if (inTauri) {
+      root.style.removeProperty('zoom');
+      root.style.removeProperty('height');
+      void getCurrentWebview().setZoom(scale).catch(console.error);
+    } else {
+      root.style.zoom = String(scale);
+      root.style.height = `calc(100dvh / ${scale})`;
+    }
+  }, [settings['appearance.zoom']]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       if (e.key === ',') { e.preventDefault(); void api.openSettings().catch(console.error); }
       if (['=', '+', '-', '0'].includes(e.key)) {
         e.preventDefault();
-        const zoom = e.key === '0' ? 100 : Math.max(80, Math.min(150, current['appearance.zoom'] + (e.key === '-' ? -10 : 10)));
+        const index = ZOOM_LEVELS.indexOf(current['appearance.zoom'] as typeof ZOOM_LEVELS[number]);
+        const zoom = e.key === '0' ? 100 : ZOOM_LEVELS[Math.max(0, Math.min(ZOOM_LEVELS.length - 1, index + (e.key === '-' ? -1 : 1)))];
         void updateSetting('appearance.zoom', zoom).catch(console.error);
       }
     };

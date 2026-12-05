@@ -1,7 +1,7 @@
-import { useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import type { FileTab, GroupId } from "./editorGroups";
 
-export const TAB_DRAG = "application/x-vibec-editor-tab";
 export interface EditorTabsProps {
   tabs: FileTab[];
   group: GroupId;
@@ -15,34 +15,70 @@ export interface EditorTabsProps {
   onMove: (id: string, group: GroupId, index: number) => void;
 }
 export default function EditorTabs({ tabs, group, active, current, canvasLabel, root, onActivate, onClose, onMenu, onMove }: EditorTabsProps) {
-  const [insert, setInsert] = useState<number | null>(null);
+  const [ghost, setGhost] = useState<{ label: string; x: number; y: number } | null>(null);
+  const drag = useRef<{ id: string; label: string; pointer: number; x: number; y: number; started: boolean; element: HTMLElement; target?: { group: GroupId; index: number } } | null>(null);
+  const suppressClick = useRef(false);
   const name = (rel: string) => rel.split(/[\\/]/).pop();
-  const over = (e: DragEvent, index: number) => {
-    if (!e.dataTransfer.types.includes(TAB_DRAG)) return;
-    e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "move"; setInsert(index);
+  const clearIndicator = () => document.querySelectorAll('.et-insert-before').forEach(el => el.classList.remove('et-insert-before'));
+  const cancel = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.element.hasPointerCapture(d.pointer)) d.element.releasePointerCapture(d.pointer);
+    if (d) clearIndicator();
+    setGhost(null);
   };
-  const drop = (e: DragEvent) => {
-    const id = e.dataTransfer.getData(TAB_DRAG);
-    if (!id) return;
-    e.preventDefault(); e.stopPropagation(); onMove(id, group, insert ?? tabs.length); setInsert(null);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') cancel(); };
+    window.addEventListener('keydown', key);
+    window.addEventListener('blur', cancel);
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('blur', cancel); cancel(); };
+  }, []);
+  const start = (e: PointerEvent<HTMLDivElement>, t: FileTab) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    suppressClick.current = false;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { id: t.id, label: name(t.rel) ?? t.rel, pointer: e.pointerId, x: e.clientX, y: e.clientY, started: false, element: e.currentTarget };
   };
-  return <div className={`ed-tabs et-tabs ${current ? "et-current" : ""}`} role="tablist" aria-label={group === 0 ? "第一编辑组" : "第二编辑组"}
-    onDragOver={e => over(e, tabs.length)} onDrop={drop} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setInsert(null); }} onDragEnd={() => setInsert(null)}>
+  const move = (e: PointerEvent) => {
+    const d = drag.current;
+    if (!d || d.pointer !== e.pointerId) return;
+    if (!d.started && Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 4) return;
+    d.started = true; suppressClick.current = true; e.preventDefault();
+    setGhost({ label: d.label, x: e.clientX + 12, y: e.clientY + 12 });
+    clearIndicator(); d.target = undefined;
+    const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('.et-tabs');
+    if (!target) return;
+    // 靠近标签栏边缘时滚动，所有命中位置都使用视口坐标，兼容缩放。
+    const bounds = target.getBoundingClientRect();
+    if (e.clientX > bounds.right - 24) target.scrollLeft += 16;
+    else if (e.clientX < bounds.left + 24) target.scrollLeft -= 16;
+    const tabElements = [...target.querySelectorAll<HTMLElement>('[data-tab-id]')];
+    let index = tabElements.findIndex(el => { const r = el.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; });
+    if (index < 0) index = tabElements.length;
+    (tabElements[index] ?? target.querySelector('.et-tab-tail'))?.classList.add('et-insert-before');
+    d.target = { group: Number(target.dataset.group) as GroupId, index };
+  };
+  const finish = (e: PointerEvent) => {
+    const d = drag.current;
+    if (!d || d.pointer !== e.pointerId) return;
+    const destination = d.started ? d.target : undefined;
+    cancel();
+    if (destination) onMove(d.id, destination.group, destination.index);
+  };
+  return <><div className={`ed-tabs et-tabs ${current ? "et-current" : ""}`} role="tablist" data-group={group} aria-label={group === 0 ? "第一编辑组" : "第二编辑组"}>
     {group === 0 && <div role="tab" tabIndex={0} aria-selected={active === "canvas"} className={`ed-tab et-canvas ${active === "canvas" ? "ed-active" : ""}`}
       onClick={() => onActivate("canvas")} onContextMenu={e => { e.preventDefault(); onMenu("canvas", e.clientX, e.clientY); }}
-      onDragOver={e => over(e, 0)}
       onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onActivate("canvas"); } }}>{canvasLabel}</div>}
-    {tabs.map((t, i) => <div key={t.id} role="tab" tabIndex={0} aria-selected={active === t.id} title={`${root.replace(/[\\/]$/, "")}/${t.rel}`} draggable
+    {tabs.map(t => <div key={t.id} role="tab" tabIndex={0} aria-selected={active === t.id} title={`${root.replace(/[\\/]$/, "")}/${t.rel}`}
       data-tab-id={t.id} data-rel={t.rel}
-      className={`ed-tab ${active === t.id ? "ed-active" : ""} ${insert === i ? "et-insert-before" : ""}`}
-      onDragStart={e => { e.dataTransfer.setData(TAB_DRAG, t.id); e.dataTransfer.effectAllowed = "move"; }}
-      onDragOver={e => { const r = e.currentTarget.getBoundingClientRect(); over(e, i + (e.clientX > r.x + r.width / 2 ? 1 : 0)); }}
-      onClick={() => onActivate(t.id)} onContextMenu={e => { e.preventDefault(); onMenu(t.id, e.clientX, e.clientY); }}
+      className={`ed-tab ${active === t.id ? "ed-active" : ""}`}
+      onPointerDown={e => start(e,t)} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel}
+      onClick={() => { if (!suppressClick.current) onActivate(t.id); }} onContextMenu={e => { e.preventDefault(); onMenu(t.id, e.clientX, e.clientY); }}
       onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onActivate(t.id); } }}
       onAuxClick={e => { if (e.button === 1) { e.preventDefault(); onClose(t.id); } }} onMouseDown={e => { if (e.button === 1) e.preventDefault(); }}>
       <span>{name(t.rel)}</span>{tabs.some(x => x.rel !== t.rel && name(x.rel) === name(t.rel)) && <small>{t.rel.slice(0, -(name(t.rel)?.length ?? 0))}</small>}
       <button aria-label={`关闭 ${t.rel}`} className={`ed-close ${t.dirty ? "ed-dirty" : ""}`} onClick={e => { e.stopPropagation(); onClose(t.id); }}><span>×</span></button>
     </div>)}
-    <div className={`et-tab-tail ${insert === tabs.length ? "et-insert-before" : ""}`} />
-  </div>;
+    <div className="et-tab-tail" />
+  </div>{ghost && createPortal(<div className="et-drag-ghost" style={{ left: ghost.x, top: ghost.y }} aria-hidden="true">{ghost.label}</div>, document.body)}</>;
 }
