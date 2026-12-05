@@ -9,7 +9,7 @@ import type { EditorGroups } from "./useEditorGroups";
 interface Props {
   groups: EditorGroups;
   canvasLabel: string;
-  editorProps: Omit<EditorProps, "rel" | "line" | "jumpKey" | "onDirty" | "highlightRanges">;
+  editorProps: Omit<EditorProps, "rel" | "line" | "jumpKey" | "onDirty" | "highlightRanges" | "onStatus">;
   ranges: (rel: string) => [number, number][];
   onReveal: (rel: string) => void;
   children: ReactNode;
@@ -60,6 +60,7 @@ export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, r
         onPointerDown={() => g.activate(t.group)} onFocusCapture={() => g.activate(t.group)}>
         <Editor {...editorProps} rel={t.rel} line={t.line} jumpKey={t.jumpKey} highlightRanges={ranges(t.rel)}
           ref={editor => { if (editor) g.editors.current.set(t.id, editor); else g.editors.current.delete(t.id); }}
+          onStatus={info => g.setStatuses(old => ({ ...old, [t.id]: info }))}
           onDirty={(_rel, dirty) => g.dispatch({ type: "dirty", id: t.id, dirty })} />
       </div>)}
       {split && <div className="et-divider" role="separator" aria-label="调整编辑组宽度" aria-orientation="vertical" aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round(ratio)} tabIndex={0}

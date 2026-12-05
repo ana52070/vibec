@@ -376,3 +376,5 @@ pub struct ProjectView {
     #[serde(default)]
     pub skill: String,
 }
+
+pub mod symbols;

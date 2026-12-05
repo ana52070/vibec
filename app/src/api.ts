@@ -152,6 +152,7 @@ export interface Changes {
   functions: ChangedFn[];
 }
 
+export interface SymbolInfo { name: string; kind: string; detail: string; file: string; line: number }
 export type Encoding = "utf-8" | "utf-8-bom" | "gbk";
 export interface FileMeta { text: string; mtime: number; encoding: Encoding }
 export interface LineChanges { added: [number, number][]; modified: [number, number][]; deleted: number[] }
@@ -223,6 +224,7 @@ const web = {
     if (!r.ok) throw new Error(await r.text());
     return r.json();
   },
+  complete: (prefix: string): Promise<SymbolInfo[]> => getJson(`/__vibec/symbols?prefix=${encodeURIComponent(prefix)}`),
   fileLineChanges: (rel: string): Promise<LineChanges> => getJson(`/__vibec/file-changes?rel=${encodeURIComponent(rel)}`),
   open: async (_path: string) => {
     const r = await fetch("/__vibec/view");
@@ -274,6 +276,7 @@ export const api = inTauri
       reload: () => invoke<ProjectView>("reload"),
       readFileMeta: (rel: string, encoding?: Encoding) => invoke<FileMeta>("read_file_meta", { rel, encoding: encoding ?? null }),
       writeFile: (rel: string, content: string, expectedMtime?: number, encoding?: Encoding) => invoke<number>("write_file", { rel, content, expectedMtime: expectedMtime ?? null, encoding: encoding ?? null }),
+      complete: (prefix: string) => invoke<SymbolInfo[]>("complete", { prefix, limit: 100 }),
       fileLineChanges: (rel: string) => invoke<LineChanges>("file_line_changes", { rel }),
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),

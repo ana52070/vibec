@@ -6,6 +6,7 @@ import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
 import EditorWorkspace from "./EditorWorkspace";
+import EditorStatusBar from "./EditorStatusBar";
 import { useEditorGroups } from "./useEditorGroups";
 import DiffView from "./DiffView";
 import { CommitsPanel, WorktreePanel } from "./GitPanel";
@@ -605,7 +606,7 @@ export default function App() {
             {copied ? "已复制 ✓" : `复制给 AI 的提示词${pending.length ? ` · ${pending.length} 条回答` : ""}`}
           </span>
           {flash && <span className="sb-i flash">{flash}</span>}
-          <span className="sb-hint">{mode.mode === "zones" ? "单击看详情 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</span>
+          {editorGroups.currentTab ? <EditorStatusBar groups={editorGroups} /> : <span className="sb-hint">{mode.mode === "zones" ? "单击看详情 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</span>}
         </footer>
       )}
     </div>

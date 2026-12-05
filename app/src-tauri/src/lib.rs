@@ -24,6 +24,17 @@ async fn search_text(window: WebviewWindow, st: State<'_, AppState>, q: vibec_co
     tauri::async_runtime::spawn_blocking(move || vibec_core::search::search(&root, &q)).await.map_err(err)
 }
 
+#[tauri::command]
+async fn complete(window: WebviewWindow, st: State<'_, AppState>, prefix: String, limit: Option<usize>) -> R<Vec<vibec_core::symbols::Symbol>> {
+    let root = root_of(&st, &window)?;
+    let caches = st.symbols.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut caches = caches.lock().map_err(err)?;
+        let items = caches.entry(root.clone()).or_default().scan(&root).map_err(err)?;
+        Ok(vibec_core::symbols::matching(items, &prefix, limit.unwrap_or(100).min(500)))
+    }).await.map_err(err)?
+}
+
 struct Opened {
     root: PathBuf,
     _watcher: Option<notify::RecommendedWatcher>,
@@ -33,6 +44,7 @@ struct Opened {
 struct AppState {
     /// 窗口 label → 该窗口打开的工程
     projects: Mutex<HashMap<String, Opened>>,
+    symbols: std::sync::Arc<Mutex<HashMap<PathBuf, vibec_core::symbols::SymbolCache>>>,
 }
 
 type R<T> = Result<T, String>;
@@ -482,6 +494,7 @@ pub fn run() {
             settings::settings_info,
             settings::open_settings_directory,
             search_text,
+            complete,
             recent_list,
             recent_remove,
             project_brief,
