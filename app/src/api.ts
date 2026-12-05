@@ -1,5 +1,6 @@
 // 与 vibec-core 的 serde 结构一一对应
 import { invoke } from "@tauri-apps/api/core";
+import { isExcluded, SETTINGS_STORAGE_KEY } from './settingsModel';
 
 export type Status = "fresh" | "stale" | "missing";
 export type EdgeKind = "call" | "spawn" | "shared" | "flow";
@@ -174,6 +175,11 @@ const getJson = async (u: string) => {
 
 /** 浏览器预览模式（仅 vite dev）：通过中间件调用 CLI，见 vite.config.ts */
 const web = {
+  getSettings: async (): Promise<unknown> => { try { return JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}'); } catch { return {}; } },
+  saveSettings: async (value: unknown): Promise<void> => { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(value)); },
+  openSettings: async (): Promise<void> => { window.open('/?settings=1', 'settings', 'width=880,height=620'); },
+  settingsInfo: async () => ({ version: '1.0.0（浏览器预览）', directory: '浏览器 localStorage' }),
+  openSettingsDirectory: async (): Promise<void> => { throw new Error('浏览器预览的设置保存在 localStorage 中'); },
   listFiles: (): Promise<string[]> => getJson("/__vibec/files"),
   excludedDirs: (): Promise<string[]> => getJson("/__vibec/excluded"),
   searchText: async (q: SearchQuery): Promise<SearchResult> => {
@@ -220,6 +226,11 @@ const web = {
 
 export const api = inTauri
   ? {
+      getSettings: () => invoke<unknown>('get_settings'),
+      saveSettings: (value: unknown) => invoke<void>('save_settings', { value }),
+      openSettings: () => invoke<void>('open_settings'),
+      settingsInfo: () => invoke<{ version: string; directory: string }>('settings_info'),
+      openSettingsDirectory: () => invoke<void>('open_settings_directory'),
       listFiles: () => invoke<string[]>("list_files"),
       excludedDirs: () => invoke<string[]>("excluded_dirs"),
       searchText: (q: SearchQuery) => invoke<SearchResult>("search_text", { q }),
@@ -237,6 +248,14 @@ export const api = inTauri
       saveReviewed: (reviewed: Record<string, string>) => invoke<void>("save_reviewed", { reviewed }),
     }
   : web;
+
+// 统一过滤文件列表，资源管理器和快速打开共用；不影响底层文件读写。
+const rawListFiles = api.listFiles;
+api.listFiles = async () => {
+  const [paths, value] = await Promise.all([rawListFiles(), api.getSettings()]);
+  const exclude = (value as Record<string, unknown> | null)?.['files.exclude'];
+  return typeof exclude === 'string' ? paths.filter(path => !isExcluded(path, exclude)) : paths;
+};
 
 // ---------- 启动器 ----------
 

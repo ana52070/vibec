@@ -48,7 +48,6 @@ export interface LaneModel {
 }
 
 const PALETTE = ["#c2410c", "#5b21b6", "#047857", "#0e7490", "#be185d", "#4d7c0f", "#1d4ed8", "#a16207"];
-const MAX_CARDS = 4;
 
 /** 线程标题：取入口函数说明冒号前的部分，比如“网页服务线程：……” → “网页服务线程” */
 function laneTitle(f: Fn): string {
@@ -59,7 +58,7 @@ function laneTitle(f: Fn): string {
   return shortName(f);
 }
 
-export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pinned: Set<string>): LaneModel {
+export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pinned: Set<string>, cardsPerLane = 4): LaneModel {
   const roots = p.threadMap.roots.filter((r) => ix.byId.has(r));
   const rootSet = new Set(roots);
   const calls = (id: string) => (ix.out.get(id) ?? []).filter((e) => e.kind === "call").map((e) => e.to);
@@ -148,7 +147,7 @@ export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pin
     else {
       const must = new Set(members.filter((m) => m === r || spawners.has(m) || flowEnds.has(m) || pinned.has(m)));
       for (const m of members) {
-        if (must.size >= MAX_CARDS) break;
+        if (must.size >= cardsPerLane) break;
         if (ix.byId.get(m)!.annotation) must.add(m);
       }
       visible = members.filter((m) => must.has(m));
@@ -282,7 +281,7 @@ export interface Placed {
   heads: { x: number; y: number; width: number; height: number }[];
 }
 
-export function placeLanes(m: LaneModel, size: (id: string) => Size): Placed {
+export function placeLanes(m: LaneModel, size: (id: string) => Size, perRow = PER_ROW): Placed {
   const pos = new Map<string, { x: number; y: number }>();
   const heads: Placed["heads"] = [];
   const lanes = m.lanes.filter((l) => l.root !== m.boot);
@@ -292,7 +291,7 @@ export function placeLanes(m: LaneModel, size: (id: string) => Size): Placed {
     // 启动卡放在它开出的那几列正上方
     const xs: number[] = [];
     let x0 = 0;
-    for (const l of lanes.slice(0, PER_ROW)) {
+    for (const l of lanes.slice(0, perRow)) {
       if (m.edges.some((e) => e.boot && e.to === l.root)) xs.push(x0, x0 + CARD_W);
       x0 += widthOf(l) + LANE_GAP;
     }
@@ -303,7 +302,7 @@ export function placeLanes(m: LaneModel, size: (id: string) => Size): Placed {
   let x = 0;
   let rowBottom = top;
   lanes.forEach((l, i) => {
-    if (i > 0 && i % PER_ROW === 0) {
+    if (i > 0 && i % perRow === 0) {
       x = 0;
       top = rowBottom + 70;
     }

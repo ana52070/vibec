@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, Webvi
 use vibec_core::{Project, ProjectView, store};
 
 mod files;
+mod settings;
 
 const LAUNCHER: &str = "launcher";
 
@@ -469,7 +470,7 @@ pub fn run() {
                     app.state::<AppState>().projects.lock().unwrap().remove(w.label());
                     // 最后一个工程窗口关掉 → 回到启动器（和 JetBrains 一样）
                     let others = app.webview_windows().keys().any(|l| l.starts_with("p-") && l != w.label());
-                    if !others {
+                    if !others && settings::show_launcher_on_close(app) {
                         // 不在窗口事件回调里直接建窗口（Windows 上会死锁），交给异步任务
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
@@ -480,6 +481,11 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            settings::get_settings,
+            settings::save_settings,
+            settings::open_settings,
+            settings::settings_info,
+            settings::open_settings_directory,
             search_text,
             recent_list,
             recent_remove,
