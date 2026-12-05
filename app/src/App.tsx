@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
+import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
 import { answersPrompt, pendingAnswers, type PendingAnswer } from "./answers";
 import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
@@ -12,6 +12,7 @@ import DiffView from "./DiffView";
 import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
 import LaneCanvas from "./LaneCanvas";
+import ReviewPanel from "./ReviewPanel";
 import Explorer from "./Explorer";
 import { QuickOpen, useQuickOpenHotkey } from "./QuickOpen";
 import { SearchPanel } from "./SearchPanel";
@@ -31,8 +32,8 @@ const harnessPrompt = (root: string, settings: Settings, pending: PendingAnswer[
 先运行 vibec -C "${root}" stale -l 30，按 vibec 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。${settings['prompt.extra'].trim() ? '\n\n' + settings['prompt.extra'] : ''}` + answersPrompt(pending);
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
-/** 右侧图标栏：详情 / 提交 / 未提交改动 */
-type Rail = "info" | "commits" | "worktree";
+/** 右侧图标栏：审阅 / 详情 / 提交 / 未提交改动 */
+type Rail = "review" | "info" | "commits" | "worktree";
 
 export default function App() {
   const settings = useSettings();
@@ -134,6 +135,7 @@ export default function App() {
   const [infoTab, setInfoTab] = useState<"info" | "diff">("info");
 
   // ---------- git ----------
+  const [reviewInfo, setReviewInfo] = useState<ReviewInfo | null>(null);
   const [git, setGit] = useState<GitInfo | null>(null);
   const gitRef = useRef<GitInfo | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
@@ -144,6 +146,7 @@ export default function App() {
   const [locked, setLocked] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState<Record<string, string>>({});
+  const pickedTarget = useRef<string | null>(null);
   const [picked, setPicked] = useState<ChangedFn | null>(null);
   const loading = useRef(new Set<string>());
   const analysisSequence = useRef<Record<string, number>>({});
@@ -166,7 +169,7 @@ export default function App() {
       const ch = await api.gitChanges(t);
       if (analysisSequence.current[t] !== seq) return;
       setCache(x => ({ ...x, [t]: ch }));
-      setPicked(p => p ? ch.functions.find(x => x.id === p.id) ?? p : p);
+      if (pickedTarget.current === t) setPicked(p => p ? ch.functions.find(x => x.id === p.id) ?? null : p);
     } catch (e) {
       if (analysisSequence.current[t] === seq) setError(String(e));
     } finally {
@@ -184,6 +187,8 @@ export default function App() {
       const status = await api.gitStatus();
       if (refreshSequence.current !== seq) return;
       setGitStatus(status);
+      setReviewInfo(await api.reviewInfo());
+      await load("review", true);
       const worktree = load("worktree", true);
       if (info.base) await Promise.all([worktree, load("branch", true)]);
       else {
@@ -197,7 +202,7 @@ export default function App() {
 
   const review = (c: ChangedFn, ok: boolean) => {
     const n = { ...reviewed };
-    if (ok) n[c.id] = c.hash;
+    if (ok) n[c.id] = reviewToken(c);
     else delete n[c.id];
     setReviewed(n);
     api.saveReviewed(n).catch((e) => setError(String(e)));
@@ -272,8 +277,9 @@ export default function App() {
   useEffect(() => {
     if (inTauri) return;
     const saved = () => { api.reload().then(p => { setProject(p); setVersion(v => v + 1); refreshLive(); }).catch(e => setError(String(e))); };
+    const poll = window.setInterval(saved, 5000);
     window.addEventListener("vibec:editor-saved", saved);
-    return () => window.removeEventListener("vibec:editor-saved", saved);
+    return () => { window.clearInterval(poll); window.removeEventListener("vibec:editor-saved", saved); };
   }, [refreshLive]);
 
   // harness 在外面提交了：回到窗口时刷新
@@ -329,7 +335,7 @@ export default function App() {
       void refreshLive();
       setLocked("worktree");
     }
-    if (r === "commits") void refreshLive();
+    if (r === "commits" || r === "review") void refreshLive();
   };
   const lock = (t: string | null) => {
     setLocked(t);
@@ -338,13 +344,15 @@ export default function App() {
   };
 
   // ---------- 高亮 ----------
-  const active = hover ?? locked;
+  const reviewChanges = cache.review;
+  const unreviewed = reviewChanges?.functions.filter(c => reviewed[c.id] !== reviewToken(c)).length ?? 0;
+  const active = ((rail === "review" && rightOpen) || unreviewed > 0) ? "review" : hover ?? locked;
   const changes = active ? cache[active] : undefined;
   const lanes = useMemo(() => (project && ix ? buildLanes(project, ix, new Set(), new Set()) : null), [project, ix]);
   const changedMap = useMemo(() => {
     if (!changes) return undefined;
     const m = new Map<string, { kind: ChangedFn["kind"]; reviewed: boolean }>();
-    for (const c of changes.functions) if (ix?.byId.has(c.id)) m.set(c.id, { kind: c.kind, reviewed: reviewed[c.id] === c.hash });
+    for (const c of changes.functions) if (ix?.byId.has(c.id)) m.set(c.id, { kind: c.kind, reviewed: reviewed[c.id] === reviewToken(c) });
     return m;
   }, [changes, reviewed, ix]);
   /** 函数逻辑视图里：这个函数改了哪几行（绝对行号） */
@@ -362,8 +370,11 @@ export default function App() {
     return c.kind === "deleted" ? "已删除" : "不属于任何线程";
   };
   const pickChange = (c: ChangedFn) => {
+    pickedTarget.current = rail === "review" ? "review" : hover ?? locked;
     setPicked(c);
-    if (ix?.byId.has(c.id)) setSelected(c.id);
+    setActiveTab("canvas");
+    setMode({ mode: "zones" });
+    setSelected(ix?.byId.has(c.id) ? c.id : null);
     setRail("info");
     setInfoTab("diff");
     setRightOpen(true);
@@ -377,7 +388,7 @@ export default function App() {
   const lockedChanges = locked ? cache[locked] : undefined;
   const diffFn = picked && (!focusId || picked.id === focusId) ? picked : focusId ? lockedChanges?.functions.find((c) => c.id === focusId) ?? null : null;
   const tab = infoTab === "diff" && diffFn ? "diff" : "info";
-  const done = lockedChanges ? lockedChanges.functions.filter((c) => reviewed[c.id] === c.hash).length : 0;
+  const done = lockedChanges ? lockedChanges.functions.filter((c) => reviewed[c.id] === reviewToken(c)).length : 0;
   const name = project?.root.split(/[\\/]/).pop();
   const lockedLabel = locked === "worktree" ? "未提交的改动" : locked === "branch" ? "本分支全部改动" : lockedChanges?.label ?? "提交";
   const review_ = { reviewed, picked: diffFn?.id ?? null, groupOf, onPick: pickChange, onReview: review };
@@ -422,6 +433,14 @@ export default function App() {
           {...review_}
         />
       );
+    if (rail === "review") return <ReviewPanel isRepo={!!git?.isRepo} changes={reviewChanges} baseline={reviewInfo}
+      annotationOf={id => project?.functions.find(f => f.id === id)?.annotation}
+      onSelect={locate} onOpenCode={c => openFile(c.file, c.line ?? undefined)}
+      onComplete={async () => {
+        setReviewInfo(await api.reviewMark());
+        setPicked(null);
+        await refreshLive();
+      }} {...review_} />;
     if (rail === "worktree") return <WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setPicked(null); setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...review_} />;
     return (
       <>
@@ -437,7 +456,7 @@ export default function App() {
             )}
             {diffFn && (
               <label className="ptab-ok">
-                <input type="checkbox" checked={reviewed[diffFn.id] === diffFn.hash} onChange={(e) => review(diffFn, e.target.checked)} /> 已审
+                <input type="checkbox" checked={reviewed[diffFn.id] === reviewToken(diffFn)} onChange={(e) => review(diffFn, e.target.checked)} /> 已审
               </label>
             )}
           </div>
@@ -585,6 +604,9 @@ export default function App() {
             </div>
           </section>
           <nav className="rail">
+            <button className={`review-rail ${rail === "review" && rightOpen ? "on" : ""}`} title={`审阅 · ${unreviewed} 个未审`} aria-label="审阅" onClick={() => openRail("review")}>
+              {Icon.diff}{unreviewed > 0 && <span className="review-badge">{unreviewed}</span>}
+            </button>
             <button className={rail === "info" && rightOpen ? "on" : ""} title="详情 / 源码" onClick={() => openRail("info")}>
               {Icon.doc}
             </button>

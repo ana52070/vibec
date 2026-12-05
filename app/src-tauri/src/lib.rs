@@ -429,6 +429,16 @@ async fn git_changes(window: WebviewWindow, st: State<'_, AppState>, target: Str
 }
 
 #[tauri::command]
+async fn review_info(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::git::ReviewInfo> {
+    vibec_core::git::review_info(&root_of(&st, &window)?).map_err(err)
+}
+
+#[tauri::command]
+async fn review_mark(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::git::ReviewInfo> {
+    vibec_core::git::review_mark(&root_of(&st, &window)?).map_err(err)
+}
+
+#[tauri::command]
 async fn save_reviewed(window: WebviewWindow, st: State<'_, AppState>, reviewed: BTreeMap<String, String>) -> R<()> {
     let root = root_of(&st, &window)?;
     let _write = LAYOUT_WRITE.lock().map_err(err)?;
@@ -560,6 +570,8 @@ pub fn run() {
             git_unstage,
             git_commit,
             git_changes,
+            review_info,
+            review_mark,
             save_reviewed,
             save_answers,
             tools_status,

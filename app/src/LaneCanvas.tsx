@@ -64,7 +64,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
   return (
     <>
     {data.head && <LaneHead data={data.head} />}
-    <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.calm ? "calm" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
+    <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.change ? data.change.reviewed ? "reviewed-card" : "unreviewed-card" : ""} ${data.calm ? "calm" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
       <Handle id="t" type="target" position={Position.Top} style={{ left: 40 }} />
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="r" type="source" position={Position.Right} />
@@ -77,7 +77,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
         {data.change && (
           <span className={`ptag chg ${data.change.reviewed ? "ok" : ""}`}>
             {data.change.kind === "added" ? "新增" : "修改"}
-            {data.change.reviewed && " · 已审"}
+            {data.change.reviewed ? " · 已审" : " · 未审"}
           </span>
         )}
       </div>

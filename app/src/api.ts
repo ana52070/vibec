@@ -11,6 +11,7 @@ export interface Annotation {
   steps: string[];
   note?: string;
   choices?: string[];
+  review?: string[];
   updated: number;
   /** 积木块标签：相对函数首行的行偏移 → 白话 */
   blocks?: Record<string, string>;
@@ -128,6 +129,7 @@ export interface Commit {
   author: string;
   time: number;
 }
+export interface ReviewInfo { sha: string | null; time: number | null }
 export interface GitInfo {
   isRepo: boolean;
   branch: string | null;
@@ -155,6 +157,9 @@ export interface ChangedFn {
   /** 改动的行，相对函数首行的偏移 */
   ranges: [number, number][];
 }
+/** 删除需要单独确认，不能继承旧函数体的已审记录。 */
+export const reviewToken = (c: ChangedFn) => c.kind === "deleted" ? `deleted:${c.hash}` : c.hash;
+
 export interface Changes {
   target: string;
   label: string;
@@ -269,6 +274,12 @@ const web = {
   saveNotes: async (notes: Record<string, string>, stickies: Sticky[]) => {
     await fetch("/__vibec/notes", { method: "POST", body: JSON.stringify({ notes, stickies }) });
   },
+  reviewInfo: async (): Promise<ReviewInfo> => await getJson("/__vibec/review-info") as ReviewInfo,
+  reviewMark: async (): Promise<ReviewInfo> => {
+    const response = await fetch("/__vibec/review-mark", { method: "POST" });
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+  },
   gitInfo: async (ref?: string, author?: string): Promise<GitInfo> => (await getJson(`/__vibec/git-info?ref=${encodeURIComponent(ref ?? "")}&author=${encodeURIComponent(author ?? "")}`)) as GitInfo,
   gitChanges: async (target: string): Promise<Changes> => (await getJson(`/__vibec/git-changes?target=${encodeURIComponent(target)}`)) as Changes,
   saveReviewed: async (reviewed: Record<string, string>) => {
@@ -308,6 +319,8 @@ export const api = inTauri
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),
       saveLayout: (view: string, positions: Record<string, [number, number]>) => invoke<void>("save_layout", { view, positions }),
       saveNotes: (notes: Record<string, string>, stickies: Sticky[]) => invoke<void>("save_notes", { notes, stickies }),
+      reviewInfo: () => invoke<ReviewInfo>("review_info"),
+      reviewMark: () => invoke<ReviewInfo>("review_mark"),
       gitInfo: (ref?: string, author?: string) => invoke<GitInfo>("git_info", { logRef: ref || null, author: author || null }),
       gitChanges: (target: string) => invoke<Changes>("git_changes", { target }),
       saveReviewed: (reviewed: Record<string, string>) => invoke<void>("save_reviewed", { reviewed }),

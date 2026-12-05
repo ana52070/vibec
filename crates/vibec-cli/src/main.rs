@@ -125,8 +125,18 @@ enum Cmd {
     },
     /// 删除已不存在函数的说明
     Prune,
-    /// 生成 .vibec/config.json（include/exclude）
-    /// git 审阅：改动涉及哪些函数（worktree = 未提交，branch = 本分支相对主线，或某个提交 sha）
+    /// 审阅上次完成以来的函数改动及 AI 审阅要点
+    Review {
+        /// 将当前工作区设为新审阅基准（由用户确认完成时使用）
+        #[arg(long)]
+        mark: bool,
+        /// 读取审阅基准信息
+        #[arg(long, conflicts_with = "mark")]
+        info: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Git 改动涉及的函数（review / worktree / branch / 提交 SHA）
     Changes {
         #[arg(default_value = "worktree")]
         target: String,
@@ -142,6 +152,7 @@ enum Cmd {
         #[arg(long)]
         author: Option<String>,
     },
+    /// 生成 .vibec/config.json（include/exclude）
     Init {
         /// 只扫描这些目录，可多次指定
         #[arg(long)]
@@ -286,6 +297,32 @@ fn run() -> Result<()> {
                     flags.push("常驻循环");
                 }
                 println!("  [{}] {}  ({}:{}-{}){}", tag(*s), f.id, f.file, f.line, f.end_line, if flags.is_empty() { String::new() } else { format!(" {}", flags.join("/")) });
+            }
+        }
+        Cmd::Review { mark, info, json } => {
+            if mark || info {
+                let result = if mark { vibec_core::git::review_mark(&cli.dir)? } else { vibec_core::git::review_info(&cli.dir)? };
+                if json { println!("{}", serde_json::to_string(&result)?); }
+                else if mark { println!("已将当前工作区设为审阅基准：{}", result.sha.unwrap_or_default()); }
+                else { println!("审阅基准：{}", result.sha.unwrap_or_else(|| "尚未设置，使用 HEAD 或空树".into())); }
+            } else {
+                let p = Project::open(&cli.dir)?;
+                let changes = vibec_core::git::changes(&p.root, &p.config, "review")?;
+                if json { println!("{}", serde_json::to_string(&changes)?); }
+                else {
+                    println!("{}：{} 个函数", changes.label, changes.functions.len());
+                    for f in &changes.functions {
+                        let kind = match f.kind { vibec_core::git::ChangeKind::Added => "新增", vibec_core::git::ChangeKind::Modified => "修改", vibec_core::git::ChangeKind::Deleted => "删除" };
+                        println!("[{kind}] {}", f.id);
+                        if let Some(a) = p.ann.functions.get(&f.id) {
+                            println!("  {}", a.summary);
+                            if a.hash != f.hash { println!("  说明已过期，请核对本轮改动"); }
+                            if a.review.is_empty() { println!("  AI 未写审阅要点"); }
+                            for point in &a.review { println!("  - {point}"); }
+                            if !a.note.is_empty() { println!("  注意：{}", a.note); }
+                        } else { println!("  AI 未写审阅要点"); }
+                    }
+                }
             }
         }
         Cmd::Changes { target, json } => {

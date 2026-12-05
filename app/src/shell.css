@@ -578,3 +578,19 @@ body { font-size: var(--set-ui-font-size); }
 .statusbar { overflow: hidden; min-width: 0; }
 .statusbar > .sb-i { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sb-editor { flex: none; }
+
+/* 审阅：清晰的分组、进度与人工确认入口。 */
+.review-panel { overflow: auto; height: 100%; font-size: 12px; }
+.review-head { padding: 16px; border-bottom: 1px solid var(--rule); display: grid; gap: 9px; }
+.review-head strong { font-size: 14px; }
+.review-head > button { justify-self: start; padding: 6px 12px; }
+.review-item { margin: 0 12px; padding: 14px 8px; border-bottom: 1px solid var(--rule); border-left: 3px solid #d97925; cursor: pointer; }
+.review-item.review-done { border-left: 1px solid #75a68b; opacity: .85; }
+.review-title { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.review-item p { margin: 9px 0; line-height: 1.6; }
+.review-points { padding: 9px 9px 9px 25px; margin: 10px 0; background: #d9792514; line-height: 1.7; }
+.review-note, .review-stale { color: #b26b25; }
+.review-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.review-actions label { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.rail .review-rail { position: relative; }
+.review-badge { position: absolute; right: 1px; top: 1px; min-width: 15px; padding: 1px 3px; font-size: 10px; font-weight: 700; background: #d56a15; color: white; border-radius: 3px; }

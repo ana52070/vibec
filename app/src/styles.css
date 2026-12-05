@@ -271,3 +271,8 @@ button.pri:hover:not(:disabled) { background: #3a3732; border-color: #3a3732; }
 .lp-dirs em { font-style: normal; font-size: 11px; color: var(--mute); }
 .lp-f { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
 .lp-f .dim { margin-right: auto; font-size: 12px; }
+
+.pcard.unreviewed-card[class] { border: 3px solid #d97925; box-shadow: 0 0 0 2px #d9792526; }
+.pcard.unreviewed-card .ptag.chg { background: #d97925; color: #fff; font-weight: 700; }
+.pcard.reviewed-card[class] { border: 1px solid #82ae92; box-shadow: 0 0 0 1px #82ae9226; }
+.pcard.reviewed-card .ptag.chg { background: #82ae9226; color: #57866a; }
