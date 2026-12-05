@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, shortName, type Fn, type ProjectView } from "./api";
+import { api, isLibrary, shortName, type Fn, type ProjectView } from "./api";
 import { buildTree, fileCounts, visibleRows } from "./ExplorerTree";
 import ContextMenu, { type MenuItem, type MenuState } from "./ContextMenu";
 
@@ -87,11 +87,11 @@ export default function Explorer({ project, version, currentFile, reveal, select
     const frame = requestAnimationFrame(() => activeRow.current?.scrollIntoView({ block: "nearest" }));
     return () => cancelAnimationFrame(frame);
   }, [currentFile, files, closed.has("files"), reveal?.key, expanded]);
-  const counts = useMemo(() => fileCounts(project.functions), [project.functions]);
+  const counts = useMemo(() => fileCounts(project.functions.filter(f => !f.library)), [project.functions]);
   const outline = useMemo(() => project.functions.filter((f) => f.file === currentFile).sort((a, b) => a.line - b.line), [project.functions, currentFile]);
   const threads = useMemo(() => {
     const byId = new Map(project.functions.map((f) => [f.id, f]));
-    return project.threadMap.roots.map((id) => byId.get(id)).filter((f): f is Fn => !!f);
+    return project.threadMap.roots.map((id) => byId.get(id)).filter((f): f is Fn => !!f && !f.library);
   }, [project.functions, project.threadMap.roots]);
   const toggle = (set: Set<string>, id: string) => { const next = new Set(set); if (next.has(id)) next.delete(id); else next.add(id); return next; };
   const begin = (kind: "file" | "dir" | "rename", path: string, directory = false) => {
@@ -135,11 +135,15 @@ export default function Explorer({ project, version, currentFile, reveal, select
       { label: "新建文件…", onClick: () => begin("file", path, target?.directory ?? true) },
       { label: "新建文件夹…", onClick: () => begin("dir", path, target?.directory ?? true) },
     ];
-    const first = project.functions.filter(f => f.file === path).sort((a, b) => a.line - b.line)[0];
+    const first = project.functions.filter(f => f.file === path && !f.library).sort((a, b) => a.line - b.line)[0];
     const items: MenuItem[] = target && !target.directory ? [
       { label: "打开", onClick: () => onOpenFile(path) },
       { label: "在画布中定位", disabled: !first, onClick: () => first && onLocate(first.id) }, "-", ...create,
     ] : [...create];
+    if (target) items.push("-", {
+      label: isLibrary(project, path) ? "取消库代码标记（纳入分析）" : "标记为库代码（不分析）",
+      onClick: () => { void run(api.setLibrary(path, !isLibrary(project, path)).then(() => { onRefresh(); })); },
+    });
     items.push("-");
     if (target) items.push(
       { label: "复制路径", onClick: () => { void run(navigator.clipboard.writeText(project.root.replace(/[\\/]$/, "") + (project.root.includes("\\") ? "\\" + path.replaceAll("/", "\\") : "/" + path))); } },
@@ -164,7 +168,7 @@ export default function Explorer({ project, version, currentFile, reveal, select
     <button key={fn.id} className={`ex-row ex-fn ${selectedFn === fn.id ? "ex-selected" : ""}`}
       title={`${fn.qual} · ${fn.file}:${fn.line}${fn.annotation?.summary ? `\n${fn.annotation.summary}` : ""}`}
       onClick={() => thread ? onOpenFn(fn.id) : onOpenFile(fn.file, fn.line)} onDoubleClick={() => { if (!thread) onOpenFn(fn.id); }}>
-      <Dot fn={fn} /><span className="ex-label">{shortName(fn)}</span>
+      <Dot fn={fn} /><span className="ex-label">{shortName(fn)}</span>{fn.library && <span className="sc-badge">库</span>}
       <span className="ex-summary">{fn.annotation?.summary ?? "未说明"}</span>
     </button>
   );
@@ -181,6 +185,7 @@ export default function Explorer({ project, version, currentFile, reveal, select
         {rows.map(({ node, depth }) => {
           const directory = !!node.children;
           const open = directory && (!!query.trim() || expanded.has(node.path));
+          const library = isLibrary(project, node.path);
           const dim = node.path.split("/").slice(0, directory ? undefined : -1).some((part) => excluded.includes(part));
           const count = /\.(c|h|cpp|hpp|cc|cxx|hh|hxx)$/i.test(node.name) ? counts.get(node.path) : undefined;
           if (edit?.path === node.path) return <div key={node.path} className="exm-edit" style={{ paddingLeft: 24 + depth * 14 }}>
@@ -194,7 +199,8 @@ export default function Explorer({ project, version, currentFile, reveal, select
             onContextMenu={e => showMenu(e, { path: node.path, directory })}
             style={{ paddingLeft: 10 + depth * 14 }} title={node.path} onClick={() => { setSelection({ path: node.path, directory }); directory ? setExpanded((old) => toggle(old, node.path)) : onOpenFile(node.path); }}>
             {directory ? <><span className={`ex-chevron ${open ? "ex-open" : ""}`} aria-hidden="true">›</span><span className="ex-folder" aria-hidden="true" /></> : <><span className="ex-indent" /><FileIcon name={node.name} /></>}
-            <span className="ex-label">{node.name}</span>
+            <span className="ex-label" style={{ color: library ? "var(--mute)" : undefined }}>{node.name}</span>
+            {library && <span className="sc-badge" title="库代码：保留解析与跳转，不进入画布和待说明列表">库</span>}
             {!!count?.stale && <span className="ex-count ex-stale" title={`${count.stale} 个函数待重读`}><i />{count.stale}</span>}
             {!!count?.missing && <span className="ex-count" title={`${count.missing} 个函数未说明`}>{count.missing}</span>}
           </button>;

@@ -10,6 +10,7 @@ pub mod cpp;
 pub mod git;
 pub mod model;
 pub mod search;
+pub mod scope;
 pub mod store;
 pub mod threads;
 pub mod text;
@@ -40,6 +41,7 @@ pub struct Project {
     pub config: Config,
     pub graph: Graph,
     pub ann: Annotations,
+    pub scope: scope::Scope,
     index: HashMap<String, usize>,
 }
 
@@ -99,7 +101,8 @@ impl Project {
         let graph = build_graph(&root, &config);
         let ann = load_annotations(&root)?;
         let index = graph.functions.iter().enumerate().map(|(i, f)| (f.id.clone(), i)).collect();
-        Ok(Self { root, config, graph, ann, index })
+        let scope = scope::detect(&root, &config);
+        Ok(Self { root, config, graph, ann, scope, index })
     }
 
     pub fn func(&self, id: &str) -> Option<&Function> {
@@ -152,6 +155,7 @@ impl Project {
             .functions
             .iter()
             .filter_map(|f| {
+                if self.scope.is_library(&f.file) { return None; }
                 let s = self.status(f);
                 let lines = f.end_line - f.line + 1;
                 if s == Status::Fresh || (lines < min_lines && s == Status::Missing) {
@@ -272,7 +276,7 @@ impl Project {
             .graph
             .functions
             .iter()
-            .map(|f| FunctionView { status: self.status(f), annotation: self.ann.functions.get(&f.id).cloned(), func: f.clone() })
+            .map(|f| FunctionView { library: self.scope.is_library(&f.file), status: self.status(f), annotation: self.ann.functions.get(&f.id).cloned(), func: f.clone() })
             .collect();
         let flows: Vec<Edge> = self
             .ann
@@ -281,8 +285,8 @@ impl Project {
             .filter(|fl| self.index.contains_key(&fl.from) && self.index.contains_key(&fl.to))
             .map(|fl| Edge { from: fl.from.clone(), to: fl.to.clone(), kind: EdgeKind::Flow, label: Some(fl.label.clone()), inferred: true })
             .collect();
-        let mut stats = Stats { total: functions.len(), ..Default::default() };
-        for f in &functions {
+        let mut stats = Stats { total: functions.iter().filter(|f| !f.library).count(), ..Default::default() };
+        for f in functions.iter().filter(|f| !f.library) {
             match f.status {
                 Status::Fresh => stats.fresh += 1,
                 Status::Stale => stats.stale += 1,
@@ -290,9 +294,16 @@ impl Project {
             }
         }
         stats.files = self.graph.files.len();
-        let thread_map = threads::thread_map(&self.graph);
+        let mut analysis_graph = self.graph.clone();
+        analysis_graph.functions.retain(|f| !self.scope.is_library(&f.file));
+        let ids: std::collections::HashSet<_> = analysis_graph.functions.iter().map(|f| f.id.as_str()).collect();
+        analysis_graph.edges.retain(|e| ids.contains(e.from.as_str()) && ids.contains(e.to.as_str()));
+        analysis_graph.globals.retain(|g| !self.scope.is_library(&g.file));
+        analysis_graph.classes.retain(|c| !self.scope.is_library(&c.file));
+        let thread_map = threads::thread_map(&analysis_graph);
         ProjectView {
             root: self.root.to_string_lossy().replace('\\', "/"),
+            scope: self.scope.clone(),
             files: self.graph.files.clone(),
             functions,
             classes: self.graph.classes.clone(),
@@ -353,6 +364,7 @@ pub struct Stats {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FunctionView {
+    pub library: bool,
     #[serde(flatten)]
     pub func: Function,
     pub status: Status,
@@ -362,6 +374,7 @@ pub struct FunctionView {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {
+    pub scope: scope::Scope,
     pub root: String,
     pub files: Vec<String>,
     pub functions: Vec<FunctionView>,

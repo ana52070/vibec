@@ -59,9 +59,9 @@ function laneTitle(f: Fn): string {
 }
 
 export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pinned: Set<string>, cardsPerLane = 4): LaneModel {
-  const roots = p.threadMap.roots.filter((r) => ix.byId.has(r));
+  const roots = p.threadMap.roots.filter((r) => ix.byId.has(r) && !ix.byId.get(r)!.library);
   const rootSet = new Set(roots);
-  const calls = (id: string) => (ix.out.get(id) ?? []).filter((e) => e.kind === "call").map((e) => e.to);
+  const calls = (id: string) => (ix.out.get(id) ?? []).filter((e) => e.kind === "call" && !ix.byId.get(e.to)?.library).map((e) => e.to);
 
   // 每个线程根出发的 BFS 距离（不穿过别的线程根）
   const dist = new Map<string, Map<string, number>>();
@@ -77,7 +77,7 @@ export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pin
 
   // 函数归属：离哪个线程根最近就归哪个根
   const owner = new Map<string, string>();
-  for (const f of p.functions) {
+  for (const f of p.functions.filter(f => !f.library)) {
     let best: string | undefined, bd = Infinity;
     for (const r of roots) {
       const d = dist.get(r)!.get(f.id);
@@ -241,7 +241,7 @@ export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pin
     if (w) r.cells[li] = "w";
     else if (!r.cells[li]) r.cells[li] = "r";
   };
-  for (const f of p.functions) {
+  for (const f of p.functions.filter(f => !f.library)) {
     const li = laneOf.get(f.id);
     if (li === undefined) continue;
     for (const g of f.globals) {
