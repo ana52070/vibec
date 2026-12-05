@@ -1,6 +1,6 @@
 // 右栏 Git：提交列表（像 codeg：分支 / 作者筛选，悬停预览、单击锁定、› 展开改动的函数）和未提交改动
 import { useRef, useState } from "react";
-import { api, type ChangedFn, type Changes, type FileStatus, type GitInfo, type GitStatus } from "./api";
+import { api, reviewToken, type ChangedFn, type Changes, type FileStatus, type GitInfo, type GitStatus } from "./api";
 import { Icon } from "./TitleBar";
 
 function ago(sec: number) {
@@ -27,7 +27,7 @@ export function FnList({ changes, reviewed, picked, groupOf, onPick, onReview }:
   if (!changes) return <div className="gl-note">分析中…</div>;
   const fs = changes.functions;
   if (!fs.length) return <div className="gl-note">没有函数级的改动（只改了注释、空白或非 C/C++ 文件）</div>;
-  const done = fs.filter((c) => reviewed[c.id] === c.hash).length;
+  const done = fs.filter((c) => reviewed[c.id] === reviewToken(c)).length;
   const groups = new Map<string, ChangedFn[]>();
   for (const c of fs) (groups.get(groupOf(c)) ?? groups.set(groupOf(c), []).get(groupOf(c))!).push(c);
   return (
@@ -42,7 +42,7 @@ export function FnList({ changes, reviewed, picked, groupOf, onPick, onReview }:
         <div key={g}>
           <div className="gp-g">{g}</div>
           {cs.map((c) => {
-            const ok = reviewed[c.id] === c.hash;
+            const ok = reviewed[c.id] === reviewToken(c);
             return (
               <div key={c.id + c.kind} className={`gp-f ${picked === c.id ? "on" : ""} ${ok ? "ok" : ""}`} onClick={(e) => (e.stopPropagation(), onPick(c))} title={c.id}>
                 <span className={`chg k-${c.kind}`}>{KIND[c.kind]}</span>

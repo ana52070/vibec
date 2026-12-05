@@ -221,6 +221,15 @@ function vibecWeb(): Plugin {
               } catch (e) { res.statusCode = 400; res.end(String(e)); }
             });
           }
+        } else if (url.pathname === "/__vibec/review-info" || url.pathname === "/__vibec/review-mark") {
+          const mark = url.pathname.endsWith("mark");
+          if (mark && req.method !== "POST") { res.statusCode = 405; return res.end("需要 POST"); }
+          if (mark && req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end("禁止跨站审阅操作"); }
+          execFile(exe, ["-C", root, "review", mark ? "--mark" : "--info", "--json"], { maxBuffer: 64 << 20 }, (err, out, errOut) => {
+            res.statusCode = err ? 500 : 200;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.end(err ? errOut || String(err) : out);
+          });
         } else if (url.pathname === "/__vibec/git-info" || url.pathname === "/__vibec/git-changes") {
           const q = (k: string) => url.searchParams.get(k);
           const args = url.pathname.endsWith("info") ? ["git-info", ...(q("ref") ? ["--ref", q("ref")!] : []), ...(q("author") ? ["--author", q("author")!] : [])] : ["changes", url.searchParams.get("target") ?? "worktree", "--json"];

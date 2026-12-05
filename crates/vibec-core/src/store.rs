@@ -61,6 +61,9 @@ pub struct Annotation {
     /// 需要用户确认时提供的选项
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    /// 本轮改动意图、人工确认点和验证方法
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review: Vec<String>,
     /// unix 秒
     #[serde(default)]
     pub updated: u64,

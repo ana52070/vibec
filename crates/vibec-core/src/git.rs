@@ -35,6 +35,59 @@ fn git_s(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git(root, args)?).trim().to_string())
 }
 
+const REVIEW_BASE: &str = "refs/vibec/review-base";
+
+#[derive(Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewInfo {
+    pub sha: Option<String>,
+    pub time: Option<i64>,
+}
+
+/// 使用独立索引收集工作区，保留真实索引、HEAD 和分支。
+/// 索引文件常驻在 .git 里复用 stat 缓存，避免每次都重新哈希整个工作区。
+fn review_snapshot(root: &Path) -> Result<String> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let top = git_s(root, &["rev-parse", "--show-toplevel"])?;
+    let top = Path::new(&top);
+    let git_dir = git_s(top, &["rev-parse", "--absolute-git-dir"])?;
+    let index = Path::new(&git_dir).join("vibec-review-index");
+    let run = |args: &[&str]| -> Result<String> {
+        let out = git_command(top, args).env("GIT_INDEX_FILE", &index)
+            .env("GIT_AUTHOR_NAME", "vibec").env("GIT_AUTHOR_EMAIL", "review@vibec.local")
+            .env("GIT_COMMITTER_NAME", "vibec").env("GIT_COMMITTER_EMAIL", "review@vibec.local").output()?;
+        if !out.status.success() { bail!("审阅快照失败：{}", String::from_utf8_lossy(&out.stderr).trim()); }
+        Ok(String::from_utf8(out.stdout)?.trim().to_string())
+    };
+    // 首次：从 HEAD 读取以保留已跟踪但已被 ignore 的文件；无 HEAD 时从空索引开始。之后 add -A 增量同步。
+    if !index.exists() {
+        if git(top, &["rev-parse", "--verify", "HEAD"]).is_ok() { run(&["read-tree", "HEAD"])?; }
+        else { run(&["read-tree", "--empty"])?; }
+    }
+    if let Err(e) = run(&["add", "-A", "--", "."]) {
+        // 索引损坏等情况：删掉重来一次
+        let _ = std::fs::remove_file(&index);
+        if git(top, &["rev-parse", "--verify", "HEAD"]).is_ok() { run(&["read-tree", "HEAD"])?; } else { run(&["read-tree", "--empty"])?; }
+        run(&["add", "-A", "--", "."]).map_err(|_| e)?;
+    }
+    let tree = run(&["write-tree"])?;
+    run(&["commit-tree", &tree, "-m", "vibec 审阅快照"])
+}
+
+pub fn review_info(root: &Path) -> Result<ReviewInfo> {
+    git(root, &["rev-parse", "--is-inside-work-tree"])?;
+    let sha = git_s(root, &["rev-parse", "--verify", "--quiet", REVIEW_BASE]).ok();
+    let time = sha.as_ref().map(|sha| git_s(root, &["show", "-s", "--format=%ct", sha])).transpose()?.and_then(|t| t.parse().ok());
+    Ok(ReviewInfo { sha, time })
+}
+
+pub fn review_mark(root: &Path) -> Result<ReviewInfo> {
+    let sha = review_snapshot(root)?;
+    git(root, &["update-ref", REVIEW_BASE, &sha])?;
+    review_info(root)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileStatus {
@@ -320,6 +373,10 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
     }
     let has_head = git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
     let (from, to, label): (String, Option<String>, String) = match target {
+        "review" => {
+            let from = review_info(root)?.sha.unwrap_or_else(|| if has_head { "HEAD".into() } else { EMPTY_TREE.into() });
+            (from, Some(review_snapshot(root)?), "上次审阅以来的改动".into())
+        }
         "worktree" => (if has_head { "HEAD".into() } else { EMPTY_TREE.into() }, None, "未提交的改动".into()),
         "branch" => {
             let Some(base) = &gi.base else { bail!("当前就在主线分支上，没有“本分支”可比") };
@@ -343,14 +400,16 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
     let mut files: Vec<(char, String)> = parts.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0].chars().next().unwrap_or('M'), c[1].clone())).collect();
     if to.is_none() {
         // 工作区里还没被 git 跟踪的新文件
-        let un = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+        let un = git(root, &["ls-files", "--full-name", "--others", "--exclude-standard", "-z"])?;
         for f in un.split(|&b| b == 0).filter(|s| !s.is_empty()) {
             files.push(('A', String::from_utf8_lossy(f).to_string()));
         }
     }
+    let prefix = git_s(root, &["rev-parse", "--show-prefix"])?;
+    files = files.into_iter().filter_map(|(st, f)| f.strip_prefix(&prefix).map(|rel| (st, rel.to_string()))).collect();
     files.retain(|(_, f)| wanted(f, cfg));
 
-    let show = |rev: &str, path: &str| -> String { git(root, &["show", &format!("{rev}:{path}")]).map(|b| crate::text::decode(&b).0).unwrap_or_default() };
+    let show = |rev: &str, path: &str| -> String { git(root, &["show", &format!("{rev}:{prefix}{path}")]).map(|b| crate::text::decode(&b).0).unwrap_or_default() };
     let scope = crate::scope::detect(root, cfg);
     let mut out = vec![];
     for (st, path) in &files {
