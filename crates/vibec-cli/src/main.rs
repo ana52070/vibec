@@ -19,6 +19,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// 文件暂存状态
+    GitStatus {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 暂存工程内相对路径
+    Stage { #[arg(required = true, num_args = 1..)] paths: Vec<String> },
+    /// 取消暂存工程内相对路径
+    Unstage { #[arg(required = true, num_args = 1..)] paths: Vec<String> },
+    /// 手动提交暂存区
+    Commit { #[arg(short = 'm', long)] message: String },
     /// 读取源码，可指定编码重新打开
     ReadFile {
         rel: String,
@@ -256,9 +267,20 @@ fn run() -> Result<()> {
                 }
             }
         }
+        Cmd::GitStatus { json } => {
+            let s = vibec_core::git::status(&cli.dir)?;
+            if json { println!("{}", serde_json::to_string(&s)?); }
+            else {
+                for (label, files) in [("暂存", s.staged), ("更改", s.unstaged)] {
+                    for f in files { println!("{label} {} {}", f.status, f.path); }
+                }
+            }
+        }
+        Cmd::Stage { paths } => vibec_core::git::stage(&cli.dir, &paths)?,
+        Cmd::Unstage { paths } => vibec_core::git::unstage(&cli.dir, &paths)?,
+        Cmd::Commit { message } => println!("{}", vibec_core::git::commit(&cli.dir, &message)?),
         Cmd::GitInfo { log_ref, author } => {
-            let p = Project::open(&cli.dir)?;
-            println!("{}", serde_json::to_string_pretty(&vibec_core::git::info(&p.root, log_ref.as_deref(), author.as_deref()))?);
+            println!("{}", serde_json::to_string_pretty(&vibec_core::git::info(&cli.dir, log_ref.as_deref(), author.as_deref()))?);
         }
         Cmd::Show { id, no_code } => {
             let p = Project::open(&cli.dir)?;

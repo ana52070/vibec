@@ -177,6 +177,36 @@ function vibecWeb(): Plugin {
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
           });
+        } else if (["/__vibec/git-status", "/__vibec/git-stage", "/__vibec/git-unstage", "/__vibec/git-commit"].includes(url.pathname)) {
+          const op = url.pathname.slice("/__vibec/git-".length);
+          const runGit = (args: string[]) => execFile(exe, ["-C", root, ...args], { maxBuffer: 64 << 20, windowsHide: true }, (err, out, errOut) => {
+            res.statusCode = err ? 400 : 200;
+            res.setHeader("content-type", "application/json; charset=utf-8");
+            res.end(err ? errOut || String(err) : op === "status" ? out : JSON.stringify(op === "commit" ? out.trim() : null));
+          });
+          if (op === "status") {
+            if (req.method !== "GET") { res.statusCode = 405; return res.end("需要 GET"); }
+            runGit(["git-status", "--json"]);
+          } else {
+            if (req.method !== "POST") { res.statusCode = 405; return res.end("需要 POST"); }
+            if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end("禁止跨站 Git 操作"); }
+            if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") { res.statusCode = 415; return res.end("需要 application/json"); }
+            let body = "";
+            req.setEncoding("utf8");
+            req.on("data", c => { body += c; });
+            req.on("end", () => {
+              try {
+                const data = JSON.parse(body);
+                if (op === "commit") {
+                  if (typeof data.message !== "string") throw new Error("提交说明无效");
+                  runGit(["commit", `--message=${data.message}`]);
+                } else {
+                  if (!Array.isArray(data.paths) || !data.paths.length || data.paths.some((p: unknown) => typeof p !== "string")) throw new Error("文件路径无效");
+                  runGit([op, "--", ...data.paths]);
+                }
+              } catch (e) { res.statusCode = 400; res.end(String(e)); }
+            });
+          }
         } else if (url.pathname === "/__vibec/git-info" || url.pathname === "/__vibec/git-changes") {
           const q = (k: string) => url.searchParams.get(k);
           const args = url.pathname.endsWith("info") ? ["git-info", ...(q("ref") ? ["--ref", q("ref")!] : []), ...(q("author") ? ["--author", q("author")!] : [])] : ["changes", url.searchParams.get("target") ?? "worktree", "--json"];

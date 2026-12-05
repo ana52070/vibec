@@ -130,6 +130,8 @@ export interface GitInfo {
   authors: string[];
   ahead: number;
 }
+export interface FileStatus { path: string; status: string; originalPath: string | null }
+export interface GitStatus { staged: FileStatus[]; unstaged: FileStatus[] }
 export type ChangeKind = "added" | "modified" | "deleted";
 export interface ChangedFn {
   id: string;
@@ -184,12 +186,22 @@ const getJson = async (u: string) => {
   return r.json();
 };
 
+const gitPost = async <T,>(op: string, data: object): Promise<T> => {
+  const r = await fetch(`/__vibec/git-${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+};
+
 /** 浏览器预览模式（仅 vite dev）：通过中间件调用 CLI，见 vite.config.ts */
 const fsRequest = async (op: string, data: object): Promise<void> => {
   const r = await fetch(`/__vibec/fs-${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   if (!r.ok) throw new Error(await r.text());
 };
 const web = {
+  gitStatus: (): Promise<GitStatus> => getJson("/__vibec/git-status"),
+  gitStage: (paths: string[]) => gitPost<void>("stage", { paths }),
+  gitUnstage: (paths: string[]) => gitPost<void>("unstage", { paths }),
+  gitCommit: (message: string) => gitPost<string>("commit", { message }),
   saveAnswers: async (answers: Record<string, Answer>) => {
     const r = await fetch("/__vibec/answers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) });
     if (!r.ok) throw new Error(await r.text());
@@ -255,6 +267,10 @@ const web = {
 
 export const api = inTauri
   ? {
+      gitStatus: () => invoke<GitStatus>("git_status"),
+      gitStage: (paths: string[]) => invoke<void>("git_stage", { paths }),
+      gitUnstage: (paths: string[]) => invoke<void>("git_unstage", { paths }),
+      gitCommit: (message: string) => invoke<string>("git_commit", { message }),
       saveAnswers: (answers: Record<string, Answer>) => invoke<void>("save_answers", { answers }),
       listDirs: () => invoke<string[]>("list_dirs"),
       createFile: (rel: string) => invoke<void>("create_file", { rel }),
