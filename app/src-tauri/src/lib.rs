@@ -220,6 +220,7 @@ async fn open_project_window(app: AppHandle, path: String) -> R<()> {
     let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let url = format!("index.html?root={}", pct(&root.to_string_lossy()));
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .disable_drag_drop_handler()
         .title(format!("{name} — vibec"))
         .inner_size(1600.0, 960.0)
         .min_inner_size(1000.0, 600.0)
@@ -238,6 +239,7 @@ fn show_launcher(app: &AppHandle) -> R<()> {
         return w.set_focus().map_err(err);
     }
     WebviewWindowBuilder::new(app, LAUNCHER, WebviewUrl::App("index.html?launcher=1".into()))
+        .disable_drag_drop_handler()
         .title("vibec")
         .inner_size(860.0, 540.0)
         .resizable(false)
