@@ -131,7 +131,7 @@ const nodeTypes = { card: CardNode, sticky: StickyNode };
 
 // ---------- 边：只走横竖 ----------
 
-type OData = { kind: LEdge["kind"]; label?: string; count?: number; title?: string; boot?: boolean; lane?: number; active?: boolean; faded?: boolean; boxes?: RouteBox[]; channel?: number; sourceSide?: number; targetSide?: number; labelAt?: Point; dragging?: boolean };
+type OData = { kind: LEdge["kind"]; label?: string; count?: number; title?: string; boot?: boolean; lane?: number; active?: boolean; faded?: boolean; boxes?: RouteBox[]; channel?: number; sourceSide?: number; targetSide?: number; labelAt?: Point; dragging?: boolean; bus?: number };
 
 const COLOR = { tree: "#3f3b35", spawn: "#047857", flow: "#b91c1c" };
 
@@ -152,6 +152,12 @@ function OrthoEdge(p: EdgeProps<Edge<OData>>) {
     path = roundedPath([{ x: sx, y: sy }, { x: sx, y: my }, { x: tx, y: my }, { x: tx, y: ty }]);
     lx = (sx + tx) / 2;
     ly = my;
+  } else if (d.bus !== undefined) {
+    // 开线程线：中间隔着别的卡片时，从卡片上方的总线绕过去（多条线共用同一段总线）
+    const ax = sx + 14, bx = tx - 16;
+    path = roundedPath([{ x: sx, y: sy }, { x: ax, y: sy }, { x: ax, y: d.bus }, { x: bx, y: d.bus }, { x: bx, y: ty }, { x: tx, y: ty }]);
+    lx = (bx + tx) / 2 - 30;
+    ly = d.bus - 10;
   } else if (Math.abs(sy - ty) < 4) {
     path = `M${sx},${sy} H${tx}`;
     lx = (sx + tx) / 2;
@@ -428,12 +434,18 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
           if (point) { labelAt = point; labels.push({ x: point.x - 66, y: point.y - 11, width: 132, height: 22 }); }
         }
       }
+      let bus: number | undefined;
+      if (e.kind === "spawn" && !e.boot && sr && tr && !hidden) {
+        const sx = sr.x + sr.width, tx = tr.x, y0 = Math.min(sr.y + sr.height / 2, tr.y + tr.height / 2), y1 = Math.max(sr.y + sr.height / 2, tr.y + tr.height / 2);
+        const blocked = [...rects].some(([id, b]) => id !== e.from && id !== e.to && b.x < Math.max(sx, tx) && b.x + b.width > Math.min(sx, tx) && b.y - 4 < y1 && b.y + b.height + 4 > y0);
+        if (blocked || tx < sx) bus = Math.min(...boxes.filter(b => b.x + b.width > Math.min(sr.x, tr.x) && b.x < Math.max(sr.x + sr.width, tr.x + tr.width) && b.y < Math.max(sr.y, tr.y) + 60).map(b => b.y), sr.y - 50, tr.y - 50) - 14;
+      }
       const [sh, th] = e.kind === "tree" ? ["bl", "l"] : e.boot ? ["b", "t"] : e.kind === "flow" ? [sourceSide > 0 ? "r" : "sl", targetSide > 0 ? "tr" : "l"] : ["r", "l"];
       const title = e.kind === "flow" ? members.map((m, i) => `${i + 1}. ${shortName(ix.byId.get(m.from)!)} → ${shortName(ix.byId.get(m.to)!)}：${m.title || m.label || "数据流"}`).join("\n") : e.title;
       return {
         id: group.id, source: e.from, target: e.to, sourceHandle: sh, targetHandle: th, type: "ortho",
         markerEnd: { type: MarkerType.ArrowClosed, color: COLOR[e.kind], width: 14, height: 14 },
-        data: { kind: e.kind, label: e.kind === "flow" ? labelAt ? members[0].label || "数据流" : undefined : group.label, count: members.length, title, boot: e.boot, lane, active, faded: selection.size > 0 && !active, boxes, channel, sourceSide, targetSide, labelAt, dragging },
+        data: { kind: e.kind, label: e.kind === "flow" ? labelAt ? members[0].label || "数据流" : undefined : group.label, count: members.length, title, boot: e.boot, lane, active, faded: selection.size > 0 && !active, boxes, channel, sourceSide, targetSide, labelAt, dragging, bus },
         zIndex: e.kind === "tree" ? 0 : 1, hidden,
       };
     });
