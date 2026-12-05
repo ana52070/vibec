@@ -28,6 +28,59 @@ function vibecWeb(): Plugin {
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
           });
+        } else if (url.pathname.startsWith("/__vibec/fs-")) {
+          if (req.method !== "POST") { res.statusCode = 405; return res.end("需要 POST"); }
+          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end("禁止跨站文件操作"); }
+          if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") { res.statusCode = 415; return res.end("需要 application/json"); }
+          const checked = (rel: unknown, creating = false, allowRoot = false) => {
+            if (typeof rel !== "string") throw new Error("参数无效");
+            const base = fs.realpathSync(root);
+            if (allowRoot && rel === "") return base;
+            const parts = rel.split("/");
+            if (!rel || path.isAbsolute(rel) || rel.includes("\\") || parts.some(s => !s || s === "." || s === ".." || /[<>:\"|?*\x00-\x1f]/.test(s) || /[ .]$/.test(s) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(s) || /^(\.git|\.vibec)$/i.test(s))) throw new Error("路径或名称无效，禁止操作 .git 和 .vibec");
+            const target = path.join(base, rel);
+            if (creating && fs.existsSync(target)) throw new Error("目标已存在");
+            const actual = creating ? path.join(fs.realpathSync(path.dirname(target)), path.basename(target)) : fs.realpathSync(target);
+            const relative = path.relative(base, actual);
+            if (!relative || relative.split(path.sep).includes("..") || path.isAbsolute(relative) || relative.split(path.sep).some(s => /^(\.git|\.vibec)$/i.test(s))) throw new Error("路径越界或目标为内部目录");
+            let cursor = base;
+            for (const part of parts) {
+              cursor = path.join(cursor, part);
+              if (fs.existsSync(cursor) && fs.lstatSync(cursor).isSymbolicLink()) throw new Error("不允许操作符号链接");
+            }
+            return actual;
+          };
+          let body = "";
+          req.on("data", c => { body += c; });
+          req.on("end", async () => {
+            try {
+              const data = JSON.parse(body);
+              const op = url.pathname.slice("/__vibec/fs-".length);
+              if (op === "create-file") await fs.promises.writeFile(checked(data.rel, true), "", { flag: "wx" });
+              else if (op === "create-dir") await fs.promises.mkdir(checked(data.rel, true));
+              else if (op === "rename") await fs.promises.rename(checked(data.from), checked(data.to, true));
+              else if (op === "delete") {
+                const target = checked(data.rel);
+                // 预览也进入系统回收站；参数经环境变量传递，避免命令插值。
+                const script = "Add-Type -AssemblyName Microsoft.VisualBasic; $p=$env:VIBEC_TRASH_PATH; if(Test-Path -LiteralPath $p -PathType Container){[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p,'OnlyErrorDialogs','SendToRecycleBin')}else{[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,'OnlyErrorDialogs','SendToRecycleBin')}";
+                await new Promise<void>((resolve, reject) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, env: { ...process.env, VIBEC_TRASH_PATH: target } }, error => error ? reject(error) : resolve()));
+              } else if (op === "reveal") checked(data.rel, false, true);
+              else throw new Error("未知文件操作");
+              res.setHeader("content-type", "application/json; charset=utf-8"); res.end("null");
+            } catch (error) { res.statusCode = 400; res.end(String(error)); }
+          });
+        } else if (url.pathname === "/__vibec/dirs") {
+          const dirs: string[] = [];
+          const visit = (dir: string, rel: string) => {
+            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (dirs.length >= 20000) return;
+              if ([".git", ".vibec", "node_modules", "target"].includes(e.name.toLowerCase()) || e.isSymbolicLink() || !e.isDirectory()) continue;
+              const child = rel ? `${rel}/${e.name}` : e.name;
+              dirs.push(child + "/"); try { visit(path.join(dir, e.name), child); } catch { /* 子目录不可读时保留可见项 */ }
+            }
+          };
+          try { visit(root, ""); res.setHeader("content-type", "application/json; charset=utf-8"); res.end(JSON.stringify(dirs.sort())); }
+          catch (error) { res.statusCode = 400; res.end(String(error)); }
         } else if (url.pathname === "/__vibec/files") {
           // 与桌面端一致：全部文件类型、跳过内部目录、不跟随符号链接、最多两万项。
           const walk = async () => {

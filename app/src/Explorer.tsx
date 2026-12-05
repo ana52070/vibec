@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, shortName, type Fn, type ProjectView } from "./api";
 import { buildTree, fileCounts, visibleRows } from "./ExplorerTree";
+import ContextMenu, { type MenuItem, type MenuState } from "./ContextMenu";
 
 export interface ExplorerProps {
   project: ProjectView;
@@ -9,6 +10,12 @@ export interface ExplorerProps {
   selectedFn: string | null;
   onOpenFile: (rel: string, line?: number) => void;
   onOpenFn: (id: string) => void;
+  onLocate: (id: string) => void;
+  onRenamed: (from: string, to: string) => void;
+  onBeforeRename: (rel: string) => void;
+  onBeforeDelete: (rel: string) => void;
+  onDeleted: (rel: string) => void;
+  onRefresh: () => void;
 }
 
 function savedStrings(key: string): string[] {
@@ -28,11 +35,21 @@ function FileIcon({ name }: { name: string }) {
   return <span className={`ex-file-icon ex-icon-${kind}`} aria-hidden="true">{{ c: "C", h: "H", cpp: "C+", cc: "C+", cxx: "C+", hpp: "H+", hh: "H+", hxx: "H+" }[kind] ?? (ext.slice(0, 2) || "·")}</span>;
 }
 
-export default function Explorer({ project, version, currentFile, selectedFn, onOpenFile, onOpenFn }: ExplorerProps) {
+export default function Explorer({ project, version, currentFile, selectedFn, onOpenFile, onOpenFn, onLocate, onRenamed, onBeforeRename, onBeforeDelete, onDeleted, onRefresh }: ExplorerProps) {
   const expandedKey = `vibec.explorer.expanded:${project.root}`;
   const [expanded, setExpanded] = useState(() => new Set(savedStrings(expandedKey)));
   const [closed, setClosed] = useState(() => new Set(savedStrings("vibec.explorer.closed")));
   const [files, setFiles] = useState<string[]>([]);
+  const [dirs, setDirs] = useState<string[]>([]);
+  const [selection, setSelection] = useState<{ path: string; directory: boolean } | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [edit, setEdit] = useState<{ kind: "file" | "dir" | "rename"; parent: string; path: string; value: string; error?: string } | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const editLock = useRef(false);
+  const treeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (edit) { input.current?.focus(); input.current?.select(); } }, [edit?.path, edit?.kind]);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -43,8 +60,8 @@ export default function Explorer({ project, version, currentFile, selectedFn, on
     let alive = true;
     setLoading(true);
     setError(null);
-    Promise.all([api.listFiles(), api.excludedDirs()]).then(([paths, dirs]) => {
-      if (alive) { setFiles(paths); setExcluded(dirs); }
+    Promise.all([api.listFiles(), api.excludedDirs(), api.listDirs()]).then(([paths, excluded, directories]) => {
+      if (alive) { setFiles(paths); setExcluded(excluded); setDirs(directories); }
     }, (e) => { if (alive) setError(String(e)); }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [project.root, version, retry]);
@@ -62,7 +79,7 @@ export default function Explorer({ project, version, currentFile, selectedFn, on
     });
   }, [currentFile]);
 
-  const tree = useMemo(() => buildTree(files), [files]);
+  const tree = useMemo(() => buildTree([...dirs, ...files, ...(edit && edit.kind !== "rename" ? [edit.path + (edit.kind === "dir" ? "/" : "")] : [])]), [files, dirs, edit?.path, edit?.kind]);
   const rows = useMemo(() => visibleRows(tree, expanded, query), [tree, expanded, query]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => activeRow.current?.scrollIntoView({ block: "nearest" }));
@@ -75,13 +92,70 @@ export default function Explorer({ project, version, currentFile, selectedFn, on
     return project.threadMap.roots.map((id) => byId.get(id)).filter((f): f is Fn => !!f);
   }, [project.functions, project.threadMap.roots]);
   const toggle = (set: Set<string>, id: string) => { const next = new Set(set); if (next.has(id)) next.delete(id); else next.add(id); return next; };
+  const begin = (kind: "file" | "dir" | "rename", path: string, directory = false) => {
+    const parent = kind === "rename" || !directory ? path.split("/").slice(0, -1).join("/") : path;
+    setQuery(""); setClosed(old => { const next = new Set(old); next.delete("files"); return next; });
+    setExpanded(old => {
+      const next = new Set(old), parts = parent.split("/");
+      for (let i = 1; i <= parts.length; i++) next.add(parts.slice(0, i).join("/"));
+      return next;
+    });
+    editLock.current = false;
+    setEdit({ kind, parent, path: kind === "rename" ? path : `${parent ? parent + "/" : ""}__vibec_new__`, value: kind === "rename" ? path.split("/").pop()! : "" });
+  };
+  const commitEdit = async () => {
+    if (!edit || editLock.current) return;
+    if (!edit.value) { setEdit(null); return; }
+    const value = edit.value;
+    const target = (edit.parent ? edit.parent + "/" : "") + value;
+    const invalid = /[<>:\"/\\|?*\x00-\x1f]/.test(value) || /[ .]$/.test(value) || /^(\.{1,2}|\.git|\.vibec)$/i.test(value) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(value);
+    const duplicate = [...files, ...dirs.map(d => d.slice(0, -1))].some(p => p.toLowerCase() === target.toLowerCase() && !(edit.kind === "rename" && p === edit.path));
+    if (invalid || duplicate) { setEdit({ ...edit, error: duplicate ? "目标已存在" : "名称无效" }); input.current?.focus(); return; }
+    if (edit.kind === "rename" && target === edit.path) { setEdit(null); return; }
+    editLock.current = true; setWorking(true);
+    try {
+      if (edit.kind === "rename") { onBeforeRename(edit.path); await api.renamePath(edit.path, target); }
+      else if (edit.kind === "dir") await api.createDir(target);
+      else await api.createFile(target);
+      setEdit(null); setRetry(v => v + 1);
+      setSelection({ path: target, directory: edit.kind === "dir" || (edit.kind === "rename" && !!selection?.directory) });
+      if (edit.kind === "rename") onRenamed(edit.path, target);
+      else { onRefresh(); if (edit.kind === "file") onOpenFile(target); }
+      treeRef.current?.focus();
+    } catch (e) { setEdit({ ...edit, error: String(e) }); editLock.current = false; requestAnimationFrame(() => input.current?.focus()); }
+    finally { setWorking(false); }
+  };
+  const run = (task: Promise<unknown>) => task.catch(e => setError(String(e)));
+  const showMenu = (e: React.MouseEvent, target: { path: string; directory: boolean } | null) => {
+    e.preventDefault(); e.stopPropagation(); setSelection(target); treeRef.current?.focus();
+    const path = target?.path ?? "";
+    const create: MenuItem[] = [
+      { label: "新建文件…", onClick: () => begin("file", path, target?.directory ?? true) },
+      { label: "新建文件夹…", onClick: () => begin("dir", path, target?.directory ?? true) },
+    ];
+    const first = project.functions.filter(f => f.file === path).sort((a, b) => a.line - b.line)[0];
+    const items: MenuItem[] = target && !target.directory ? [
+      { label: "打开", onClick: () => onOpenFile(path) },
+      { label: "在画布中定位", disabled: !first, onClick: () => first && onLocate(first.id) }, "-", ...create,
+    ] : [...create];
+    items.push("-");
+    if (target) items.push(
+      { label: "复制路径", onClick: () => { void run(navigator.clipboard.writeText(project.root.replace(/[\\/]$/, "") + (project.root.includes("\\") ? "\\" + path.replaceAll("/", "\\") : "/" + path))); } },
+      { label: "复制相对路径", onClick: () => { void run(navigator.clipboard.writeText(path)); } },
+    );
+    items.push({ label: "在文件资源管理器中显示", onClick: () => { void run(api.revealPath(path)); } });
+    if (target) items.push("-", { label: "重命名…", hint: "F2", onClick: () => begin("rename", path, target.directory) }, { label: "删除", hint: "Delete", danger: true, onClick: () => setDeleting(path) });
+    if (!target || target.directory) { if (target) items.push("-"); items.push({ label: "折叠全部", onClick: () => { setQuery(""); setExpanded(new Set()); } }); }
+    if (!target) items.push({ label: "刷新", onClick: () => { setRetry(v => v + 1); onRefresh(); } });
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
   const section = (id: string, title: string, count: number, content: ReactNode) => (
     <section className={`ex-section ex-${id}`}>
       <button className="ex-heading" aria-expanded={!closed.has(id)} aria-controls={`ex-${id}-content`} onClick={() => setClosed((old) => toggle(old, id))}>
         <span className={`ex-chevron ${closed.has(id) ? "" : "ex-open"}`} aria-hidden="true">›</span>
         <span>{title}</span><span className="ex-section-count">{count}</span>
       </button>
-      {!closed.has(id) && <div id={`ex-${id}-content`} className="ex-content">{content}</div>}
+      {!closed.has(id) && <div id={`ex-${id}-content`} className="ex-content" onContextMenu={id === "files" ? e => showMenu(e, null) : undefined}>{content}</div>}
     </section>
   );
   const fnRow = (fn: Fn, thread = false) => (
@@ -97,16 +171,26 @@ export default function Explorer({ project, version, currentFile, selectedFn, on
     {section("files", "资源管理器", files.length, <>
       {loading && <div className="ex-empty" role="status">正在读取文件列表…</div>}
       {error && <div className="ex-error" role="alert">{error}<button onClick={() => setRetry((v) => v + 1)}>重试</button></div>}
-      <div role="tree" aria-label="工程文件">
+      <div ref={treeRef} className="exm-tree" role="tree" aria-label="工程文件" tabIndex={0} onContextMenu={e => showMenu(e, null)} onKeyDown={e => {
+        if ((e.target as HTMLElement).tagName === "INPUT" || !selection || edit || deleting) return;
+        if (e.key === "F2") { e.preventDefault(); begin("rename", selection.path, selection.directory); }
+        if (e.key === "Delete") { e.preventDefault(); setDeleting(selection.path); }
+      }}>
         {rows.map(({ node, depth }) => {
           const directory = !!node.children;
           const open = directory && (!!query.trim() || expanded.has(node.path));
           const dim = node.path.split("/").slice(0, directory ? undefined : -1).some((part) => excluded.includes(part));
           const count = /\.(c|h|cpp|hpp|cc|cxx|hh|hxx)$/i.test(node.name) ? counts.get(node.path) : undefined;
+          if (edit?.path === node.path) return <div key={node.path} className="exm-edit" style={{ paddingLeft: 24 + depth * 14 }}>
+            <input ref={input} aria-label={edit.kind === "rename" ? "重命名" : "新建名称"} value={edit.value} disabled={working} aria-invalid={!!edit.error} onChange={e => setEdit({ ...edit, value: e.target.value, error: undefined })}
+              onBlur={() => { void commitEdit(); }} onKeyDown={e => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); void commitEdit(); } if (e.key === "Escape") { e.preventDefault(); editLock.current = true; setEdit(null); treeRef.current?.focus(); } }} />
+            {edit.error && <div role="alert" className="exm-validation">{edit.error}</div>}
+          </div>;
           return <button key={node.path} ref={node.path === currentFile ? activeRow : undefined} role="treeitem" aria-level={depth + 1}
-            aria-expanded={directory ? open : undefined} aria-selected={node.path === currentFile}
-            className={`ex-row ${dim ? "ex-excluded" : ""} ${node.path === currentFile ? "ex-selected" : ""}`}
-            style={{ paddingLeft: 10 + depth * 14 }} title={node.path} onClick={() => directory ? setExpanded((old) => toggle(old, node.path)) : onOpenFile(node.path)}>
+            aria-expanded={directory ? open : undefined} aria-selected={node.path === (selection?.path ?? currentFile)}
+            className={`ex-row ${dim ? "ex-excluded" : ""} ${node.path === (selection?.path ?? currentFile) ? "ex-selected" : ""}`}
+            onContextMenu={e => showMenu(e, { path: node.path, directory })}
+            style={{ paddingLeft: 10 + depth * 14 }} title={node.path} onClick={() => { setSelection({ path: node.path, directory }); directory ? setExpanded((old) => toggle(old, node.path)) : onOpenFile(node.path); }}>
             {directory ? <><span className={`ex-chevron ${open ? "ex-open" : ""}`} aria-hidden="true">›</span><span className="ex-folder" aria-hidden="true" /></> : <><span className="ex-indent" /><FileIcon name={node.name} /></>}
             <span className="ex-label">{node.name}</span>
             {!!count?.stale && <span className="ex-count ex-stale" title={`${count.stale} 个函数待重读`}><i />{count.stale}</span>}
@@ -119,5 +203,15 @@ export default function Explorer({ project, version, currentFile, selectedFn, on
     </>)}
     {section("outline", "大纲", outline.length, outline.length ? outline.map((f) => fnRow(f)) : <div className="ex-empty">{currentFile ? "当前文件没有函数" : "选择文件查看大纲"}</div>)}
     {section("threads", "线程", threads.length, threads.length ? threads.map((f) => fnRow(f, true)) : <div className="ex-empty">没有线程入口</div>)}
+    {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+    {deleting && <div className="exm-backdrop" onKeyDown={e => { if (e.key === "Escape" && !working) setDeleting(null); }}>
+      <div className="exm-dialog" role="alertdialog" aria-modal="true" aria-label="确认删除">
+        <strong>移到回收站？</strong><p>{deleting}</p><p>文件夹中的内容会一起移到回收站。</p>
+        <div><button autoFocus disabled={working} onClick={() => { setDeleting(null); treeRef.current?.focus(); }}>取消</button><button disabled={working} onClick={async () => {
+          setWorking(true); try { onBeforeDelete(deleting); await api.deletePath(deleting); onDeleted(deleting); setDeleting(null); setSelection(null); setRetry(v => v + 1); treeRef.current?.focus(); }
+          catch (e) { setError(String(e)); setDeleting(null); } finally { setWorking(false); }
+        }}>{working ? "正在删除…" : "移到回收站"}</button></div>
+      </div>
+    </div>}
   </aside>;
 }

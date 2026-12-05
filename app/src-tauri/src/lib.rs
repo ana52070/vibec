@@ -1,5 +1,5 @@
 //! Tauri 后端：启动器（最近工程 / 初始化工程 / 安装 CLI）+ 每个工程一个窗口。
-//! 只读原则：工程里只会写 .vibec/config.json（初始化时）和 .vibec/layout.json（布局、备注）。
+//! 工程配置、布局及资源管理器文件操作均通过对应命令写入。
 
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,8 @@ use vibec_core::{Project, ProjectView, store};
 mod files;
 
 const LAUNCHER: &str = "launcher";
+// 卡片、便签、审阅信息共用 layout.json，读改写必须串行。
+static LAYOUT_WRITE: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 async fn search_text(window: WebviewWindow, st: State<'_, AppState>, q: vibec_core::search::SearchQuery) -> R<vibec_core::search::SearchResult> {
@@ -362,6 +364,7 @@ async fn function_blocks(window: WebviewWindow, st: State<'_, AppState>, id: Str
 #[tauri::command]
 async fn save_layout(window: WebviewWindow, st: State<'_, AppState>, view: String, positions: BTreeMap<String, [f64; 2]>) -> R<()> {
     let root = root_of(&st, &window)?;
+    let _write = LAYOUT_WRITE.lock().map_err(err)?;
     let mut l = store::load_layout(&root).unwrap_or_default();
     if positions.is_empty() {
         l.views.remove(&view);
@@ -374,6 +377,7 @@ async fn save_layout(window: WebviewWindow, st: State<'_, AppState>, view: Strin
 #[tauri::command]
 async fn save_notes(window: WebviewWindow, st: State<'_, AppState>, notes: BTreeMap<String, String>, stickies: Vec<store::Sticky>) -> R<()> {
     let root = root_of(&st, &window)?;
+    let _write = LAYOUT_WRITE.lock().map_err(err)?;
     let mut l = store::load_layout(&root).unwrap_or_default();
     l.notes = notes.into_iter().filter(|(_, v)| !v.trim().is_empty()).collect();
     l.stickies = stickies;
@@ -398,6 +402,7 @@ async fn git_changes(window: WebviewWindow, st: State<'_, AppState>, target: Str
 #[tauri::command]
 async fn save_reviewed(window: WebviewWindow, st: State<'_, AppState>, reviewed: BTreeMap<String, String>) -> R<()> {
     let root = root_of(&st, &window)?;
+    let _write = LAYOUT_WRITE.lock().map_err(err)?;
     let mut l = store::load_layout(&root).unwrap_or_default();
     l.reviewed = reviewed;
     store::save_layout(&root, &l).map_err(err)
@@ -493,6 +498,12 @@ pub fn run() {
             read_file,
             files::list_files,
             files::excluded_dirs,
+            files::list_dirs,
+            files::create_file,
+            files::create_dir,
+            files::rename_path,
+            files::delete_path,
+            files::reveal_path,
             read_file_meta,
             write_file,
             file_line_changes,

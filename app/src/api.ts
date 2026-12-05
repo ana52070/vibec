@@ -173,7 +173,17 @@ const getJson = async (u: string) => {
 };
 
 /** 浏览器预览模式（仅 vite dev）：通过中间件调用 CLI，见 vite.config.ts */
+const fsRequest = async (op: string, data: object): Promise<void> => {
+  const r = await fetch(`/__vibec/fs-${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  if (!r.ok) throw new Error(await r.text());
+};
 const web = {
+  listDirs: (): Promise<string[]> => getJson("/__vibec/dirs"),
+  createFile: (rel: string) => fsRequest("create-file", { rel }),
+  createDir: (rel: string) => fsRequest("create-dir", { rel }),
+  renamePath: (from: string, to: string) => fsRequest("rename", { from, to }),
+  deletePath: (rel: string) => fsRequest("delete", { rel }),
+  revealPath: (rel: string) => fsRequest("reveal", { rel }),
   listFiles: (): Promise<string[]> => getJson("/__vibec/files"),
   excludedDirs: (): Promise<string[]> => getJson("/__vibec/excluded"),
   searchText: async (q: SearchQuery): Promise<SearchResult> => {
@@ -220,6 +230,12 @@ const web = {
 
 export const api = inTauri
   ? {
+      listDirs: () => invoke<string[]>("list_dirs"),
+      createFile: (rel: string) => invoke<void>("create_file", { rel }),
+      createDir: (rel: string) => invoke<void>("create_dir", { rel }),
+      renamePath: (from: string, to: string) => invoke<void>("rename_path", { from, to }),
+      deletePath: (rel: string) => invoke<void>("delete_path", { rel }),
+      revealPath: (rel: string) => invoke<void>("reveal_path", { rel }),
       listFiles: () => invoke<string[]>("list_files"),
       excludedDirs: () => invoke<string[]>("excluded_dirs"),
       searchText: (q: SearchQuery) => invoke<SearchResult>("search_text", { q }),

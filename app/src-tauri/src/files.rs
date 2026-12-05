@@ -3,6 +3,90 @@ use tauri::{State, WebviewWindow};
 
 use super::{AppState, R, root_of};
 
+fn protected(rel: &Path) -> bool {
+    rel.components().any(|c| [".git", ".vibec"].iter().any(|s| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(s)))
+}
+
+// 同时校验词法路径和真实路径，阻止链接到工程外或内部目录。
+fn checked(root: &Path, rel: &str, creating: bool) -> R<std::path::PathBuf> {
+    let base = root.canonicalize().map_err(super::err)?;
+    if rel.is_empty() || rel.contains('\\') || rel.split('/').any(|s| {
+        s.is_empty() || s == "." || s == ".." || s.ends_with([' ', '.']) || s.chars().any(|c| c.is_control() || "<>:\"|?*".contains(c)) || {
+            let stem = s.split('.').next().unwrap_or("").to_ascii_uppercase();
+            ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+        }
+    }) || Path::new(rel).is_absolute() || protected(Path::new(rel)) { return Err("路径或名称无效，禁止操作 .git 和 .vibec".into()); }
+    let target = base.join(rel);
+    let actual = if creating {
+        if target.try_exists().map_err(super::err)? { return Err("目标已存在".into()); }
+        target.parent().ok_or("路径无效")?.canonicalize().map_err(super::err)?.join(target.file_name().ok_or("名称无效")?)
+    } else { target.canonicalize().map_err(super::err)? };
+    let relative = actual.strip_prefix(&base).map_err(|_| "路径越界")?;
+    if relative.as_os_str().is_empty() || protected(relative) { return Err("路径越界或目标为内部目录".into()); }
+    // 不允许通过目录链接间接删除、改名链接目标。
+    let mut part = base;
+    for component in Path::new(rel).components() {
+        part.push(component);
+        if std::fs::symlink_metadata(&part).is_ok_and(|m| m.file_type().is_symlink()) { return Err("不允许操作符号链接".into()); }
+    }
+    Ok(actual)
+}
+
+#[tauri::command]
+pub(super) async fn create_file(window: WebviewWindow, st: State<'_, AppState>, rel: String) -> R<()> {
+    let p = checked(&root_of(&st, &window)?, &rel, true)?;
+    std::fs::OpenOptions::new().write(true).create_new(true).open(p).map(|_| ()).map_err(super::err)
+}
+#[tauri::command]
+pub(super) async fn create_dir(window: WebviewWindow, st: State<'_, AppState>, rel: String) -> R<()> {
+    std::fs::create_dir(checked(&root_of(&st, &window)?, &rel, true)?).map_err(super::err)
+}
+#[tauri::command]
+pub(super) async fn rename_path(window: WebviewWindow, st: State<'_, AppState>, from: String, to: String) -> R<()> {
+    let root = root_of(&st, &window)?;
+    let source = checked(&root, &from, false)?;
+    let target = checked(&root, &to, true)?;
+    std::fs::rename(source, target).map_err(super::err)
+}
+#[tauri::command]
+pub(super) async fn delete_path(window: WebviewWindow, st: State<'_, AppState>, rel: String) -> R<()> {
+    let p = checked(&root_of(&st, &window)?, &rel, false)?;
+    tauri::async_runtime::spawn_blocking(move || trash::delete(p).map_err(super::err)).await.map_err(super::err)?
+}
+#[tauri::command]
+pub(super) async fn reveal_path(window: WebviewWindow, st: State<'_, AppState>, rel: String) -> R<()> {
+    let root = root_of(&st, &window)?;
+    let p = if rel.is_empty() { root.canonicalize().map_err(super::err)? } else { checked(&root, &rel, false)? };
+    #[cfg(windows)]
+    { let mut cmd = std::process::Command::new("explorer.exe");
+      if p.is_file() { cmd.arg(format!("/select,{}", p.display())); } else { cmd.arg(p); }
+      cmd.spawn().map_err(super::err)?;
+    }
+    #[cfg(not(windows))]
+    { std::process::Command::new("xdg-open").arg(if p.is_dir() { p.as_path() } else { p.parent().unwrap() }).spawn().map_err(super::err)?; }
+    Ok(())
+}
+
+#[tauri::command]
+pub(super) async fn list_dirs(window: WebviewWindow, st: State<'_, AppState>) -> R<Vec<String>> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        fn visit(base: &Path, dir: &Path, out: &mut Vec<String>) -> R<()> {
+            for entry in std::fs::read_dir(dir).map_err(super::err)?.filter_map(Result::ok) {
+                if out.len() >= 20_000 { break; }
+                let p = entry.path();
+                if [".git", ".vibec", "node_modules", "target"].iter().any(|s| entry.file_name().to_string_lossy().eq_ignore_ascii_case(s)) { continue; }
+                if entry.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) {
+                    out.push(format!("{}/", p.strip_prefix(base).map_err(super::err)?.to_string_lossy().replace('\\', "/")));
+                    let _ = visit(base, &p, out);
+                }
+            }
+            Ok(())
+        }
+        let mut out = Vec::new(); visit(&root, &root, &mut out)?; out.sort(); Ok(out)
+    }).await.map_err(super::err)?
+}
+
 fn collect_files(root: &Path, limit: usize) -> R<Vec<String>> {
     fn visit(root: &Path, dir: &Path, files: &mut Vec<String>, limit: usize, top: bool) -> R<()> {
         let entries = match std::fs::read_dir(dir) {
@@ -48,6 +132,20 @@ pub(super) async fn excluded_dirs() -> Vec<String> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn rejects_unsafe_paths_and_existing_targets() {
+        let root = std::env::temp_dir().join(format!("vibec-paths-{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.c"), "内容").unwrap();
+        for rel in ["", "..", "../outside", ".git/config", ".vibec/layout.json", "src/../a", "src\\a", "CON", "LPT1.txt", "bad.", "bad ", "a:b", "/absolute"] {
+            assert!(checked(&root, rel, true).is_err(), "应拒绝：{rel}");
+        }
+        assert_eq!(checked(&root, "src/a.c", true).unwrap_err(), "目标已存在");
+        assert!(checked(&root, "src/b.c", true).unwrap().starts_with(root.canonicalize().unwrap()));
+        assert_eq!(fs::read_to_string(checked(&root, "src/a.c", false).unwrap()).unwrap(), "内容");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn lists_all_types_keeps_vendor_skips_internal_and_caps() {
