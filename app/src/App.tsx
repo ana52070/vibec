@@ -346,7 +346,8 @@ export default function App() {
   // ---------- 高亮 ----------
   const reviewChanges = cache.review;
   const unreviewed = reviewChanges?.functions.filter(c => reviewed[c.id] !== reviewToken(c)).length ?? 0;
-  const active = ((rail === "review" && rightOpen) || unreviewed > 0) ? "review" : hover ?? locked;
+  // 悬停提交优先预览；其次审阅面板；再次锁定的提交；都没有时有未审改动就显示审阅高亮
+  const active = hover ?? (rail === "review" && rightOpen ? "review" : locked ?? (unreviewed > 0 ? "review" : null));
   const changes = active ? cache[active] : undefined;
   const lanes = useMemo(() => (project && ix ? buildLanes(project, ix, new Set(), new Set()) : null), [project, ix]);
   const changedMap = useMemo(() => {

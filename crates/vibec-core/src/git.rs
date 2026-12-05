@@ -45,16 +45,14 @@ pub struct ReviewInfo {
 }
 
 /// 使用独立索引收集工作区，保留真实索引、HEAD 和分支。
+/// 索引文件常驻在 .git 里复用 stat 缓存，避免每次都重新哈希整个工作区。
 fn review_snapshot(root: &Path) -> Result<String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let top = git_s(root, &["rev-parse", "--show-toplevel"])?;
     let top = Path::new(&top);
     let git_dir = git_s(top, &["rev-parse", "--absolute-git-dir"])?;
-    let index = Path::new(&git_dir).join(format!("vibec-review-index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
-    let _cleanup = Cleanup(index.clone());
+    let index = Path::new(&git_dir).join("vibec-review-index");
     let run = |args: &[&str]| -> Result<String> {
         let out = git_command(top, args).env("GIT_INDEX_FILE", &index)
             .env("GIT_AUTHOR_NAME", "vibec").env("GIT_AUTHOR_EMAIL", "review@vibec.local")
@@ -62,10 +60,17 @@ fn review_snapshot(root: &Path) -> Result<String> {
         if !out.status.success() { bail!("审阅快照失败：{}", String::from_utf8_lossy(&out.stderr).trim()); }
         Ok(String::from_utf8(out.stdout)?.trim().to_string())
     };
-    // 从 HEAD 读取以保留已跟踪但已被 ignore 的文件；无 HEAD 时从空索引开始。
-    if git(top, &["rev-parse", "--verify", "HEAD"]).is_ok() { run(&["read-tree", "HEAD"])?; }
-    else { run(&["read-tree", "--empty"])?; }
-    run(&["add", "-A", "--", "."])?;
+    // 首次：从 HEAD 读取以保留已跟踪但已被 ignore 的文件；无 HEAD 时从空索引开始。之后 add -A 增量同步。
+    if !index.exists() {
+        if git(top, &["rev-parse", "--verify", "HEAD"]).is_ok() { run(&["read-tree", "HEAD"])?; }
+        else { run(&["read-tree", "--empty"])?; }
+    }
+    if let Err(e) = run(&["add", "-A", "--", "."]) {
+        // 索引损坏等情况：删掉重来一次
+        let _ = std::fs::remove_file(&index);
+        if git(top, &["rev-parse", "--verify", "HEAD"]).is_ok() { run(&["read-tree", "HEAD"])?; } else { run(&["read-tree", "--empty"])?; }
+        run(&["add", "-A", "--", "."]).map_err(|_| e)?;
+    }
     let tree = run(&["write-tree"])?;
     run(&["commit-tree", &tree, "-m", "vibec 审阅快照"])
 }
