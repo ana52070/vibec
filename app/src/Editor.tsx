@@ -4,8 +4,9 @@ import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter
 import { bracketMatching, indentOnInput } from "@codemirror/language";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { search, searchKeymap, openSearchPanel, gotoLine } from "@codemirror/search";
-import { api, inTauri, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
+import { api, inTauri, type Encoding, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
 import { resolveName, type Index } from "./graph";
+import ContextMenu, { type MenuState } from "./ContextMenu";
 import { cppExtensions } from "./codeTheme";
 
 export interface EditorProps {
@@ -92,7 +93,9 @@ export default function Editor(props: EditorProps) {
   const busy = useRef(false);
   const generation = useRef(0);
   const crlf = useRef(false);
-  const bom = useRef(false);
+  const reopenEncoding = useRef<Encoding | undefined>(undefined);
+  const [encoding, setEncoding] = useState<Encoding>("utf-8");
+  const [encodingMenu, setEncodingMenu] = useState<MenuState | null>(null);
   const mapped = useRef<{ fn: Fn; from: number; to: number }[]>([]);
   const writable = useRef(new Compartment());
   const undoHistory = useRef(new Compartment());
@@ -104,7 +107,7 @@ export default function Editor(props: EditorProps) {
   const [cursorFn, setCursorFn] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<{ list: Fn[]; x: number; y: number } | null>(null);
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const normalize = (text: string) => text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const normalize = (text: string) => text.replace(/\r\n/g, "\n");
   const markDirty = (value: boolean) => {
     dirty.current = value; setDirty(value); latest.current.onDirty(latest.current.rel, value);
   };
@@ -129,7 +132,7 @@ export default function Editor(props: EditorProps) {
   const applyDisk = (meta: FileMeta) => {
     const v = view.current;
     if (!v) return;
-    baseline.current = meta; crlf.current = meta.text.includes("\r\n"); bom.current = meta.text.startsWith("\uFEFF");
+    baseline.current = meta; crlf.current = meta.text.includes("\r\n"); setEncoding(meta.encoding);
     const tooLarge = new TextEncoder().encode(meta.text).length > 2 * 1024 * 1024;
     setLarge(tooLarge);
     const scrollTop = v.scrollDOM.scrollTop, scrollLeft = v.scrollDOM.scrollLeft;
@@ -140,25 +143,57 @@ export default function Editor(props: EditorProps) {
     diskConflict.current = null; setConflict(false); markDirty(false); syncAnnotations(v);
     if (!inTauri) window.dispatchEvent(new Event("vibec:editor-saved"));
   };
-  const save = async () => {
+  const save = async (saveEncoding?: Encoding) => {
     const v = view.current, meta = baseline.current;
-    if (!v || !meta || v.state.readOnly || busy.current || !dirty.current) return;
+    if (!v || !meta || v.state.readOnly || busy.current || (!dirty.current && !saveEncoding)) return;
     if (diskConflict.current) { setConflict(true); return; }
     busy.current = true; generation.current++;
     const text = v.state.doc.toString();
     try {
-      const content = (bom.current ? "\uFEFF" : "") + (crlf.current ? text.replace(/\n/g, "\r\n") : text);
-      const mtime = await api.writeFile(latest.current.rel, content, meta.mtime);
-      baseline.current = { text: content, mtime };
+      const content = crlf.current ? text.replace(/\n/g, "\r\n") : text;
+      const targetEncoding = saveEncoding ?? meta.encoding;
+      const mtime = await api.writeFile(latest.current.rel, content, meta.mtime, targetEncoding);
+      baseline.current = { text: content, mtime, encoding: targetEncoding };
+      setEncoding(targetEncoding); reopenEncoding.current = undefined;
       markDirty(v.state.doc.toString() !== text);
       setError(""); await refreshGit();
       if (!inTauri) window.dispatchEvent(new Event("vibec:editor-saved"));
     } catch (e) {
       if (String(e).includes("CONFLICT")) {
         setConflict(true);
-        try { diskConflict.current = await api.readFileMeta(latest.current.rel); } catch (readError) { setError(String(readError)); }
+        try { diskConflict.current = await api.readFileMeta(latest.current.rel, reopenEncoding.current); } catch (readError) { setError(String(readError)); }
       } else setError(`保存失败：${String(e)}`);
     } finally { busy.current = false; }
+  };
+  const reopen = async (target: Encoding) => {
+    if (busy.current || !view.current) return;
+    if (dirty.current && !window.confirm("重新打开会放弃未保存的修改，是否继续？")) return;
+    busy.current = true; generation.current++;
+    // 读取期间暂停编辑，避免异步响应覆盖刚输入的内容。
+    view.current.dispatch({ effects: writable.current.reconfigure([EditorState.readOnly.of(true), EditorView.editable.of(false)]) });
+    try {
+      const meta = await api.readFileMeta(latest.current.rel, target);
+      reopenEncoding.current = target; applyDisk(meta); setError(""); await refreshGit();
+    } catch (e) {
+      setError(`重新打开失败：${String(e)}`);
+    } finally {
+      const v = view.current;
+      if (v) {
+        const tooLarge = new TextEncoder().encode(baseline.current?.text ?? "").length > 2 * 1024 * 1024;
+        v.dispatch({ effects: writable.current.reconfigure([EditorState.readOnly.of(tooLarge), EditorView.editable.of(!tooLarge)]) });
+      }
+      busy.current = false;
+    }
+  };
+  const openEncodingMenu = (button: HTMLButtonElement) => {
+    const rect = button.getBoundingClientRect();
+    setEncodingMenu({ x: rect.left, y: rect.bottom, items: [
+      { label: "通过编码重新打开 → UTF-8", onClick: () => void reopen("utf-8") },
+      { label: "通过编码重新打开 → GBK", onClick: () => void reopen("gbk") },
+      "-",
+      { label: "通过编码保存 → UTF-8", disabled: large, onClick: () => void save("utf-8") },
+      { label: "通过编码保存 → GBK", disabled: large, onClick: () => void save("gbk") },
+    ] });
   };
   const chooseDefinition = (v: EditorView, pos: number) => {
     const w = wordAt(v, pos); if (!w) return false;
@@ -177,7 +212,7 @@ export default function Editor(props: EditorProps) {
     let cancelled = false;
     api.readFileMeta(props.rel).then(meta => {
       if (cancelled || !host.current) return;
-      baseline.current = meta; crlf.current = meta.text.includes("\r\n"); bom.current = meta.text.startsWith("\uFEFF");
+      baseline.current = meta; crlf.current = meta.text.includes("\r\n"); setEncoding(meta.encoding);
       const tooLarge = new TextEncoder().encode(meta.text).length > 2 * 1024 * 1024; setLarge(tooLarge);
       const v = new EditorView({ parent: host.current, state: EditorState.create({ doc: normalize(meta.text), extensions: [
         ...cppExtensions(), annotations, emphasis, review, gitField,
@@ -227,7 +262,7 @@ export default function Editor(props: EditorProps) {
       if (busy.current) return;
       const stamp = generation.current;
       try {
-        const meta = await api.readFileMeta(props.rel);
+        const meta = await api.readFileMeta(props.rel, reopenEncoding.current);
         if (cancelled || busy.current || stamp !== generation.current || meta.mtime === baseline.current?.mtime) return;
         if (dirty.current) { diskConflict.current = meta; setConflict(true); }
         else applyDisk(meta);
@@ -257,18 +292,19 @@ export default function Editor(props: EditorProps) {
     jumpTimer.current = setTimeout(() => { if (view.current === v) v.dispatch({ effects: setEmphasis.of(Decoration.none) }); }, 1600);
   }, [props.line, props.jumpKey, ready]);
   useEffect(() => { if (!candidates) return; const dismiss = () => setCandidates(null); window.addEventListener("pointerdown", dismiss); window.addEventListener("keydown", dismiss); return () => { window.removeEventListener("pointerdown", dismiss); window.removeEventListener("keydown", dismiss); }; }, [candidates]);
-  const useDisk = async () => { try { const meta = await api.readFileMeta(props.rel); generation.current++; applyDisk(meta); await refreshGit(); } catch (e) { setError(String(e)); } };
+  const useDisk = async () => { try { const meta = await api.readFileMeta(props.rel, reopenEncoding.current); generation.current++; applyDisk(meta); await refreshGit(); } catch (e) { setError(String(e)); } };
   const keepMine = async () => {
-    try { const meta = await api.readFileMeta(props.rel); generation.current++; baseline.current = meta; diskConflict.current = null; crlf.current = meta.text.includes("\r\n"); bom.current = meta.text.startsWith("\uFEFF"); setConflict(false); markDirty(view.current?.state.doc.toString() !== normalize(meta.text)); }
+    try { const meta = await api.readFileMeta(props.rel, reopenEncoding.current); generation.current++; baseline.current = meta; diskConflict.current = null; crlf.current = meta.text.includes("\r\n"); setEncoding(meta.encoding); setConflict(false); markDirty(view.current?.state.doc.toString() !== normalize(meta.text)); }
     catch (e) { setError(String(e)); }
   };
   return <div className="ed-editor">
-    <div className="ed-toolbar"><span className="ed-path" title={props.rel}>{props.rel}{isDirty && " ●"}</span><button disabled={!cursorFn} onClick={() => cursorFn && props.onLocate(cursorFn)}>在画布上定位</button><button disabled={!cursorFn} onClick={() => cursorFn && props.onOpenFn(cursorFn)}>看逻辑</button><button disabled={!isDirty || large} onClick={() => void save()}>保存</button></div>
+    <div className="ed-toolbar"><span className="ed-path" title={props.rel}>{props.rel}{isDirty && " ●"}</span><button className="enc-trigger" disabled={!ready} title="选择源码编码" aria-haspopup="menu" onClick={e => openEncodingMenu(e.currentTarget)}>{encoding === "gbk" ? "GBK" : encoding === "utf-8-bom" ? "UTF-8 BOM" : "UTF-8"}</button><button disabled={!cursorFn} onClick={() => cursorFn && props.onLocate(cursorFn)}>在画布上定位</button><button disabled={!cursorFn} onClick={() => cursorFn && props.onOpenFn(cursorFn)}>看逻辑</button><button disabled={!isDirty || large} onClick={() => void save()}>保存</button></div>
     {conflict && <div className="ed-conflict">磁盘上的文件被修改了（可能是 AI 改的）<button onClick={() => void useDisk()}>用磁盘版本</button><button onClick={() => void keepMine()}>保留我的修改（下次保存会覆盖）</button></div>}
     {large && <div className="ed-notice">文件超过 2MB，当前以只读方式打开。</div>}
     {error && <div className="ed-error" role="alert" onClick={() => setError("")}>{error}</div>}
     {!ready && !error && <div className="ed-notice">正在读取源码…</div>}
     <div className="ed-host" ref={host} />
+    {encodingMenu && <ContextMenu {...encodingMenu} onClose={() => setEncodingMenu(null)} />}
     {candidates && <div className="ed-candidates" role="menu" style={{ left: candidates.x, top: candidates.y }} onPointerDown={e => e.stopPropagation()}>{candidates.list.map(f => <button key={f.id} role="menuitem" onClick={() => { props.onOpenFile(f.file, f.line); setCandidates(null); }}>{f.qual}<small>{f.file}:{f.line}</small></button>)}</div>}
   </div>;
 }

@@ -141,7 +141,8 @@ export interface Changes {
   functions: ChangedFn[];
 }
 
-export interface FileMeta { text: string; mtime: number }
+export type Encoding = "utf-8" | "utf-8-bom" | "gbk";
+export interface FileMeta { text: string; mtime: number; encoding: Encoding }
 export interface LineChanges { added: [number, number][]; modified: [number, number][]; deleted: number[] }
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
@@ -186,9 +187,9 @@ const web = {
     if (q.maxResults !== undefined) params.set("max", String(q.maxResults));
     return getJson(`/__vibec/grep?${params}`) as Promise<SearchResult>;
   },
-  readFileMeta: (rel: string): Promise<FileMeta> => getJson(`/__vibec/file-meta?rel=${encodeURIComponent(rel)}`),
-  writeFile: async (rel: string, content: string, expectedMtime?: number): Promise<number> => {
-    const r = await fetch("/__vibec/write", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rel, content, expectedMtime }) });
+  readFileMeta: (rel: string, encoding?: Encoding): Promise<FileMeta> => getJson(`/__vibec/file-meta?rel=${encodeURIComponent(rel)}${encoding ? `&encoding=${encoding}` : ""}`),
+  writeFile: async (rel: string, content: string, expectedMtime?: number, encoding?: Encoding): Promise<number> => {
+    const r = await fetch("/__vibec/write", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rel, content, expectedMtime, encoding }) });
     if (!r.ok) throw new Error(await r.text());
     return r.json();
   },
@@ -199,7 +200,11 @@ const web = {
     return (await r.json()) as ProjectView;
   },
   reload: () => web.open(""),
-  readFile: async (rel: string) => (await fetch(`/__vibec/file?rel=${encodeURIComponent(rel)}`)).text(),
+  readFile: async (rel: string) => {
+    const r = await fetch(`/__vibec/file?rel=${encodeURIComponent(rel)}`);
+    if (!r.ok) throw new Error(await r.text());
+    return r.text();
+  },
   blocks: async (id: string) => {
     const r = await fetch(`/__vibec/blocks?id=${encodeURIComponent(id)}`);
     if (!r.ok) throw new Error(await r.text());
@@ -225,8 +230,8 @@ export const api = inTauri
       searchText: (q: SearchQuery) => invoke<SearchResult>("search_text", { q }),
       open: (path: string) => invoke<ProjectView>("open_project", { path }),
       reload: () => invoke<ProjectView>("reload"),
-      readFileMeta: (rel: string) => invoke<FileMeta>("read_file_meta", { rel }),
-      writeFile: (rel: string, content: string, expectedMtime?: number) => invoke<number>("write_file", { rel, content, expectedMtime: expectedMtime ?? null }),
+      readFileMeta: (rel: string, encoding?: Encoding) => invoke<FileMeta>("read_file_meta", { rel, encoding: encoding ?? null }),
+      writeFile: (rel: string, content: string, expectedMtime?: number, encoding?: Encoding) => invoke<number>("write_file", { rel, content, expectedMtime: expectedMtime ?? null, encoding: encoding ?? null }),
       fileLineChanges: (rel: string) => invoke<LineChanges>("file_line_changes", { rel }),
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),

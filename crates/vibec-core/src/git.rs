@@ -219,14 +219,14 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
     }
     files.retain(|(_, f)| wanted(f, cfg));
 
-    let show = |rev: &str, path: &str| -> String { git(root, &["show", &format!("{rev}:{path}")]).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default() };
+    let show = |rev: &str, path: &str| -> String { git(root, &["show", &format!("{rev}:{path}")]).map(|b| crate::text::decode(&b).0).unwrap_or_default() };
     let mut out = vec![];
     for (st, path) in &files {
         let old_src = if *st == 'A' { String::new() } else { show(&from, path) };
         let new_src = match (&to, *st) {
             (_, 'D') => String::new(),
             (Some(t), _) => show(t, path),
-            (None, _) => std::fs::read(root.join(path)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default(),
+            (None, _) => std::fs::read(root.join(path)).map(|b| crate::text::decode(&b).0).unwrap_or_default(),
         };
         let (old_r, new_r) = if *st == 'A' {
             (vec![], vec![(1, u32::MAX)])
@@ -348,7 +348,7 @@ pub fn file_line_changes(root: &Path, rel: &str) -> Result<LineChanges> {
     let tracked = git(root, &["ls-files", "--error-unmatch", "--", rel]).is_ok();
     let head = git(root, &["rev-parse", "--verify", "HEAD"]).is_ok();
     if !tracked || !head {
-        let text = std::fs::read_to_string(root.join(rel))?;
+        let (text, _) = crate::text::decode(&std::fs::read(root.join(rel))?);
         let n = text.lines().count() as u32;
         if n > 0 { result.added.push([1, n]); }
         return Ok(result);

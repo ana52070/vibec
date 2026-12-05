@@ -368,3 +368,6 @@
 .cm-item kbd { font: 11px var(--mono); color: var(--mute); background: none; border: 0; }
 .cm-danger { color: var(--red); }
 .cm-sep { height: 1px; margin: 4px 6px; background: var(--rule); }
+
+/* enc-：源码编码状态 */
+.enc-trigger { font-family: var(--mono); font-size: 11px; white-space: nowrap; }
