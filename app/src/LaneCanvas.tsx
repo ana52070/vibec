@@ -24,14 +24,14 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { api, shortName, type Answer, type ChangeKind, type Fn, type ProjectView, type Sticky } from "./api";
 import { answerStatus } from "./answers";
 import type { Index } from "./graph";
-import { CARD_W, buildLanes, placeLanes, type LEdge, type Size } from "./lanes";
+import { CARD_W, buildLanes, mergeFlowEdges, placeLanes, roundedPath, routeFlow, type LEdge, type Point, type RouteBox, type Size } from "./lanes";
 import ContextMenu, { type MenuState } from "./ContextMenu";
 
 // ---------- 节点 ----------
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
 /** 线程入口卡片自带列标题，拖动时标题跟着走 */
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean };
+type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean; flowCount?: number };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
 type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky">;
 
@@ -67,11 +67,14 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
     <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.calm ? "calm" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
       <Handle id="t" type="target" position={Position.Top} style={{ left: 40 }} />
       <Handle id="l" type="target" position={Position.Left} />
+      <Handle id="tr" type="target" position={Position.Right} />
+      <Handle id="sl" type="source" position={Position.Left} />
       <Handle id="r" type="source" position={Position.Right} />
       <Handle id="bl" type="source" position={Position.Bottom} style={{ left: 16 }} />
       <Handle id="b" type="source" position={Position.Bottom} />
       <div className="pcard-n">
         {shortName(fn)}
+        {!!data.flowCount && <span className="pcard-flow" title={`有 ${data.flowCount} 条数据流，悬停或选中卡片查看`}>数据流 {data.flowCount}</span>}
         {fn.isLoop && <span className="ptag">循环</span>}
         {fn.status === "stale" && <span className="ptag red">待重读</span>}
         {data.change && (
@@ -128,7 +131,7 @@ const nodeTypes = { card: CardNode, sticky: StickyNode };
 
 // ---------- 边：只走横竖 ----------
 
-type OData = { kind: LEdge["kind"]; label?: string; title?: string; boot?: boolean; lane?: number; active?: boolean; faded?: boolean };
+type OData = { kind: LEdge["kind"]; label?: string; count?: number; title?: string; boot?: boolean; lane?: number; active?: boolean; faded?: boolean; boxes?: RouteBox[]; channel?: number; sourceSide?: number; targetSide?: number; labelAt?: Point; dragging?: boolean };
 
 const COLOR = { tree: "#3f3b35", spawn: "#047857", flow: "#b91c1c" };
 
@@ -136,13 +139,17 @@ function OrthoEdge(p: EdgeProps<Edge<OData>>) {
   const d = p.data!;
   const { sourceX: sx, sourceY: sy, targetX: tx, targetY: ty } = p;
   let path: string, lx: number, ly: number;
-  if (d.kind === "tree") {
-    path = `M${sx},${sy} V${ty} H${tx}`;
+  if (d.kind === "flow") {
+    path = roundedPath(routeFlow({ x: sx, y: sy }, { x: tx, y: ty }, d.boxes ?? [], d.channel ?? (sx + tx) / 2, d.sourceSide ?? 1, d.targetSide ?? -1, (d.lane ?? 0) * 2));
+    lx = d.labelAt?.x ?? (sx + tx) / 2;
+    ly = d.labelAt?.y ?? (sy + ty) / 2;
+  } else if (d.kind === "tree") {
+    path = roundedPath([{ x: sx, y: sy }, { x: sx, y: ty }, { x: tx, y: ty }]);
     lx = sx;
     ly = (sy + ty) / 2;
   } else if (d.boot) {
     const my = sy + 26;
-    path = `M${sx},${sy} V${my} H${tx} V${ty}`;
+    path = roundedPath([{ x: sx, y: sy }, { x: sx, y: my }, { x: tx, y: my }, { x: tx, y: ty }]);
     lx = (sx + tx) / 2;
     ly = my;
   } else if (Math.abs(sy - ty) < 4) {
@@ -152,7 +159,7 @@ function OrthoEdge(p: EdgeProps<Edge<OData>>) {
   } else {
     // 在源卡片右侧的空隙里拐弯；同一列出发的多条线错开一点
     const mx = tx > sx ? Math.min(sx + 22 + (d.lane ?? 0) * 14, tx - 60) : sx + 30;
-    path = `M${sx},${sy} H${mx} V${ty} H${tx}`;
+    path = roundedPath([{ x: sx, y: sy }, { x: mx, y: sy }, { x: mx, y: ty }, { x: tx, y: ty }]);
     // 标签放在进入目标卡片前的那段横线上方
     lx = (mx + tx) / 2;
     ly = ty - 11;
@@ -160,16 +167,20 @@ function OrthoEdge(p: EdgeProps<Edge<OData>>) {
   const c = COLOR[d.kind];
   return (
     <>
+      <g>
+      {d.title && <title>{d.title}</title>}
       <BaseEdge
         id={p.id}
         path={path}
         markerEnd={p.markerEnd}
         style={{ stroke: c, strokeWidth: (d.kind === "spawn" ? 2 : 1.4) + (d.active ? 1 : 0), strokeDasharray: d.kind === "flow" ? "6 4" : undefined, opacity: d.faded ? 0.12 : 1, transition: "opacity .15s" }}
       />
-      {d.label && !d.faded && (
+      </g>
+      {d.label && !d.faded && !d.dragging && (
         <EdgeLabelRenderer>
-          <div className={`pedge-l k-${d.kind}`} title={d.title} style={{ transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)` }}>
-            {d.label}
+          <div className={`pedge-l nodrag nopan k-${d.kind}`} title={d.title} style={{ transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)` }}>
+            <span className="pedge-text">{d.label}</span>
+            {!!d.count && d.count > 1 && <span className="pedge-count">等 {d.count} 条</span>}
           </div>
         </EdgeLabelRenderer>
       )}
@@ -222,6 +233,14 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
   const [detail, setDetail] = useState(settings['canvas.detail']);
   useEffect(() => setDetail(settings['canvas.detail']), [settings['canvas.detail']]);
   const [showVars, setShowVars] = useState(false);
+  const [edgeMode, setEdgeMode] = useState<"simple" | "all">(() => {
+    try { return localStorage.getItem("vibec.canvas.edgeMode") === "all" ? "all" : "simple"; }
+    catch { return "simple"; }
+  });
+  const [hovered, setHovered] = useState<string | null>(null);
+  useEffect(() => {
+    try { localStorage.setItem("vibec.canvas.edgeMode", edgeMode); } catch { /* 存储不可用时本次会话仍可切换。 */ }
+  }, [edgeMode]);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([]);
   const rf = useReactFlow<AnyNode>();
   const clearSelection = () => { setNodes(ns => ns.map(n => n.selected ? { ...n, selected: false } : n)); onSelect(null); };
@@ -250,6 +269,14 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
   // 编辑器定位的目标也要展开，保证折叠卡片能被选中并移入视野。
   const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? []), ...(selected ? [selected] : [])]), [notes, changed, selected]);
   const model = useMemo(() => buildLanes(project, ix, expanded, pinned, settings['canvas.cardsPerLane']), [project, ix, expanded, pinned, settings['canvas.cardsPerLane']]);
+  const flowCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of model.edges) if (e.kind === "flow") {
+      counts.set(e.from, (counts.get(e.from) ?? 0) + 1);
+      counts.set(e.to, (counts.get(e.to) ?? 0) + 1);
+    }
+    return counts;
+  }, [model]);
   const viaOf = (id: string) => model.lanes[model.laneOf.get(id) ?? -1]?.via.get(id);
 
   const stickyChange = (id: string) => (s: Sticky | null) => onStickies(s ? stickies.map((x) => (x.id === id ? s : x)) : stickies.filter((x) => x.id !== id));
@@ -265,6 +292,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         ns.push({
           id,
           type: "card",
+          zIndex: 2,
           position: sp ? { x: sp[0], y: sp[1] } : lay.pos.get(id)!,
           data: {
             fn: ix.byId.get(id)!,
@@ -276,6 +304,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
             answer: answers?.[id],
             change: changed?.get(id),
             calm: !!changed && !changed.has(id),
+            flowCount: flowCounts.get(id),
             head:
               id === l.root && id !== model.boot
                 ? { title: l.title, sub: l.sub, from: l.from && l.from !== model.boot ? shortName(ix.byId.get(l.from)!) : undefined, color: l.color, root: l.root, hidden: l.hidden, expanded: expanded.has(l.root), onToggle: toggle }
@@ -287,7 +316,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     // 不属于现有线程的定位目标临时展示在右侧，切换选择后随之收起。
     if (selected && ix.byId.has(selected) && !ix.byId.get(selected)!.library && !ns.some(n => n.id === selected)) {
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 100;
-      ns.push({ id: selected, type: "card", position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected) } });
+      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected) } });
     }
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
     setNodes(previous => {
@@ -323,39 +352,92 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
   }, [detail, notes]);
 
   const edges = useMemo<Edge<OData>[]>(() => {
-    const laneIdx = new Map<string, number>();
-    // 行号：线程多到换行时，跨行的线平时不画，选中两端之一才出现
-    const nonBoot = model.lanes.filter((l) => l.root !== model.boot).map((l) => l.root);
+    const selection = new Set(nodes.filter(n => n.selected && n.type === "card").map(n => n.id));
+    if (selected) selection.add(selected);
+    const focused = (id: string) => selection.has(id) || id === hovered;
+    const nonBoot = model.lanes.filter(l => l.root !== model.boot).map(l => l.root);
     const rowOf = (id: string) => {
       if (id === model.boot) return 0;
       const i = nonBoot.indexOf(model.lanes[model.laneOf.get(id) ?? -1]?.root);
       return i < 0 ? 0 : Math.floor(i / perRow);
     };
-    return model.edges.map((e) => {
-      const active = !!selected && (e.from === selected || e.to === selected);
+    const rects = new Map<string, RouteBox>();
+    for (const n of nodes) if (n.type === "card") {
+      const head = n.data.head ? 50 : 0;
+      const size = n.measured ?? measured.current.get(n.id) ?? estimate(n.data.fn, detail, n.data.note, n.data.via);
+      rects.set(n.id, { x: n.position.x, y: n.position.y + head, width: size.width ?? CARD_W, height: (size.height ?? 100) - head });
+    }
+    const boxes = nodes.filter(n => n.type === "card").map(n => {
+      const rect = rects.get(n.id)!;
+      return { ...rect, y: n.position.y, height: rect.height + rect.y - n.position.y };
+    });
+    const laneBounds = model.lanes.map(l => {
+      const rs = l.visible.map(id => rects.get(id)).filter((r): r is RouteBox => !!r);
+      return { left: Math.min(...rs.map(r => r.x)), right: Math.max(...rs.map(r => r.x + r.width)) };
+    });
+    const sourceEdges = edgeMode === "all" ? mergeFlowEdges(model.edges, model.laneOf) : model.edges;
+    const flowTrackCount = sourceEdges.filter(e => e.kind === "flow").length;
+    const channels = new Map<string, number>();
+    const labels: RouteBox[] = [];
+    const dragging = nodes.some(n => n.dragging);
+    const overlaps = (a: RouteBox, b: RouteBox) => a.x < b.x + b.width + 6 && a.x + a.width + 6 > b.x && a.y < b.y + b.height + 4 && a.y + a.height + 4 > b.y;
+    return sourceEdges.map(group => {
+      const members = group.members ?? [group];
+      // 聚焦非代表卡片时，合并线切换到该真实端点，明细仍保留整个分组。
+      const e = members.find(e => focused(e.from) || focused(e.to)) ?? group;
+      const active = members.some(e => focused(e.from) || focused(e.to));
+      const selectedEnd = members.some(e => selection.has(e.from) || selection.has(e.to));
       const far = e.kind !== "tree" && rowOf(e.from) !== rowOf(e.to);
-      // 同一列发出的跨列线依次错开
-      let lane = 0;
-      if (e.kind !== "tree" && !e.boot) {
-        const k = String(model.laneOf.get(e.from));
-        lane = laneIdx.get(k) ?? 0;
-        laneIdx.set(k, lane + 1);
+      const hidden = far && !selectedEnd || e.kind === "flow" && edgeMode === "simple" && !active;
+      let channel: number | undefined, labelAt: Point | undefined;
+      let sourceSide = 1, targetSide = -1, lane = 0;
+      const sr = rects.get(e.from), tr = rects.get(e.to);
+      if (e.kind === "flow" && sr && tr) {
+        sourceSide = tr.x + tr.width / 2 >= sr.x + sr.width / 2 ? 1 : -1;
+        targetSide = -sourceSide;
+        const li = model.laneOf.get(e.from)!, ti = model.laneOf.get(e.to)!;
+        const bounds = laneBounds[li];
+        const neighbor = laneBounds.map((b, i) => ({ ...b, i }))
+          .filter(b => b.i !== li && model.lanes[b.i].root !== model.boot && rowOf(model.lanes[b.i].root) === rowOf(e.from))
+          .filter(b => sourceSide > 0 ? b.left > bounds.left : b.left < bounds.left)
+          .sort((a, b) => Math.abs(a.left - bounds.left) - Math.abs(b.left - bounds.left))[0];
+        const left = sourceSide > 0 ? bounds.right : neighbor?.right ?? bounds.left - 150;
+        const right = sourceSide > 0 ? neighbor?.left ?? bounds.right + 150 : bounds.left;
+        const key = `${Math.min(li, neighbor?.i ?? ti)}|${Math.max(li, neighbor?.i ?? ti)}`;
+        lane = channels.get(key) ?? 0;
+        if (!hidden) channels.set(key, lane + 1);
+        // 交替向通道两侧分配轨道，始终留出卡片边距。
+        const step = Math.min(14, Math.max(0, right - left - 44) / (flowTrackCount + 1));
+        const shift = (lane % 2 ? -1 : 1) * Math.ceil(lane / 2) * step;
+        channel = (left + right) / 2 + shift;
+        const start = { x: sourceSide > 0 ? sr.x + sr.width : sr.x, y: sr.y + sr.height / 2 };
+        const end = { x: targetSide > 0 ? tr.x + tr.width : tr.x, y: tr.y + tr.height / 2 };
+        if (!hidden && !dragging) {
+          const points = routeFlow(start, end, boxes, channel, sourceSide, targetSide, lane * 2);
+          const candidates = points.slice(1).map((p, i) => ({ x: (p.x + points[i].x) / 2, y: (p.y + points[i].y) / 2 - (p.y === points[i].y ? 12 : 0) }));
+          // 标签在可见线段附近寻找空位，并与已经放好的标签保持间距。
+          const preferred = { x: channel, y: (start.y + end.y) / 2 };
+          candidates.unshift(preferred);
+          for (let step = 1; step <= boxes.length * 4 + 8; step++) {
+            candidates.push({ x: channel, y: preferred.y - step * 26 }, { x: channel, y: preferred.y + step * 26 });
+          }
+          const point = candidates.find(p => {
+            const r = { x: p.x - 66, y: p.y - 11, width: 132, height: 22 };
+            return ![...boxes, ...labels].some(b => overlaps(r, b));
+          });
+          if (point) { labelAt = point; labels.push({ x: point.x - 66, y: point.y - 11, width: 132, height: 22 }); }
+        }
       }
-      const [sh, th] = e.kind === "tree" ? ["bl", "l"] : e.boot ? ["b", "t"] : ["r", "l"];
+      const [sh, th] = e.kind === "tree" ? ["bl", "l"] : e.boot ? ["b", "t"] : e.kind === "flow" ? [sourceSide > 0 ? "r" : "sl", targetSide > 0 ? "tr" : "l"] : ["r", "l"];
+      const title = e.kind === "flow" ? members.map((m, i) => `${i + 1}. ${shortName(ix.byId.get(m.from)!)} → ${shortName(ix.byId.get(m.to)!)}：${m.title || m.label || "数据流"}`).join("\n") : e.title;
       return {
-        id: e.id,
-        source: e.from,
-        target: e.to,
-        sourceHandle: sh,
-        targetHandle: th,
-        type: "ortho",
+        id: group.id, source: e.from, target: e.to, sourceHandle: sh, targetHandle: th, type: "ortho",
         markerEnd: { type: MarkerType.ArrowClosed, color: COLOR[e.kind], width: 14, height: 14 },
-        data: { kind: e.kind, label: e.label, title: e.title, boot: e.boot, lane, active, faded: !!selected && !active },
-        zIndex: e.kind === "tree" ? 0 : 1,
-        hidden: far && !active,
+        data: { kind: e.kind, label: e.kind === "flow" ? labelAt ? members[0].label || "数据流" : undefined : group.label, count: members.length, title, boot: e.boot, lane, active, faded: selection.size > 0 && !active, boxes, channel, sourceSide, targetSide, labelAt, dragging },
+        zIndex: e.kind === "tree" ? 0 : 1, hidden,
       };
     });
-  }, [model, selected, perRow]);
+  }, [model, selected, hovered, edgeMode, perRow, nodes, detail, ix]);
 
   useEffect(() => {
     setNodes((ns) => ns.map((n) => (n.type !== "card" || n.selected === (n.id === selected) ? n : { ...n, selected: n.id === selected })));
@@ -364,6 +446,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
   // 从别处（Git 面板、侧栏）选中的卡片不在视野里：平移过去
   useEffect(() => {
     if (!selected) return;
+    if (nodes.some(n => n.dragging)) return;
     const n = rf.getNode(selected);
     const el = document.querySelector(".react-flow")?.getBoundingClientRect();
     if (!n || !el || n.type !== "card") return;
@@ -445,6 +528,8 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       onNodesChange={onNodesChange}
       onNodeClick={(e, n) => { if (n.type === "card" && !e.shiftKey && !e.ctrlKey && !e.metaKey && rf.getNodes().filter(n => n.selected).length <= 1) onSelect(n.id); }}
       onNodeDoubleClick={(_, n) => n.type === "card" && onOpen(n.id)}
+      onNodeMouseEnter={(_, n) => n.type === "card" && setHovered(n.id)}
+      onNodeMouseLeave={() => setHovered(null)}
       onPaneClick={clearSelection}
       onNodeDragStop={persist}
       onSelectionDragStop={(_, moved) => { if (moved.length) persist(_, moved[0], moved); }}
@@ -463,6 +548,11 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--rule)" />
       <Controls showInteractive={false} position="bottom-left" />
+      <Panel position="top-left" className="pedge-mode" role="group" aria-label="连线显示模式">
+        <span>连线</span>
+        <button aria-pressed={edgeMode === "simple"} onClick={() => setEdgeMode("simple")}>精简</button>
+        <button aria-pressed={edgeMode === "all"} onClick={() => setEdgeMode("all")}>全部</button>
+      </Panel>
       {model.vars.length > 0 && (
         <Panel position="top-right" className="pvars">
           <div className="pvars-h" onClick={() => setShowVars((v) => !v)}>
