@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type GitInfo, type ProjectView, type Sticky } from "./api";
+import { api, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
 import { answersPrompt, pendingAnswers, type PendingAnswer } from "./answers";
 import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
@@ -135,40 +135,64 @@ export default function App() {
 
   // ---------- git ----------
   const [git, setGit] = useState<GitInfo | null>(null);
+  const gitRef = useRef<GitInfo | null>(null);
+  const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [filter, setFilter] = useState({ ref: "", author: "" });
   const [cache, setCache] = useState<Record<string, Changes>>({});
+  const cacheRef = useRef(cache);
+  cacheRef.current = cache;
   const [locked, setLocked] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState<Record<string, string>>({});
   const [picked, setPicked] = useState<ChangedFn | null>(null);
   const loading = useRef(new Set<string>());
+  const analysisSequence = useRef<Record<string, number>>({});
+  const refreshSequence = useRef(0);
   const filterRef = useRef(filter);
   filterRef.current = filter;
 
   const loadInfo = useCallback(() => {
     const f = filterRef.current;
-    api.gitInfo(f.ref, f.author).then(setGit, (e) => setError(String(e)));
+    return api.gitInfo(f.ref, f.author);
   }, []);
   /** 取某个审阅范围的改动；提交是不变的，缓存一次就够；未提交 / 本分支要 force 重算 */
-  const load = useCallback((t: string, force = false) => {
-    setCache((c) => {
-      if ((c[t] && !force) || loading.current.has(t)) return c;
-      loading.current.add(t);
-      api
-        .gitChanges(t)
-        .then((ch) => {
-          setCache((x) => ({ ...x, [t]: ch }));
-          setPicked((p) => (p ? ch.functions.find((x) => x.id === p.id) ?? p : p));
-        })
-        .catch((e) => setError(String(e)))
-        .finally(() => loading.current.delete(t));
-      return c;
-    });
+  const load = useCallback(async (t: string, force = false) => {
+    if (!gitRef.current?.isRepo || (t === "branch" && !gitRef.current.base)) return;
+    if (!force && (cacheRef.current[t] || loading.current.has(t))) return;
+    const seq = (analysisSequence.current[t] ?? 0) + 1;
+    analysisSequence.current[t] = seq;
+    loading.current.add(t);
+    try {
+      const ch = await api.gitChanges(t);
+      if (analysisSequence.current[t] !== seq) return;
+      setCache(x => ({ ...x, [t]: ch }));
+      setPicked(p => p ? ch.functions.find(x => x.id === p.id) ?? p : p);
+    } catch (e) {
+      if (analysisSequence.current[t] === seq) setError(String(e));
+    } finally {
+      if (analysisSequence.current[t] === seq) loading.current.delete(t);
+    }
   }, []);
-  const refreshLive = useCallback(() => {
-    loadInfo();
-    load("worktree", true);
-    load("branch", true);
+  const refreshLive = useCallback(async () => {
+    const seq = ++refreshSequence.current;
+    try {
+      const info = await loadInfo();
+      if (refreshSequence.current !== seq) return;
+      gitRef.current = info;
+      setGit(info);
+      if (!info.isRepo) { setGitStatus({ staged: [], unstaged: [] }); setCache({}); return; }
+      const status = await api.gitStatus();
+      if (refreshSequence.current !== seq) return;
+      setGitStatus(status);
+      const worktree = load("worktree", true);
+      if (info.base) await Promise.all([worktree, load("branch", true)]);
+      else {
+        setCache(c => { const next = { ...c }; delete next.branch; return next; });
+        setLocked(t => t === "branch" ? null : t);
+        setHover(t => t === "branch" ? null : t);
+        await worktree;
+      }
+    } catch (e) { if (refreshSequence.current === seq) setError(String(e)); }
   }, [loadInfo, load]);
 
   const review = (c: ChangedFn, ok: boolean) => {
@@ -195,7 +219,7 @@ export default function App() {
           window.setTimeout(() => setFlash(null), 4000);
         }
         setHistory([]);
-        loadInfo();
+        void refreshLive();
         // 深链接：#fn=<函数 ID 或限定名> 直接打开函数逻辑
         const want = decodeURIComponent(location.hash.match(/^#fn=(.+)$/)?.[1] ?? "");
         const hit = want ? p.functions.find((f) => f.id === want || f.qual === want) : undefined;
@@ -207,7 +231,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [loadInfo],
+    [refreshLive],
   );
 
   useEffect(() => {
@@ -260,8 +284,8 @@ export default function App() {
   }, [project, refreshLive]);
 
   useEffect(() => {
-    if (project) loadInfo();
-  }, [filter, project, loadInfo]);
+    if (project) void refreshLive();
+  }, [filter, project, refreshLive]);
 
   // 函数被删了就退回画布
   useEffect(() => {
@@ -302,10 +326,10 @@ export default function App() {
     setRail(r);
     setRightOpen(true);
     if (r === "worktree") {
-      load("worktree", true);
+      void refreshLive();
       setLocked("worktree");
     }
-    if (r === "commits") loadInfo();
+    if (r === "commits") void refreshLive();
   };
   const lock = (t: string | null) => {
     setLocked(t);
@@ -398,7 +422,7 @@ export default function App() {
           {...review_}
         />
       );
-    if (rail === "worktree") return <WorktreePanel info={git} changes={cache.worktree} onRefresh={refreshLive} {...review_} />;
+    if (rail === "worktree") return <WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setPicked(null); setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...review_} />;
     return (
       <>
         {(diffFn || mode.mode === "blocks") && (

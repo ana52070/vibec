@@ -1,6 +1,6 @@
 // 右栏 Git：提交列表（像 codeg：分支 / 作者筛选，悬停预览、单击锁定、› 展开改动的函数）和未提交改动
-import { useState } from "react";
-import type { ChangedFn, Changes, GitInfo } from "./api";
+import { useRef, useState } from "react";
+import { api, type ChangedFn, type Changes, type FileStatus, type GitInfo, type GitStatus } from "./api";
 import { Icon } from "./TitleBar";
 
 function ago(sec: number) {
@@ -143,6 +143,7 @@ export function CommitsPanel(p: CommitsProps) {
         </button>
       </div>
       <div className="gp-hint">悬停预览 · 单击在画布上锁定高亮 · › 展开改动的函数</div>
+      {!info.base && <div className="gc-note">{info.commits.length ? "当前无可比较的主线，本分支全部改动不可用" : "尚无提交，首次提交后可按提交审阅"}</div>}
       {!p.logRef && info.base && info.ahead > 0 && row("branch", `本分支全部改动（相对 ${info.base}）`, <>{info.ahead} 个提交 + 未提交</>, undefined, true)}
       {info.commits.map((c) =>
         row(
@@ -159,7 +160,67 @@ export function CommitsPanel(p: CommitsProps) {
   );
 }
 
-export function WorktreePanel(p: { info: GitInfo | null; changes: Changes | undefined; onRefresh: () => void } & ReviewProps) {
+export interface WorktreeProps extends ReviewProps {
+  info: GitInfo | null;
+  status: GitStatus | null;
+  changes: Changes | undefined;
+  onRefresh: () => Promise<void>;
+  onOpenFile: (rel: string) => void;
+  onCommitted: (sha: string) => void;
+}
+
+export function WorktreePanel(p: WorktreeProps) {
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const staged = p.status?.staged ?? [];
+  const unstaged = p.status?.unstaged ?? [];
+  const filePaths = (files: FileStatus[]) => [...new Set(files.flatMap(f => f.originalPath ? [f.path, f.originalPath] : [f.path]))];
+  const run = async (action: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try { await action(); }
+    catch (e) { setError(String(e)); }
+    finally {
+      await p.onRefresh().catch(e => setError(String(e)));
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  const submit = (stageAll = false) => {
+    if (running.current || !p.status || !message.trim() || (!staged.length && !unstaged.length)) return;
+    if (!staged.length && !stageAll) { setConfirm(true); return; }
+    setConfirm(false);
+    void run(async () => {
+      if (stageAll) await api.gitStage(filePaths(unstaged));
+      const sha = await api.gitCommit(message);
+      setMessage("");
+      p.onCommitted(sha);
+    });
+  };
+  const group = (title: string, files: FileStatus[], isStaged: boolean) => (
+    <section className="gc-group" aria-label={title}>
+      <div className="gc-group-head">
+        <strong>{title} ({files.length})</strong>
+        <button disabled={busy || !files.length} title={isStaged ? "全部取消暂存" : "全部暂存"} onClick={() => { setConfirm(false); void run(() => isStaged ? api.gitUnstage(filePaths(files)) : api.gitStage(filePaths(files))); }}>{isStaged ? "全部取消暂存" : "全部暂存"}</button>
+      </div>
+      {files.map(f => {
+        const split = f.path.lastIndexOf("/");
+        return <div className="gc-file" key={f.path}>
+          <span className={`gc-status gc-status-${f.status}`} title={f.status === "U" ? "未跟踪或冲突" : f.status}>{f.status}</span>
+          <button className="gc-path" title={f.originalPath ? `${f.originalPath} → ${f.path}` : f.path} onClick={() => p.onOpenFile(f.path)}>
+            <span>{f.path.slice(split + 1)}</span><small>{split < 0 ? "" : f.path.slice(0, split)}</small>
+          </button>
+          <button className="gc-file-action" disabled={busy} title={`${isStaged ? "取消暂存" : "暂存"} ${f.path}`} onClick={() => { setConfirm(false); void run(() => isStaged ? api.gitUnstage(filePaths([f])) : api.gitStage(filePaths([f]))); }}>{isStaged ? "−" : "+"}</button>
+        </div>;
+      })}
+      {!files.length && <div className="gc-note">{isStaged ? "没有暂存的改动" : "没有更改"}</div>}
+    </section>
+  );
   if (!p.info) return <div className="gp-empty">读取 git 信息…</div>;
   if (!p.info.isRepo) return <div className="gp-empty">这个工程还不是 git 仓库。</div>;
   return (
@@ -170,11 +231,18 @@ export function WorktreePanel(p: { info: GitInfo | null; changes: Changes | unde
           {p.info.branch ?? "HEAD"}
         </span>
         <span className="dim small">{p.info.dirty ? `${p.info.dirty} 个文件未提交` : "工作区是干净的"}</span>
-        <button className="icon-btn" title="刷新" onClick={p.onRefresh}>
+        <button className="icon-btn" title="刷新" disabled={busy} onClick={() => { void run(async () => {}); }}>
           {Icon.refresh}
         </button>
       </div>
-      <FnList {...p} />
+      <div className="gc-compose">
+        <textarea aria-label="提交说明" placeholder="提交说明（Ctrl+Enter 提交）" value={message} disabled={busy} onChange={e => { setMessage(e.target.value); setConfirm(false); }} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); submit(); } }} />
+        <div className="gc-submit-row"><button className="gc-submit" disabled={busy || !p.status || !message.trim() || (!staged.length && !unstaged.length)} onClick={() => submit()}>{busy ? "处理中…" : "提交"}</button>{!staged.length && !!unstaged.length && <small>没有暂存的改动</small>}</div>
+        {confirm && <div className="gc-confirm" role="alertdialog" aria-label="暂存全部改动并提交？"><p>暂存全部改动并提交？</p><button className="gc-submit" onClick={() => submit(true)}>暂存并提交</button><button onClick={() => setConfirm(false)}>取消</button></div>}
+        {error && <div className="gc-error" role="alert">{error}</div>}
+      </div>
+      {!p.status ? <div className="gc-note">读取文件状态…</div> : <>{group("暂存的更改", staged, true)}{group("更改", unstaged, false)}</>}
+      <details className="gc-review"><summary>按函数审阅</summary><FnList {...p} /></details>
     </div>
   );
 }

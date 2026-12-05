@@ -379,7 +379,27 @@ async fn save_notes(window: WebviewWindow, st: State<'_, AppState>, notes: BTree
     store::save_layout(&root, &l).map_err(err)
 }
 
-// ---------- git 审阅（只读） ----------
+// ---------- git 审阅、暂存与提交 ----------
+
+#[tauri::command]
+async fn git_status(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::git::GitStatus> {
+    vibec_core::git::status(&root_of(&st, &window)?).map_err(err)
+}
+
+#[tauri::command]
+async fn git_stage(window: WebviewWindow, st: State<'_, AppState>, paths: Vec<String>) -> R<()> {
+    vibec_core::git::stage(&root_of(&st, &window)?, &paths).map_err(err)
+}
+
+#[tauri::command]
+async fn git_unstage(window: WebviewWindow, st: State<'_, AppState>, paths: Vec<String>) -> R<()> {
+    vibec_core::git::unstage(&root_of(&st, &window)?, &paths).map_err(err)
+}
+
+#[tauri::command]
+async fn git_commit(window: WebviewWindow, st: State<'_, AppState>, message: String) -> R<String> {
+    vibec_core::git::commit(&root_of(&st, &window)?, &message).map_err(err)
+}
 
 #[tauri::command]
 async fn git_info(window: WebviewWindow, st: State<'_, AppState>, log_ref: Option<String>, author: Option<String>) -> R<vibec_core::git::GitInfo> {
@@ -520,6 +540,10 @@ pub fn run() {
             save_layout,
             save_notes,
             git_info,
+            git_status,
+            git_stage,
+            git_unstage,
+            git_commit,
             git_changes,
             save_reviewed,
             save_answers,

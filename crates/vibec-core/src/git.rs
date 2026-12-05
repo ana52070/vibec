@@ -1,5 +1,4 @@
-//! Git 审阅（只读）：分支、提交列表，以及“这次改动改了哪些函数”。
-//! 写 git（提交、合并）是 harness 的事，vibec 只负责看。
+//! Git 审阅与用户手动暂存、提交。
 
 use crate::cpp;
 use crate::store::Config;
@@ -7,20 +6,25 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::io::Write;
 
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const EXTS: &[&str] = &["c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "ino"];
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+fn git_command(root: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("git");
-    c.arg("-C").arg(root).args(["-c", "core.quotepath=off"]).args(args);
+    c.arg("-C").arg(root).args(["--literal-pathspecs", "-c", "core.quotepath=false"]).args(args);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW：GUI 里调用时不闪黑框
     }
-    let out = c.output()?;
+    c
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = git_command(root, args).output()?;
     if !out.status.success() {
         bail!("git {}：{}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -29,6 +33,132 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 
 fn git_s(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git(root, args)?).trim().to_string())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStatus {
+    pub path: String,
+    pub status: String,
+    pub original_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Default)]
+pub struct GitStatus {
+    pub staged: Vec<FileStatus>,
+    pub unstaged: Vec<FileStatus>,
+}
+
+pub fn status(root: &Path) -> Result<GitStatus> {
+    if git(root, &["rev-parse", "--is-inside-work-tree"]).is_err() {
+        return Ok(GitStatus::default());
+    }
+    let prefix = String::from_utf8(git(root, &["rev-parse", "--show-prefix"])?)?.trim_end_matches('\n').to_string();
+    let raw = git(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])?;
+    let mut records = raw.split(|&b| b == 0).filter(|r| !r.is_empty());
+    let mut result = GitStatus::default();
+    while let Some(record) = records.next() {
+        if record.len() < 4 { bail!("无法解析 Git 文件状态"); }
+        let (mut x, mut y) = (record[0] as char, record[1] as char);
+        let full_path = String::from_utf8(record[3..].to_vec())?;
+        // -z 的重命名记录先给目标路径，随后单独给出原路径。
+        let full_original = if matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C') {
+            Some(String::from_utf8(records.next().ok_or_else(|| anyhow::anyhow!("重命名缺少原路径"))?.to_vec())?)
+        } else { None };
+        let path = full_path.strip_prefix(&prefix).map(String::from);
+        let original = full_original.as_deref().and_then(|p| p.strip_prefix(&prefix)).map(String::from);
+        let (path, original) = match (path, original) {
+            (Some(path), Some(original)) => (path, Some(original)),
+            (Some(path), None) => {
+                if full_original.is_some() {
+                    if matches!(x, 'R' | 'C') { x = 'A'; }
+                    if matches!(y, 'R' | 'C') { y = 'A'; }
+                }
+                (path, None)
+            }
+            (None, Some(original)) => {
+                // 移出工程只显示工程内删除；副本源文件没有被删除。
+                if x == 'C' || y == 'C' { continue; }
+                x = if x == 'R' { 'D' } else { ' ' };
+                y = if y == 'R' { 'D' } else { ' ' };
+                (original, None)
+            }
+            (None, None) => continue,
+        };
+        let conflict = x == 'U' || y == 'U' || matches!((x, y), ('A', 'A') | ('D', 'D'));
+        if x == '?' || conflict {
+            result.unstaged.push(FileStatus { path, status: "U".into(), original_path: original });
+            continue;
+        }
+        if x != ' ' && x != '!' {
+            result.staged.push(FileStatus { path: path.clone(), status: x.to_string(), original_path: original.clone() });
+        }
+        if y != ' ' && y != '!' {
+            result.unstaged.push(FileStatus { path, status: y.to_string(), original_path: if matches!(y, 'R' | 'C') { original } else { None } });
+        }
+    }
+    Ok(result)
+}
+
+fn validate_paths(root: &Path, paths: &[String]) -> Result<()> {
+    if paths.is_empty() { bail!("请选择要操作的文件"); }
+    let root = root.canonicalize()?;
+    for rel in paths {
+        let p = Path::new(rel);
+        if rel.is_empty() || rel.contains(['\\', ':', '\0']) || p.is_absolute()
+            || p.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
+            || rel.split('/').any(|s| s.eq_ignore_ascii_case(".git")) {
+            bail!("路径必须是工程内相对路径：{rel}");
+        }
+        // 删除的文件不存在，检查最近的现存父目录也能拦截符号链接越界。
+        let full = root.join(p);
+        let mut existing = full.as_path();
+        loop {
+            if let Ok(actual) = existing.canonicalize() {
+                if !actual.starts_with(&root) { bail!("路径越界：{rel}"); }
+                break;
+            }
+            existing = existing.parent().ok_or_else(|| anyhow::anyhow!("无效路径：{rel}"))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn stage(root: &Path, paths: &[String]) -> Result<()> {
+    validate_paths(root, paths)?;
+    let mut args = vec!["add", "-A", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    git(root, &args)?;
+    Ok(())
+}
+
+pub fn unstage(root: &Path, paths: &[String]) -> Result<()> {
+    validate_paths(root, paths)?;
+    let mut args = if git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() {
+        vec!["restore", "--staged", "--"]
+    } else {
+        vec!["rm", "--cached", "-r", "-f", "--"]
+    };
+    args.extend(paths.iter().map(String::as_str));
+    git(root, &args)?;
+    Ok(())
+}
+
+pub fn commit(root: &Path, message: &str) -> Result<String> {
+    if message.trim().is_empty() { bail!("请填写提交说明"); }
+    let mut child = git_command(root, &["-c", "i18n.commitEncoding=UTF-8", "commit", "-F", "-"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let write = child.stdin.take().unwrap().write_all(message.as_bytes());
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        let error = String::from_utf8_lossy(&out.stderr);
+        if error.contains("identity unknown") || error.contains("user.name") || error.contains("user.email") || error.contains("empty ident") || error.contains("auto-detect email") {
+            bail!("请先配置 git 用户名和邮箱\n{}", error.trim());
+        }
+        bail!("提交失败：{}", error.trim());
+    }
+    write?;
+    git_s(root, &["rev-parse", "HEAD"])
 }
 
 #[derive(Debug, Serialize)]
@@ -65,13 +195,14 @@ pub fn info(root: &Path, log_ref: Option<&str>, author: Option<&str>) -> GitInfo
     if git(root, &["rev-parse", "--is-inside-work-tree"]).is_err() {
         return GitInfo::default();
     }
-    let branch = git_s(root, &["rev-parse", "--abbrev-ref", "HEAD"]).ok().filter(|b| b != "HEAD");
+    let branch = git_s(root, &["symbolic-ref", "--short", "-q", "HEAD"]).ok();
     let base = ["main", "master"]
         .iter()
         .find(|b| git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).is_ok())
         .map(|s| s.to_string())
-        .filter(|b| Some(b) != branch.as_ref());
-    let dirty = git(root, &["status", "--porcelain", "-z"]).map(|o| o.split(|&b| b == 0).filter(|s| !s.is_empty()).count()).unwrap_or(0);
+        .filter(|_| !matches!(branch.as_deref(), Some("main" | "master")))
+        .filter(|_| git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok());
+    let dirty = status(root).map(|s| s.staged.iter().chain(&s.unstaged).map(|f| &f.path).collect::<std::collections::HashSet<_>>().len()).unwrap_or(0);
     let rf = log_ref.filter(|r| !r.is_empty()).unwrap_or("HEAD").to_string();
     let au = author.filter(|a| !a.is_empty()).map(|a| format!("--author={a}"));
     let mut args = vec!["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct", "-n", "100", rf.as_str()];
@@ -370,3 +501,7 @@ pub fn file_line_changes(root: &Path, rel: &str) -> Result<LineChanges> {
     }
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "git_workflow_tests.rs"]
+mod workflow_tests;
