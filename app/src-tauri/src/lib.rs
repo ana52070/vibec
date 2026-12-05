@@ -12,6 +12,7 @@ use vibec_core::{Project, ProjectView, store};
 
 mod files;
 mod settings;
+mod term;
 
 const LAUNCHER: &str = "launcher";
 // 卡片、便签、审阅信息共用 layout.json，读改写必须串行。
@@ -499,14 +500,42 @@ async fn install_cli() -> R<String> {
     Ok(d)
 }
 
+// 笔记路径固定；首次创建时校验目录与文件的真实路径，防止链接指向工程外。
+fn project_notes_path(root: &Path) -> R<PathBuf> {
+    let base = root.canonicalize().map_err(err)?;
+    let directory = base.join(".vibec");
+    std::fs::create_dir_all(&directory).map_err(err)?;
+    if directory.canonicalize().map_err(err)? != directory { return Err("笔记目录不能是符号链接".into()); }
+    let file = directory.join("notes.md");
+    if std::fs::symlink_metadata(&file).is_ok() && file.canonicalize().map_err(err)? != file { return Err("笔记文件不能是符号链接".into()); }
+    Ok(file)
+}
+#[tauri::command]
+async fn read_project_notes(window: WebviewWindow, st: State<'_, AppState>) -> R<String> {
+    let file = project_notes_path(&root_of(&st, &window)?)?;
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(err(e)),
+    }
+}
+#[tauri::command]
+async fn write_project_notes(window: WebviewWindow, st: State<'_, AppState>, content: String) -> R<()> {
+    let _guard = LAYOUT_WRITE.lock().map_err(err)?;
+    let file = project_notes_path(&root_of(&st, &window)?)?;
+    std::fs::write(file, content.as_bytes()).map_err(err)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(term::Terminals::default())
         .on_window_event(|w, e| {
             if let WindowEvent::Destroyed = e {
                 let app = w.app_handle();
+                app.state::<term::Terminals>().close_window(w.label());
                 if w.label().starts_with("p-") {
                     app.state::<AppState>().projects.lock().unwrap().remove(w.label());
                     // 最后一个工程窗口关掉 → 回到启动器（和 JetBrains 一样）
@@ -522,6 +551,12 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            term::term_spawn,
+            term::term_write,
+            term::term_resize,
+            term::term_kill,
+            read_project_notes,
+            write_project_notes,
             settings::get_settings,
             settings::save_settings,
             settings::open_settings,

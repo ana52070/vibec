@@ -22,7 +22,29 @@ function vibecWeb(): Plugin {
           return res.end("浏览器预览需要设置环境变量 VIBEC_ROOT");
         }
         const url = new URL(req.url, "http://x");
-        if (url.pathname === "/__vibec/symbols") {
+        if (url.pathname === "/__vibec/project-notes") {
+          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end("禁止跨站文件操作"); }
+          const notesPath = () => {
+            const base = fs.realpathSync(root), directory = path.join(base, '.vibec');
+            if (!fs.existsSync(directory)) fs.mkdirSync(directory);
+            if (fs.realpathSync(directory) !== directory) throw new Error('笔记目录不能是符号链接');
+            const file = path.join(directory, 'notes.md');
+            if (fs.lstatSync(file, { throwIfNoEntry: false }) && fs.realpathSync(file) !== file) throw new Error('笔记文件不能是符号链接');
+            return file;
+          };
+          res.setHeader('content-type', 'application/json; charset=utf-8');
+          if (req.method === 'GET') {
+            try { const file = notesPath(); res.end(JSON.stringify(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')); }
+            catch (e) { res.statusCode = 400; res.end(String(e)); }
+          } else if (req.method === 'POST') {
+            let body = ''; req.setEncoding('utf8');
+            req.on('data', c => { body += c; });
+            req.on('end', () => {
+              try { const { content } = JSON.parse(body); if (typeof content !== 'string') throw new Error('参数无效'); fs.writeFileSync(notesPath(), content, 'utf8'); res.end('null'); }
+              catch (e) { res.statusCode = 400; res.end(String(e)); }
+            });
+          } else { res.statusCode = 405; res.end('需要 GET 或 POST'); }
+        } else if (url.pathname === "/__vibec/symbols") {
           const args = ["-C", root, "symbols", "--json", "--prefix", url.searchParams.get("prefix") ?? "", "--limit", "100"];
           execFile(exe, args, { maxBuffer: 64 << 20 }, (err, out, errOut) => {
             res.statusCode = err ? 500 : 200;

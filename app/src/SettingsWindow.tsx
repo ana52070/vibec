@@ -5,7 +5,7 @@ import { ZOOM_LEVELS, resetSettings, updateSetting, useSettings, type Settings a
 
 const groups = [
   ['appearance', '外观', Icon.palette], ['editor', '编辑器', Icon.code], ['files', '文件', Icon.folder],
-  ['canvas', '画布', Icon.grid], ['prompt', '提示词', Icon.chat], ['general', '常规', Icon.sliders], ['about', '关于', Icon.info],
+  ['canvas', '画布', Icon.grid], ['prompt', '提示词', Icon.chat], ['terminal', '终端', Icon.terminal], ['general', '常规', Icon.sliders], ['about', '关于', Icon.info],
 ] as const;
 type Item = { key: keyof Values; title: string; desc: string; icon: ReactNode; segmented?: boolean; options?: [string | number, string][]; min?: number; max?: number; multiline?: boolean; hint?: string };
 const items: Item[] = [
@@ -25,6 +25,7 @@ const items: Item[] = [
   { key: 'canvas.cardsPerLane', icon: Icon.columns, title: '每条泳道最多卡片数', desc: '设置折叠泳道的常规卡片数量；线程入口和固定卡片优先保留。', min:3, max:8 },
   { key: 'canvas.lanesPerRow', icon: Icon.rows, title: '每行泳道数', desc: '超过此数量的线程排列到下一行。', min:3, max:8 },
   { key: 'canvas.detail', icon: Icon.detail, title: '默认展开卡片细节', desc: '显示白话步骤与完整备注。' },
+  { key: 'terminal.shell', icon: Icon.code, title: '终端 shell', desc: '留空自动选择：Windows 使用 PowerShell，其他平台使用 $SHELL 或 bash。填写可执行文件名称或完整路径，新建终端时生效。' },
   { key: 'prompt.extra', icon: Icon.pen, title: '附加要求', desc: '追加到复制给 harness 的提示词末尾。', multiline:true },
   { key: 'prompt.includeSkillPath', icon: Icon.link, title: '包含 SKILL.md 路径', desc: '在提示词开头附上工程内的 vibec 工作规则路径。' },
   { key: 'general.showLauncherOnClose', icon: Icon.window, title: '关闭最后一个工程窗口时显示启动器', desc: '便于继续选择其他工程。' },
