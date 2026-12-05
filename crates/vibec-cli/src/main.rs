@@ -19,6 +19,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// 列出用户已回答、等待 AI 处理的问题
+    Answers {
+        #[arg(long)]
+        json: bool,
+    },
     /// 全工程文本搜索，输出 JSON
     Grep {
         query: String,
@@ -117,6 +122,27 @@ fn tag(s: Status) -> &'static str {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Answers { json } => {
+            let p = Project::open(&cli.dir)?;
+            let layout = vibec_core::store::load_layout(&p.root)?;
+            let items: Vec<_> = p.graph.functions.iter().filter_map(|f| {
+                let a = layout.answers.get(&f.id)?;
+                let question = p.ann.functions.get(&f.id).map(|a| a.note.as_str()).unwrap_or("");
+                (a.status(&f.hash, question) == "待 AI 处理").then(|| serde_json::json!({
+                    "id": f.id, "qual": f.qual, "file": f.file, "line": f.line,
+                    "question": a.question, "choice": a.choice, "custom": a.custom, "at": a.at
+                }))
+            }).collect();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&items)?);
+            } else if items.is_empty() {
+                println!("没有待处理的回答");
+            } else {
+                for item in items {
+                    println!("{}（{}:{}）\n  问题：{}\n  回答：{}", item["qual"].as_str().unwrap(), item["file"].as_str().unwrap(), item["line"], item["question"].as_str().unwrap(), item["choice"].as_str().unwrap());
+                }
+            }
+        }
         Cmd::Grep { query, case_sensitive, whole_word, regex, include, all, max_results } => {
             anyhow::ensure!(cli.dir.is_dir(), "不是目录：{}", cli.dir.display());
             let q = vibec_core::search::SearchQuery { query, case_sensitive, whole_word, regex, include, include_excluded: all, max_results };
@@ -241,7 +267,12 @@ fn run() -> Result<()> {
                     println!("  注意：{}", a.note);
                 }
             }
-            if let Some(n) = vibec_core::store::load_layout(&p.root).ok().and_then(|l| l.notes.get(&f.id).cloned()) {
+            let layout = vibec_core::store::load_layout(&p.root)?;
+            if let Some(a) = layout.answers.get(&f.id) {
+                let question = p.ann.functions.get(&f.id).map(|a| a.note.as_str()).unwrap_or("");
+                println!("\n用户回答：{} · {}\n  问题：{}", a.choice, a.status(&f.hash, question), a.question);
+            }
+            if let Some(n) = layout.notes.get(&f.id) {
                 println!("\n用户备注（用户在 vibec 里写的，只读，不要改）：{}", n);
             }
             if !no_code {

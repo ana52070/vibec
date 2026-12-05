@@ -7,6 +7,7 @@ import { search, searchKeymap, openSearchPanel, gotoLine } from "@codemirror/sea
 import { api, inTauri, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
 import { resolveName, type Index } from "./graph";
 import { cppExtensions } from "./codeTheme";
+import { answerStatus } from "./answers";
 
 export interface EditorProps {
   rel: string;
@@ -204,7 +205,10 @@ export default function Editor(props: EditorProps) {
             const h = document.createElement("strong"); h.textContent = f.annotation!.summary; dom.append(h);
             if (f.status === "stale") { const stale = document.createElement("p"); stale.className = "ed-stale"; stale.textContent = "代码已改，说明待更新"; dom.append(stale); }
             const ol = document.createElement("ol"); for (const step of f.annotation!.steps) { const li = document.createElement("li"); li.textContent = step; ol.append(li); } dom.append(ol);
-            if (f.annotation!.note) { const note = document.createElement("p"); note.textContent = f.annotation!.note; dom.append(note); } return { dom };
+            if (f.annotation!.note) { const note = document.createElement("p"); note.textContent = f.annotation!.note; dom.append(note); }
+            const answer = latest.current.project.layout.answers?.[f.id];
+            if (answer) { const status = document.createElement("p"); status.textContent = `你的回答：${answer.ignored ? "忽略" : answer.choice} · ${answerStatus(f, answer)}`; dom.append(status); }
+            return { dom };
           } };
         }),
         EditorView.updateListener.of(update => {

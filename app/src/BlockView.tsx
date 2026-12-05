@@ -1,6 +1,7 @@
 // 函数逻辑大纲：像 Keil 的 Call Graph 一样缩进，判断 / 循环 / 调用一行一行往下读
 import { useEffect, useState } from "react";
-import { api, shortName, type Block, type Fn } from "./api";
+import { api, shortName, type Answer, type Block, type Fn } from "./api";
+import QuestionBox from "./QuestionBox";
 import { resolveName, type Index } from "./graph";
 import NoteBox from "./NoteBox";
 
@@ -205,6 +206,8 @@ function Blocks({ fn, c }: { fn: Fn; c: Ctx }) {
 }
 
 interface Props {
+  answer?: Answer;
+  onAnswer: (answer: Answer | null) => void;
   onOpenFile?: (rel: string, line: number) => void;
   fn: Fn;
   ix: Index;
@@ -216,7 +219,7 @@ interface Props {
   changedLines?: (id: string) => [number, number][];
 }
 
-export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover, changedLines, onOpenFile }: Props) {
+export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover, changedLines, onOpenFile, answer, onAnswer }: Props) {
   const a = fn.annotation;
   const c: Ctx = { ix, fn, depth: 0, onOpen, onHover, version, changedLines };
   const starters = (ix.inc.get(fn.id) ?? []).filter((e) => e.kind === "spawn" || e.kind === "flow");
@@ -247,7 +250,7 @@ export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHov
             )}
           </div>
         )}
-        {a?.note && <div className="owarn">⚠ {a.note}</div>}
+        <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />
         <NoteBox value={note} onSave={onNote} />
         <div className="octx">
           {starters.map((e) => (

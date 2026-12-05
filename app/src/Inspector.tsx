@@ -1,9 +1,12 @@
-import { shortName, type Fn, type GEdge, type ProjectView } from "./api";
+import { shortName, type Answer, type Fn, type GEdge, type ProjectView } from "./api";
+import QuestionBox from "./QuestionBox";
 import CodePane from "./CodePane";
 import type { Index } from "./graph";
 import NoteBox from "./NoteBox";
 
 interface Props {
+  answer?: Answer;
+  onAnswer: (answer: Answer | null) => void;
   onOpenFile?: (rel: string, line: number) => void;
   onClose: () => void;
   fn: Fn;
@@ -46,7 +49,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
   );
 }
 
-export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile }: Props) {
+export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer }: Props) {
   const a = fn.annotation;
   const [label, cls] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
@@ -82,13 +85,13 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
                 ))}
               </ol>
             )}
-            {a.note && <div className="card-note">⚠ {a.note}</div>}
           </div>
         ) : (
           <div className="ins-ann dim small">
             在 harness 里运行 <code>vibec stale</code>，让 AI 按 skill 补白话说明。
           </div>
         )}
+        <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />
         <NoteBox value={note} onSave={onNote} />
         <div className="ins-grid">
           <Links title="谁调用它" edges={ix.inc.get(fn.id) ?? []} pick={(e) => e.from} ix={ix} onSelect={onSelect} />

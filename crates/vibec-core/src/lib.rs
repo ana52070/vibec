@@ -219,7 +219,7 @@ impl Project {
                             errs.push(format!("{}：块标签行号 {ln} 不在函数范围 {}-{} 内", f.id, f.line, f.end_line));
                         }
                     }
-                    Annotation { hash: f.hash.clone(), summary: a.summary.trim().to_string(), steps: a.steps, note: a.note.unwrap_or_default(), updated: now(), blocks }
+                    Annotation { hash: f.hash.clone(), summary: a.summary.trim().to_string(), steps: a.steps, note: a.note.unwrap_or_default(), choices: a.choices.unwrap_or_default(), updated: now(), blocks }
                 },
             );
             n += 1;
@@ -333,6 +333,8 @@ pub struct AnnotateItem {
     pub steps: Vec<String>,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default)]
+    pub choices: Option<Vec<String>>,
     /// 积木块标签：绝对行号 → 白话
     #[serde(default)]
     pub blocks: std::collections::BTreeMap<u32, String>,

@@ -403,6 +403,14 @@ async fn save_reviewed(window: WebviewWindow, st: State<'_, AppState>, reviewed:
     store::save_layout(&root, &l).map_err(err)
 }
 
+#[tauri::command]
+async fn save_answers(window: WebviewWindow, st: State<'_, AppState>, answers: BTreeMap<String, store::Answer>) -> R<()> {
+    let root = root_of(&st, &window)?;
+    let mut l = store::load_layout(&root).map_err(err)?;
+    l.answers = answers;
+    store::save_layout(&root, &l).map_err(err)
+}
+
 // ---------- 安装 CLI ----------
 
 #[derive(Serialize)]
@@ -502,6 +510,7 @@ pub fn run() {
             git_info,
             git_changes,
             save_reviewed,
+            save_answers,
             tools_status,
             install_cli
         ])
