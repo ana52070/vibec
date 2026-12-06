@@ -1,3 +1,4 @@
+import { MI } from "./menuIcons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
@@ -59,13 +60,13 @@ export default function App() {
   const openProjectMenu = async (element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
     const run = (task: Promise<void>) => { void task.catch(e => setError(String(e))); };
-    const items: MenuItem[] = [{ label: "打开其他工程…", onClick: () => run(launcher.show()) }];
+    const items: MenuItem[] = [{ label: "打开其他工程…", icon: MI.open, onClick: () => run(launcher.show()) }];
     try {
       const normalize = (path: string) => path.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
       const recent = (await launcher.recent()).filter(item => normalize(item.path) !== normalize(project?.root ?? '')).slice(0, 8);
-      if (recent.length) items.push("-", ...recent.map(item => ({ label: `最近工程 · ${item.name}`, hint: item.path, disabled: !item.exists, onClick: () => run(launcher.openWindow(item.path)) })));
+      if (recent.length) items.push("-", ...recent.map(item => ({ label: `最近工程 · ${item.name}`, icon: MI.recent, hint: item.path, disabled: !item.exists, onClick: () => run(launcher.openWindow(item.path)) })));
     } catch (e) { setError(String(e)); }
-    if (project) items.push("-", { label: "在文件资源管理器中显示工程目录", onClick: () => run(api.revealPath("")) });
+    if (project) items.push("-", { label: "在文件资源管理器中显示工程目录", icon: MI.reveal, onClick: () => run(api.revealPath("")) });
     setProjectMenu({ x: rect.left, y: rect.bottom + 4, items });
   };
   const [mode, setMode] = useState<Mode>({ mode: "zones" });
@@ -454,21 +455,15 @@ export default function App() {
     if (mode.mode === "blocks" && cur)
       return (
         <div className="inspector">
-          <div className="code-h">
-            <span className="mono">
-              {focus?.file ?? cur.file}
-              {focus ? ` : ${focus.from}–${focus.to}` : ` : ${cur.line}–${cur.endLine}`}
-            </span>
-          </div>
           {focus && focus.file !== cur.file ? (
-            <CodePane file={focus.file} from={focus.from} to={focus.to} focus={focus} version={version} />
+            <CodePane file={focus.file} from={focus.from} to={focus.to} focus={focus} version={version} onOpen={openFile} />
           ) : (
-            <CodePane file={cur.file} from={cur.line} to={cur.endLine} focus={focus} version={version} />
+            <CodePane file={cur.file} from={cur.line} to={cur.endLine} focus={focus} version={version} onOpen={openFile} />
           )}
         </div>
       );
     if (sel && ix) return <Inspector specRequest={requests.find(r => r.kind === 'spec' && r.target === sel.id && activeRequest(r))} onEditSpec={() => editRequest({ kind: 'spec', target: sel.id })} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
-    if (selVar && project && ix) return <VarInspector project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
+    if (selVar && project && ix) return <VarInspector onOpenFile={openFile} project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
   };
 

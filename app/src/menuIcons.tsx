@@ -8,6 +8,12 @@ const I = (d: string): ReactNode => (
 );
 
 export const MI = {
+  collapse: I("M4 8h12v12H4zM8 4h12v12M7 14h6"),
+  closeRight: I("M4 4h16v16H4zM10 4v16M13 9l4 6M17 9l-4 6"),
+  saveAll: I("M8 3h10l3 3v11M3 7h11l3 3v11H3zM6 7v5h7V7M6 21v-5h8v5"),
+  fitView: I("M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 8h8v8H8z"),
+  recent: I("M12 4a8 8 0 1 0 8 8 8 8 0 0 0-8-8ZM12 7v5l3 2"),
+  lineEnding: I("M19 5v9H5M9 10l-4 4 4 4"),
   cut: I("M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8.1 7.9 20 20M8.1 16.1 20 4"),
   copy: I("M9 9h11v11H9zM5 15H4V4h11v1"),
   paste: I("M9 4h6v3H9zM15 5h3v16H6V5h3"),

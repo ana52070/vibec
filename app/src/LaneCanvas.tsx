@@ -1,3 +1,4 @@
+import { MI } from "./menuIcons";
 import { useSettings } from './settings';
 import {
   Background,
@@ -618,22 +619,22 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         if (n?.type === "card") {
           const f = n.data.fn;
           setMenu({ x: e.clientX, y: e.clientY, items: [
-            { label: "改这个函数…", onClick: () => onEditRequest({ kind: 'modify', target: f.id }) },
-            { label: "在下面新增调用的函数…", onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }, n) },
-            { label: "打开源码", disabled: !onOpenFile, onClick: () => onOpenFile?.(f.file, f.line) },
-            { label: "看逻辑", onClick: () => onOpen(n.id) },
+            { label: "改这个函数…", icon: MI.edit, onClick: () => onEditRequest({ kind: 'modify', target: f.id }) },
+            { label: "在下面新增调用的函数…", icon: MI.addChild, onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }, n) }, "-",
+            { label: "打开源码", icon: MI.code, disabled: !onOpenFile, onClick: () => onOpenFile?.(f.file, f.line) },
+            { label: "看逻辑", icon: MI.logic, onClick: () => onOpen(n.id) },
           ] });
         } else if (n?.type === 'draft') setMenu({ x: e.clientX, y: e.clientY, items: [
-          { label: '编辑草稿…', onClick: () => onEditRequest(n.data.request) },
-          { label: '在下面新增调用的函数…', onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }, n) },
-          { label: '删除草稿', onClick: () => onPatchRequests([{ id: n.id, status: 'dropped' }]) },
+          { label: '编辑草稿…', icon: MI.edit, onClick: () => onEditRequest(n.data.request) },
+          { label: '在下面新增调用的函数…', icon: MI.addChild, onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }, n) },
+          "-", { label: '删除草稿', icon: MI.trash, onClick: () => onPatchRequests([{ id: n.id, status: 'dropped' }]) },
         ] });
         else if (!n) setMenu({ x: e.clientX, y: e.clientY, items: [
-          { label: '新增函数草稿…', onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }) },
-          { label: '新增线程草稿…', onClick: () => newDraft('new_thread', { x: e.clientX, y: e.clientY }) },
-          { label: "新建便签", onClick: () => addStickyAt({ x: e.clientX, y: e.clientY }) },
-          { label: "适应视图", onClick: () => { void rf.fitView({ padding: 0.08, duration: 250 }); } },
-          { label: "重置此视图布局", onClick: reset },
+          { label: '新增函数草稿…', icon: MI.plus, onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }) },
+          { label: '新增线程草稿…', icon: MI.thread, onClick: () => newDraft('new_thread', { x: e.clientX, y: e.clientY }) },
+          { label: "新建便签", icon: MI.sticky, onClick: () => addStickyAt({ x: e.clientX, y: e.clientY }) },
+          "-", { label: "适应视图", icon: MI.fitView, onClick: () => { void rf.fitView({ padding: 0.08, duration: 250 }); } },
+          { label: "重置此视图布局", icon: MI.refresh, onClick: reset },
         ] });
       }}>
     <ReactFlow

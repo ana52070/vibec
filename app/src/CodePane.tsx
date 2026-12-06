@@ -13,6 +13,7 @@ interface Props {
   focus?: { from: number; to: number } | null;
   /** 工程刷新计数，变了就重读文件 */
   version: number;
+  onOpen?: (file: string, line: number) => void;
 }
 
 const theme = EditorView.theme({
@@ -35,7 +36,7 @@ function decorations(state: EditorState, from: number, to: number, focus?: { fro
   return EditorView.decorations.of(b.finish());
 }
 
-export default function CodePane({ file, from, to, focus, version }: Props) {
+export default function CodePane({ file, from, to, focus, version, onOpen }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const deco = useRef(new Compartment());
@@ -89,5 +90,12 @@ export default function CodePane({ file, from, to, focus, version }: Props) {
     });
   }, [from, to, focus?.from, focus?.to, text]);
 
-  return <div className="code-host" ref={host} />;
+  const path = file.replace(/\\/g, "/");
+  const slash = path.lastIndexOf("/") + 1;
+  const title = <><span className="code-pane-path">{path.slice(0, slash)}<strong>{path.slice(slash)}</strong></span><span className="code-pane-lines"> : {from}–{to}</span></>;
+  return <div className="code-pane">
+    {onOpen ? <button className="code-pane-title" title={`在编辑器中打开 ${path}:${from}`} onClick={() => onOpen(file, from)}>{title}</button>
+      : <div className="code-pane-title">{title}</div>}
+    <div className="code-host" ref={host} />
+  </div>;
 }

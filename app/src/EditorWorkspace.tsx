@@ -1,3 +1,4 @@
+import { MI } from "./menuIcons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorProps } from "./Editor";
 import Editor from "./Editor";
@@ -34,18 +35,18 @@ export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, r
     const close = (kind: CloseKind) => () => g.requestClose(closeCandidates(s, group, id, kind));
     const tab = s.tabs.find(t => t.id === id);
     const items: MenuItem[] = tab ? [
-      { label: "关闭", hint: "Ctrl+W", onClick: close("one") },
-      { label: "关闭其他", onClick: close("others") },
-      { label: "关闭右侧", onClick: close("right") },
-      { label: "关闭已保存", onClick: close("saved") },
-      { label: "关闭全部", onClick: close("all") }, "-",
-      { label: "保存", hint: "Ctrl+S", onClick: () => { void g.saveIds([id]); } },
-      { label: "全部保存", onClick: () => { void g.saveIds(s.tabs.map(t => t.id)); } }, "-",
-      { label: "复制路径", onClick: () => { void navigator.clipboard.writeText(`${editorProps.project.root.replace(/[\\/]$/, "")}/${tab.rel}`).catch(() => {}); } },
-      { label: "复制相对路径", onClick: () => { void navigator.clipboard.writeText(tab.rel).catch(() => {}); } },
-      { label: "在资源管理器中显示", onClick: () => { g.activate(group, id); onReveal(tab.rel); } }, "-",
-      { label: "向右拆分", hint: "Ctrl+\\", onClick: () => g.dispatch({ type: "split", id, newId: crypto.randomUUID() }) },
-    ] : [ { label: "关闭其他", onClick: close("others") }, { label: "关闭全部", onClick: close("all") } ];
+      { label: "关闭", icon: MI.close, hint: "Ctrl+W", onClick: close("one") },
+      { label: "关闭其他", icon: MI.closeAll, onClick: close("others") },
+      { label: "关闭右侧", icon: MI.closeRight, onClick: close("right") },
+      { label: "关闭已保存", icon: MI.check, onClick: close("saved") },
+      { label: "关闭全部", icon: MI.closeAll, onClick: close("all") }, "-",
+      { label: "保存", icon: MI.save, hint: "Ctrl+S", onClick: () => { void g.saveIds([id]); } },
+      { label: "全部保存", icon: MI.saveAll, onClick: () => { void g.saveIds(s.tabs.map(t => t.id)); } }, "-",
+      { label: "复制路径", icon: MI.path, onClick: () => { void navigator.clipboard.writeText(`${editorProps.project.root.replace(/[\\/]$/, "")}/${tab.rel}`).catch(() => {}); } },
+      { label: "复制相对路径", icon: MI.copy, onClick: () => { void navigator.clipboard.writeText(tab.rel).catch(() => {}); } },
+      { label: "在资源管理器中显示", icon: MI.reveal, onClick: () => { g.activate(group, id); onReveal(tab.rel); } }, "-",
+      { label: "向右拆分", icon: MI.split, hint: "Ctrl+\\", onClick: () => g.dispatch({ type: "split", id, newId: crypto.randomUUID() }) },
+    ] : [ { label: "关闭其他", icon: MI.closeAll, onClick: close("others") }, { label: "关闭全部", icon: MI.closeAll, onClick: close("all") } ];
     setMenu({ x, y, items });
   };
   return <>
