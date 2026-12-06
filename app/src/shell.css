@@ -656,3 +656,6 @@ body { font-size: var(--set-ui-font-size); }
 .request-editor textarea { min-height: 82px; resize: vertical; }
 .request-old { color: var(--mute); margin: 10px 0; font-size: 12px; }
 .request-spec-compare { border-left: 2px solid #7c3aed; padding: 10px 12px; font-size: 12px; margin-bottom: 14px; }
+.nav-history-btn { width: 26px; height: 24px; flex: 0 0 26px; border: 0; border-radius: 4px; background: transparent; color: inherit; font-size: 17px; cursor: pointer; }
+.nav-history-btn:hover:not(:disabled) { background: var(--hover, #8882); }
+.nav-history-btn:disabled { opacity: .3; cursor: default; }
