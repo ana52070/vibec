@@ -14,6 +14,12 @@ pub struct Request {
     pub id: String,
     pub kind: String,
     pub target: Option<String>,
+    #[serde(default)]
+    pub quote: Option<String>,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub line: Option<[u32; 2]>,
     pub to: Option<String>,
     pub link_kind: Option<String>,
     pub text: String,
@@ -56,11 +62,12 @@ fn lock(root: &Path) -> Result<File> {
 
 fn validate(r: &Request) -> Result<()> {
     ensure!(!r.id.trim().is_empty(), "变更单 ID 不能为空");
-    ensure!(["modify", "new_fn", "new_thread", "link", "spec"].contains(&r.kind.as_str()), "变更单类型无效");
+    ensure!(["modify", "new_fn", "new_thread", "link", "spec", "question"].contains(&r.kind.as_str()), "变更单类型无效");
     ensure!(["draft", "sent", "done", "dropped"].contains(&r.status.as_str()), "变更单状态无效");
     ensure!(r.x.is_none_or(f64::is_finite) && r.y.is_none_or(f64::is_finite), "草稿位置无效");
     if r.status == "dropped" { return Ok(()); }
-    if ["modify", "new_fn", "new_thread"].contains(&r.kind.as_str()) { ensure!(!r.text.trim().is_empty(), "请填写要做什么"); }
+    if ["modify", "new_fn", "new_thread", "question"].contains(&r.kind.as_str()) { ensure!(!r.text.trim().is_empty(), "请填写要做什么"); }
+    ensure!(r.line.is_none_or(|[start, end]| start > 0 && end >= start), "源码行号范围无效");
     if ["modify", "spec", "link"].contains(&r.kind.as_str()) { ensure!(r.target.as_ref().is_some_and(|s| !s.is_empty()), "缺少目标函数"); }
     if r.kind == "new_thread" { ensure!(r.name.as_ref().is_some_and(|s| !s.trim().is_empty()), "请填写线程名"); }
     if r.kind == "link" { ensure!(r.to.as_ref().is_some_and(|s| !s.is_empty()) && matches!(r.link_kind.as_deref(), Some("call" | "notify")), "关系端点或类型无效"); }
@@ -115,6 +122,20 @@ pub fn done(root: &Path, id: &str, note: Option<String>) -> Result<Requests> {
 mod tests {
     use super::*;
     fn request(id: &str) -> Value { serde_json::json!({"id":id,"kind":"modify","target":"main.c#main","text":"改为 50ms","status":"draft","created":1}) }
+    #[test]
+    fn question_context_roundtrips_and_empty_question_is_rejected() {
+        let root = std::env::temp_dir().join(format!("vibec-question-{}", std::process::id()));
+        let q = serde_json::json!({"id":"q","kind":"question","text":"为何等待？","file":"main.c","line":[4,6],"quote":"wait();","status":"draft","created":1});
+        merge(&root, vec![q.clone()]).unwrap();
+        let loaded = serde_json::to_value(&load(&root).unwrap().requests[0]).unwrap();
+        assert_eq!(loaded["quote"], "wait();");
+        assert_eq!(loaded["line"], serde_json::json!([4,6]));
+        assert!(merge(&root, vec![serde_json::json!({"id":"q","text":" "})]).is_err());
+        assert!(merge(&root, vec![serde_json::json!({"id":"q","line":[6,4]})]).is_err());
+        done(&root, "q", Some("等待中断".into())).unwrap();
+        assert_eq!(load(&root).unwrap().requests[0].done_note.as_deref(), Some("等待中断"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn roundtrip_done_and_merge() {
         let root = std::env::temp_dir().join(format!("vibec-requests-{}-{}", std::process::id(), crate::store::now()));

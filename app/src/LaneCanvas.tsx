@@ -619,6 +619,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         if (n?.type === "card") {
           const f = n.data.fn;
           setMenu({ x: e.clientX, y: e.clientY, items: [
+            { label: '提问…', icon: MI.ask, onClick: () => onEditRequest({ kind: 'question', target: f.id }) },
             { label: "改这个函数…", icon: MI.edit, onClick: () => onEditRequest({ kind: 'modify', target: f.id }) },
             { label: "在下面新增调用的函数…", icon: MI.addChild, onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }, n) }, "-",
             { label: "打开源码", icon: MI.code, disabled: !onOpenFile, onClick: () => onOpenFile?.(f.file, f.line) },
@@ -630,6 +631,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
           "-", { label: '删除草稿', icon: MI.trash, onClick: () => onPatchRequests([{ id: n.id, status: 'dropped' }]) },
         ] });
         else if (!n) setMenu({ x: e.clientX, y: e.clientY, items: [
+          { label: '提问…', icon: MI.ask, onClick: () => onEditRequest({ kind: 'question' }) },
           { label: '新增函数草稿…', icon: MI.plus, onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }) },
           { label: '新增线程草稿…', icon: MI.thread, onClick: () => newDraft('new_thread', { x: e.clientX, y: e.clientY }) },
           { label: "新建便签", icon: MI.sticky, onClick: () => addStickyAt({ x: e.clientX, y: e.clientY }) },

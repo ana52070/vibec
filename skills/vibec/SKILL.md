@@ -160,5 +160,6 @@ note 若是需要用户确认或选择的问题，同时给 `choices`：2～3 �
 - 修改函数、改规格、新增关系：先执行 `vibec show <ID>` 确认函数锚点，再修改代码。草稿 ID 对应变更单中的新增函数或线程，先解析对应条目。
 - 新增函数、新增线程：依据需求选择合适文件与名字，遵循工程现有风格，落实 parent、lane 与启动关系。
 - 改规格：按 new 的 summary / steps 修改实现，再更新白话说明；old 用来对照原行为。
+- 提问（kind 为 `question`）：只回答问题，不改代码。结合 target 函数或 file、line 行号范围、quote 选中源码理解上下文；通过 `vibec requests --done <id> --note "<答案>"` 写回答案，画布变更单会展示该答案。必要时也更新该函数说明的 note。
 - 每完成一条执行 `vibec requests --done <id> --note "做了什么"`，并按本 skill 的现有规则更新白话说明和 review 审阅要点。
 - 无法实现或需要确认的条目保留待处理，在汇报中说明具体原因。

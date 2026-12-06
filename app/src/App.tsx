@@ -2,7 +2,7 @@ import { MI } from "./menuIcons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
-import { answersPrompt, pendingAnswers, type PendingAnswer } from "./answers";
+import { pendingAnswers } from "./answers";
 import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
@@ -17,8 +17,9 @@ import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
 import LaneCanvas from "./LaneCanvas";
 import ReviewPanel from "./ReviewPanel";
+import { buildLoopPrompt, copyLoopPrompt, copyPreparedPrompt, loopItems, type LoopInput } from './loopPrompt';
 import RequestsPanel, { RequestEditor } from './RequestsPanel';
-import { activeRequest, copyRequests, type Request, type RequestPatch } from './requests';
+import { activeRequest, type Request, type RequestPatch } from './requests';
 import Explorer from "./Explorer";
 import { QuickOpen, useQuickOpenHotkey } from "./QuickOpen";
 import { SearchPanel } from "./SearchPanel";
@@ -27,15 +28,11 @@ import TitleBar, { Icon } from "./TitleBar";
 import ContextMenu, { type MenuState, type MenuItem } from "./ContextMenu";
 import { buildIndex } from "./graph";
 import { buildLanes } from "./lanes";
-import { useSettings, type Settings } from './settings';
+import { useSettings } from './settings';
 import { isExcluded } from './settingsModel';
 
 /** 工程窗口由启动器打开：index.html?root=<工程路径>；浏览器预览模式下由 VIBEC_ROOT 决定 */
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
-
-const harnessPrompt = (root: string, settings: Settings, pending: PendingAnswer[]) =>
-  `${settings['prompt.includeSkillPath'] ? `请先完整阅读 ${root}/.vibec/SKILL.md（vibec 的工作规则），然后按它更新这个工程的画布说明。` : '请更新这个工程的画布说明。'}工程目录：${root}
-先运行 vibec -C "${root}" stale -l 30，按 vibec 的写法规则，优先给线程入口、常驻循环和核心流程函数写白话说明（summary / steps / note）和积木块标签，写完再跑一次 stale 确认。${settings['prompt.extra'].trim() ? '\n\n' + settings['prompt.extra'] : ''}` + answersPrompt(pending);
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
 /** 右侧图标栏：审阅 / 笔记 / 详情 / 提交 / 未提交改动 */
@@ -81,6 +78,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [requests, setRequests] = useState<Request[]>([]);
   const [requestEditor, setRequestEditor] = useState<Request | null>(null);
+  const [excluded, setExcluded] = useState<string[]>([]);
   const [requestsCopied, setRequestsCopied] = useState(false);
   const requestQueue = useRef<Promise<void>>(Promise.resolve());
   const requestSequence = useRef(0);
@@ -357,15 +355,20 @@ export default function App() {
   }, [ix, mode]);
 
   const pick = () => (inTauri ? launcher.show().catch((e) => setError(String(e))) : openPath("web"));
-  const [copied, setCopied] = useState(false);
-  const copyPrompt = async (changesOnly = false) => {
-    if (!project) return;
-    try {
-      await copyRequests(requestQueue.current, api.requests, project, text => navigator.clipboard.writeText(text), patchRequests,
-        changes => (changesOnly ? changes : harnessPrompt(project.root, settings, pending) + (changes ? '\n\n' + changes : '')) + (attachNotes && projectNotes.text.trim() ? `\n\n## 我的笔记/测试记录\n\n${projectNotes.text}` : ''));
-      setCopied(true); setRequestsCopied(true);
-      window.setTimeout(() => { setCopied(false); setRequestsCopied(false); }, 2000);
-    } catch (e) { setError(String(e)); }
+  const loopInput: LoopInput | null = project ? { project, requests, answers: pending, notes: projectNotes.text, attachNotes, extra: settings['prompt.extra'], excluded } : null;
+  const pendingCount = loopInput ? loopItems(loopInput).length : 0;
+  const preparePrompt = async () => {
+    await requestQueue.current;
+    const current = await api.requests();
+    setRequests(current);
+    return buildLoopPrompt({ ...loopInput!, requests: current });
+  };
+  const copyPrompt = async (preview?: ReturnType<typeof buildLoopPrompt>) => {
+    if (!loopInput) return;
+    if (preview) await copyPreparedPrompt(preview, text => navigator.clipboard.writeText(text), patchRequests);
+    else await copyLoopPrompt(requestQueue.current, api.requests, loopInput, text => navigator.clipboard.writeText(text), patchRequests);
+    setRequestsCopied(true);
+    window.setTimeout(() => setRequestsCopied(false), 2000);
   };
 
   const openBlocks = (id: string) => {
@@ -534,7 +537,7 @@ export default function App() {
 
   const appendProjectNote = (text: string) => { projectNotes.append(text); setRail('notes'); setRightOpen(true); };
   const rightPane = () => {
-    if (rail === 'requests' && project) return <RequestsPanel requests={requests} project={project} copied={requestsCopied} onCopy={() => void copyPrompt(true)} onSelect={id => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(id); }} onEdit={editRequest} onPatch={patches => patchRequests(patches).catch(e => setError(String(e)))} />;
+    if (rail === 'requests' && project) return <RequestsPanel requests={requests} project={project} copied={requestsCopied} input={loopInput!} onExcluded={setExcluded} onPrepare={preparePrompt} onCopy={copyPrompt} onSelect={id => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(id); }} onEdit={editRequest} onPatch={patches => patchRequests(patches).catch(e => setError(String(e)))} />;
     if (rail === 'notes') return <NotesPanel notes={projectNotes} attach={attachNotes} onAttach={setAttachNotes} />;
     if (rail === "commits")
       return (
@@ -646,7 +649,6 @@ export default function App() {
       {project && project.stats.fresh + project.stats.stale === 0 && (
         <div className="banner">
           <b>这个工程还没有白话说明。</b>卡片上暂时只有函数名。把提示词发给 harness（Claude Code 等），AI 会按 vibec skill 补说明，写完这里会自动刷新。
-          <button onClick={() => void copyPrompt()}>{copied ? "已复制 ✓" : "复制提示词"}</button>
         </div>
       )}
 
@@ -688,7 +690,7 @@ export default function App() {
             <EditorWorkspace groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
               editorProps={{ project, ix, version, onCursor: (rel, line) => {
                 if (editorGroups.currentTab?.rel === rel) recordLocation({ kind: "editor", rel, line });
-              }, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote }}
+              }, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote, onQuestion: editRequest }}
               ranges={rel => changes?.functions.filter(f => f.file === rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []}
               onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}>
             {mode.mode === "zones" ? (
@@ -781,9 +783,7 @@ export default function App() {
             已说明 {s.fresh}
           </span>
           {s.stale > 0 && <span className="sb-i red">待重读 {s.stale}</span>}
-          <span className="sb-i link" onClick={() => void copyPrompt()} title="复制一段提示词给 harness：读 .vibec/SKILL.md，补写 / 更新白话说明">
-            {copied ? "已复制 ✓" : `复制给 AI 的提示词${pending.length ? ` · ${pending.length} 条回答` : ""}${draftCount ? ` · ${draftCount} 条变更` : ''}`}
-          </span>
+          <button className="sb-i link" onClick={() => { setRail('requests'); setRightOpen(true); }} title="打开变更单，选择本轮交给 AI 的内容">变更单 · 待发送 {pendingCount}</button>
           <button className="sb-term" aria-pressed={terminalOpen} title="切换终端（Ctrl+`）" onClick={() => setTerminalOpen(value => !value)}>终端</button>
           {flash && <span className="sb-i flash">{flash}</span>}
           {editorGroups.currentTab ? <EditorStatusBar groups={editorGroups} /> : <span className="sb-hint">{mode.mode === "zones" ? "单击看详情 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</span>}

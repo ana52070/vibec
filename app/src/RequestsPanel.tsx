@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { buildLoopPrompt, loopItems, type LoopInput } from './loopPrompt';
+import PromptPreview from './PromptPreview';
 import type { ProjectView } from './api';
 import { activeRequest, possiblyHandled, requestLabels, type Request, type RequestPatch } from './requests';
 
@@ -6,7 +8,10 @@ interface Props {
   requests: Request[];
   project: ProjectView;
   copied: boolean;
-  onCopy: () => void;
+  input: LoopInput;
+  onExcluded: (ids: string[]) => void;
+  onPrepare: () => Promise<ReturnType<typeof buildLoopPrompt>>;
+  onCopy: (preview?: ReturnType<typeof buildLoopPrompt>) => Promise<void>;
   onSelect: (id: string) => void;
   onEdit: (r: Request) => void;
   onPatch: (patches: RequestPatch[]) => Promise<void>;
@@ -19,20 +24,29 @@ function TextEdit({ request, onPatch, onDirty }: { request: Request; onPatch: Pr
   }} />;
 }
 
-export default function RequestsPanel({ requests, project, copied, onCopy, onSelect, onEdit, onPatch }: Props) {
+export default function RequestsPanel({ requests, project, copied, input, onExcluded, onPrepare, onCopy, onSelect, onEdit, onPatch }: Props) {
+  const [preview, setPreview] = useState<ReturnType<typeof buildLoopPrompt> | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const run = async (task: () => Promise<void>) => { setBusy(true); setError(''); try { await task(); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
+  const items = loopItems(input);
+  const selected = buildLoopPrompt(input);
+  const toggle = (id: string) => onExcluded(input.excluded?.includes(id) ? input.excluded.filter(x => x !== id) : [...(input.excluded ?? []), id]);
   const [dirty, setDirty] = useState<Set<string>>(new Set());
   const visible = requests.filter(r => r.status !== 'dropped');
   const group = (status: Request['status']) => visible.filter(r => r.status === status).map(r => {
     const target = project.functions.find(f => f.id === r.target);
     const hint = possiblyHandled(r, project);
     return <article key={r.id} className={`request-item ${hint ? 'request-handled' : ''}`}>
-      <div className="request-heading"><span className="request-tag">{requestLabels[r.kind]}</span>
-        <button className="request-target" onClick={() => onSelect(r.target || r.id)}>{target?.qual || r.name || r.target || '未命名草稿'}</button>
+      <div className="request-heading">{r.status === 'draft' && <input type="checkbox" aria-label={`本次发送 ${r.text}`} checked={!input.excluded?.includes(`request:${r.id}`)} onChange={() => toggle(`request:${r.id}`)} />}<span className="request-tag">{requestLabels[r.kind]}</span>
+        <button className="request-target" onClick={() => onSelect(r.target || r.id)}>{target?.qual || r.name || r.target || (r.kind === 'question' ? '工程提问' : '未命名草稿')}</button>
       </div>
       <TextEdit key={r.id + r.text} request={r} onPatch={onPatch} onDirty={value => setDirty(old => { const next = new Set(old); if (value) next.add(r.id); else next.delete(r.id); return next; })} />
       {r.kind === 'link' && <div className="small dim">{r.linkKind === 'call' ? '调用' : '通知或传数据'} → {project.functions.find(f => f.id === r.to)?.qual || requests.find(x => x.id === r.to)?.name || r.to}</div>}
       {r.new && <div className="small">新规格：{r.new.summary}<ol>{r.new.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div>}
-      {r.doneNote && <div className="small dim">完成说明：{r.doneNote}</div>}
+      {r.file && <div className="small dim">{r.file}{r.line && `:${r.line[0]}-${r.line[1]}`}</div>}
+      {r.quote && <details><summary>选中源码</summary><pre className="request-quote">{r.quote}</pre></details>}
+      {r.doneNote && <div className={r.kind === 'question' ? 'request-answer' : 'small dim'}>{r.kind === 'question' ? '答案：' : '完成说明：'}{r.doneNote}</div>}
       {hint && <div className="request-hint">可能已处理</div>}
       <div className="request-actions">
         {activeRequest(r) && <><button onClick={() => onEdit(r)}>编辑</button><button onClick={() => void onPatch([{ id: r.id, status: 'done', doneNote: '用户标记完成' }])}>标为完成</button></>}
@@ -41,13 +55,23 @@ export default function RequestsPanel({ requests, project, copied, onCopy, onSel
     </article>;
   });
   return <div className="requests-panel">
-    <div className="requests-top"><h3>变更单</h3><button className="requests-copy" disabled={!visible.some(r => r.status === 'draft') && !dirty.size} onClick={onCopy}>{copied ? '已复制 ✓' : '复制变更提示词'}</button></div>
+    <div className="requests-top"><h3>变更单</h3><button disabled={busy || !selected.items.length && !dirty.size} onClick={() => void run(async () => setPreview(await onPrepare()))}>预览</button><button className="requests-copy" disabled={busy || !selected.items.length && !dirty.size} onClick={() => void run(() => onCopy())}>{copied ? '已复制 ✓' : '复制提示词'}</button></div>
+    {error && <p role="alert">{error}</p>}
     <div className="requests-list">
-      {!visible.length && <p className="dim">右键卡片或画布空白处提出需求，也可从卡片连接点拖线规划新关系。</p>}
-      <h4>待发送 · {visible.filter(r => r.status === 'draft').length}</h4>{group('draft')}
+      {!items.length && <p className="dim">右键卡片、画布空白或编辑器选区提出需求。</p>}
+      <p className="small dim">本次已选 {selected.items.length} 项 / 待发送 {items.length} 项</p>
+      {['⚠ 问题回答', '补写白话说明', '笔记'].map(title => {
+        const list = items.filter(item => item.group === title);
+        return !!list.length && <section key={title}><h4>{title} · {list.length}</h4>{list.map(item => <article className="request-item" key={item.id}><label className="loop-choice"><input type="checkbox" checked={!input.excluded?.includes(item.id)} onChange={() => toggle(item.id)} /><span>{item.name && <code>{item.name}</code>} {item.summary}</span></label>{item.target && <button onClick={() => onSelect(item.target!)}>跳转卡片</button>}</article>)}</section>;
+      })}
+      {['修改', '新增', '关系', '规格', '提问'].map(title => {
+        const ids = items.filter(item => item.group === title).map(item => item.id.slice('request:'.length));
+        return !!ids.length && <section key={title}><h4>{title} · {ids.length}</h4>{group('draft').filter(element => ids.includes(String(element.key)))}</section>;
+      })}
       <h4>已发送 · {visible.filter(r => r.status === 'sent').length}</h4>{group('sent')}
       <details><summary>已完成 · {visible.filter(r => r.status === 'done').length}</summary>{group('done')}</details>
     </div>
+    {preview && <PromptPreview result={preview} copied={copied} busy={busy} onClose={() => setPreview(null)} onCopy={() => void run(() => onCopy(preview))} />}
   </div>;
 }
 
@@ -66,7 +90,9 @@ export function RequestEditor({ request, project, onClose, onSave }: { request: 
       <h3>{requestLabels[r.kind]}</h3>
       {r.target && <div className="small dim">{project.functions.find(f => f.id === r.target)?.qual || r.target}</div>}
       {draft && <label>{r.kind === 'new_thread' ? '线程名' : '函数名（可选）'}<input autoFocus required={r.kind === 'new_thread'} value={r.name ?? ''} onChange={e => change({ name: e.target.value })} /></label>}
-      <label>{r.kind === 'link' ? '说明（可选）' : '要做什么'}<textarea autoFocus={!draft} required={r.kind !== 'link'} value={r.text} onChange={e => change({ text: e.target.value })} /></label>
+      {r.file && <p className="small dim">{r.file}{r.line && `:${r.line[0]}-${r.line[1]}`}</p>}
+      {r.quote && <pre className="request-quote">{r.quote}</pre>}
+      <label>{r.kind === 'link' ? '说明（可选）' : r.kind === 'question' ? '你的问题' : '要做什么'}<textarea autoFocus={!draft} required={r.kind !== 'link'} value={r.text} onChange={e => change({ text: e.target.value })} /></label>
       {r.kind === 'new_fn' && <label>所在线程<select value={r.lane ?? ''} onChange={e => change({ lane: e.target.value || null })}><option value="">由 AI 选择</option>{project.threadMap.roots.map(id => <option key={id} value={id}>{project.functions.find(f => f.id === id)?.qual || id}</option>)}</select></label>}
       {r.kind === 'new_thread' && <label>由谁启动<select value={r.parent ?? ''} onChange={e => change({ parent: e.target.value || null })}><option value="">由 AI 选择</option>{project.functions.filter(f => !f.library).map(f => <option key={f.id} value={f.id}>{f.qual}</option>)}</select></label>}
       {r.kind === 'link' && <label>关系类型<select value={r.linkKind ?? 'call'} onChange={e => change({ linkKind: e.target.value as 'call' | 'notify' })}><option value="call">调用</option><option value="notify">通知或传数据</option></select></label>}
