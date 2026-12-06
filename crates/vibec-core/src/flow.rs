@@ -976,6 +976,21 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
                 &format!("同步 {} 最新变化进 {}", issue.base, issue.branch),
             )?;
         }
+        "set_final_summary" => {
+            let id = req_u32(&action, "issueId")?;
+            let summary = action
+                .get("summary")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut issues = load_issues(root)?;
+            for i in &mut issues {
+                if i.id == id {
+                    i.final_summary = summary.clone();
+                }
+            }
+            save_issues(root, &issues)?;
+        }
         "cancel_issue" => {
             let id = req_u32(&action, "issueId")?;
             let mut issues = load_issues(root)?;
