@@ -601,6 +601,7 @@ export default function App() {
                 stickies={stickies}
                 changed={changedMap}
                 onStickies={(st) => saveNotes(notes, st)}
+                onPaneClick={() => { if (rail === "info") setRightOpen(false); }}
                 onSelect={(id) => {
                   setSelected(id);
                   setPicked(null);
