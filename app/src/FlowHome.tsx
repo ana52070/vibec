@@ -124,7 +124,7 @@ function GitTree({ state, onSelect }: { state: FlowState; onSelect: (s: Sel) => 
         const relatedPr = branches.map(b => b.prId ? state.prs.find(p => p.id === b.prId) : prByBranch.get(b.name)).find(Boolean) as SmallPr | undefined;
         const relatedIssue = branches.map(b => b.issueId ? state.issues.find(x => x.id === b.issueId) : issueByBranch.get(b.name)).find(Boolean) as Issue | undefined;
         const hasUnresolved = relatedPr ? prHasUnresolved(relatedPr) : false;
-        const isUatPass = relatedIssue?.status === "closed";
+        const isUatPass = relatedIssue?.status === "closed" && branches.some(b => b.name === relatedIssue.branch);
         const isUatPending = relatedIssue?.status === "awaiting_uat" && relatedIssue.featHead === c.sha;
         return <g key={c.sha}>
           {row.segments.map((s, si) => <path key={si} d={s.half === "top" ? `M ${gx(s.from)} ${y - ROW} L ${gx(s.to)} ${y}` : `M ${gx(s.from)} ${y} L ${gx(s.to)} ${y + ROW}`} stroke={COLORS[s.color % COLORS.length]} strokeWidth={2} fill="none" />)}
@@ -137,8 +137,8 @@ function GitTree({ state, onSelect }: { state: FlowState; onSelect: (s: Sel) => 
             <text className="flow-label" style={{ cursor: "pointer" }} onClick={() => { if (b.kind === "feat" && relatedIssue) onSelect({ kind: "final", id: String(relatedIssue.id) }); else if (b.prId) onSelect({ kind: "pr", id: b.prId }); else if (relatedIssue) onSelect({ kind: "issue", id: String(relatedIssue.id) }); }}>
               {b.kind === "feat" && relatedIssue ? `feat · issue #${relatedIssue.id} ${relatedIssue.title}` : b.kind === "pr" ? `PR ${b.name}` : b.name}
             </text></g>)}
-          {isUatPass && <g transform={`translate(${gx(row.lane) + 70},${y - 10})`}><rect width={52} height={18} rx={9} fill="#0f7a55" /><text x={6} y={13} fill="#fff" className="flow-pill">✓ UAT</text></g>}
-          {isUatPending && <g transform={`translate(${gx(row.lane) + 70},${y - 10})`}><rect width={58} height={18} rx={9} fill="#b45309" /><text x={6} y={13} fill="#fff" className="flow-pill">待 UAT</text></g>}
+          {isUatPass && <g transform={`translate(${gx(graph.width - 1) + 218},${y + 20})`}><rect width={52} height={18} rx={9} fill="#0f7a55" /><text x={6} y={13} fill="#fff" className="flow-pill">✓ UAT</text></g>}
+          {isUatPending && <g transform={`translate(${gx(graph.width - 1) + 218},${y + 20})`}><rect width={58} height={18} rx={9} fill="#b45309" /><text x={6} y={13} fill="#fff" className="flow-pill">待 UAT</text></g>}
         </g>;
       })}
     </svg>

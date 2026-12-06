@@ -703,13 +703,21 @@ fn build_state(root: &Path) -> Result<FlowState> {
     let issue_branch_by_id: HashMap<u32, String> =
         issues.iter().map(|i| (i.id, i.branch.clone())).collect();
     for pr in &mut prs {
+        // 已合并的 PR 保留创建时落盘的 diff：那正是当时被审的那份对照；
+        // 合并后再用三点 diff 现算，merge-base 已前进到 PR 顶端，只会算出空 diff。
+        if pr.status == "merged" && !pr.diff.is_empty() {
+            continue;
+        }
         let base_branch = match &pr.stack_on {
             Some(parent) => pr_branch_by_id.get(parent).cloned(),
             None => issue_branch_by_id.get(&pr.issue_id).cloned(),
         };
         if let Some(base) = base_branch {
             if branch_exists(root, &base) && branch_exists(root, &pr.branch) {
-                pr.diff = compute_diff(root, &base, &pr.branch);
+                let now = compute_diff(root, &base, &pr.branch);
+                if !now.is_empty() || pr.status != "merged" {
+                    pr.diff = now;
+                }
             }
         }
     }
