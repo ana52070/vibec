@@ -223,12 +223,13 @@ interface Props {
   /** git 审阅中：改动过的函数 */
   changed?: Map<string, { kind: ChangeKind; reviewed: boolean }>;
   onSelect: (id: string | null) => void;
+  onPaneClick?: () => void;
   onOpen: (id: string) => void;
 }
 
 const VIEW = "lanes";
 
-function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onOpen, onOpenFile, answers }: Props) {
+function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onPaneClick, onOpen, onOpenFile, answers }: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [panning, setPanning] = useState(false);
   const [rightPressed, setRightPressed] = useState(false);
@@ -249,7 +250,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
   }, [edgeMode]);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([]);
   const rf = useReactFlow<AnyNode>();
-  const clearSelection = () => { setNodes(ns => ns.map(n => n.selected ? { ...n, selected: false } : n)); onSelect(null); };
+  const clearSelection = () => { setNodes(ns => ns.map(n => n.selected ? { ...n, selected: false } : n)); onSelect(null); onPaneClick?.(); };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !(e.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) clearSelection();
@@ -257,7 +258,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     const stop = () => { rightDown.current = null; setPanning(false); setRightPressed(false); };
     window.addEventListener("keydown", key); window.addEventListener("pointerup", stop); window.addEventListener("pointercancel", stop); window.addEventListener("blur", stop);
     return () => { window.removeEventListener("keydown", key); window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); window.removeEventListener("blur", stop); };
-  }, [onSelect, setNodes]);
+  }, [onSelect, onPaneClick, setNodes]);
   const initialized = useNodesInitialized();
   const [saved, setSaved] = useState<Record<string, [number, number]>>(() => project.layout.views[VIEW] ?? {});
   const measured = useRef<Map<string, Size>>(new Map());
@@ -470,6 +471,44 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, nodes, initialized]);
 
+  // 固定拖动起点和集合，以总位移更新，避免祖先与后代重复移动。
+  const drag = useRef<{ anchor: string; origins: Map<string, Point>; moving: Set<string> } | null>(null);
+  const startDrag = (event: { altKey?: boolean }, node: AnyNode, moved: AnyNode[], singleNode = true) => {
+    const native = moved.length ? moved : [node];
+    const moving = new Set(event.altKey && singleNode ? [node.id] : native.map(n => n.id));
+    if (!event.altKey) {
+      const children = new Map<string, string[]>();
+      for (const e of model.edges) if (e.kind === "tree" && model.laneOf.get(e.from) === model.laneOf.get(e.to)) {
+        const ids = children.get(e.from) ?? [];
+        ids.push(e.to);
+        children.set(e.from, ids);
+      }
+      const queue = [...moving];
+      for (let i = 0; i < queue.length; i++) for (const id of children.get(queue[i]) ?? []) {
+        if (!moving.has(id)) { moving.add(id); queue.push(id); }
+      }
+    }
+    const nativeIds = new Set(native.map(n => n.id));
+    const origins = new Map(rf.getNodes().filter(n => moving.has(n.id) || nativeIds.has(n.id)).map(n => [n.id, { ...n.position }]));
+    drag.current = { anchor: node.id, origins, moving };
+  };
+
+  const dragNodes = (node: AnyNode, current: AnyNode[]) => {
+    const session = drag.current;
+    if (!session) return current;
+    const anchor = current.find(n => n.id === session.anchor) ?? node;
+    const origin = session.origins.get(session.anchor)!;
+    const dx = anchor.position.x - origin.x, dy = anchor.position.y - origin.y;
+    return rf.getNodes().map(n => {
+      const start = session.origins.get(n.id);
+      if (!start) return n;
+      const moving = session.moving.has(n.id);
+      return { ...n, position: { x: start.x + (moving ? dx : 0), y: start.y + (moving ? dy : 0) }, dragging: moving && !!anchor.dragging };
+    });
+  };
+
+  const updateDrag = (_: unknown, node: AnyNode, moved: AnyNode[]) => setNodes(dragNodes(node, moved));
+
   const persist = (_: unknown, node: AnyNode, moved: AnyNode[]) => {
     const all = moved?.length ? moved : [node];
     const stickyNodes = new Map(all.filter(n => n.type === "sticky").map(n => [n.id.slice(7), n]));
@@ -480,6 +519,16 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     const positions = { ...saved };
     for (const n of all) if (n.type === "card") positions[n.id] = [Math.round(n.position.x), Math.round(n.position.y)];
     if (all.some(n => n.type === "card")) { setSaved(positions); api.saveLayout(VIEW, positions).catch(console.error); }
+  };
+
+  const stopDrag = (event: unknown, node: AnyNode, moved: AnyNode[]) => {
+    const session = drag.current;
+    // 拖动选框会同时触发节点和选框回调，同一次拖动只保存一次。
+    if (!session) return;
+    const all = dragNodes(node, moved).map(n => session.origins.has(n.id) ? { ...n, dragging: false } : n);
+    setNodes(all);
+    persist(event, node, all.filter(n => session.moving.has(n.id)));
+    drag.current = null;
   };
 
   // 初次只铺满第一行（线程很多时整张图太小看不清）
@@ -495,7 +544,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
   };
 
   const addStickyAt = (point?: { x: number; y: number }) => {
-    const el = document.querySelector(".canvas")?.getBoundingClientRect();
+    const el = document.querySelector(".exm-canvas")?.getBoundingClientRect();
     const c = rf.screenToFlowPosition(point ?? { x: (el?.left ?? 0) + (el?.width ?? 800) / 2 - 100, y: (el?.top ?? 0) + 80 });
     onStickies([...stickies, { id: crypto.randomUUID(), x: Math.round(c.x), y: Math.round(c.y), text: "" }]);
   };
@@ -543,8 +592,12 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       onNodeMouseEnter={(_, n) => n.type === "card" && setHovered(n.id)}
       onNodeMouseLeave={() => setHovered(null)}
       onPaneClick={clearSelection}
-      onNodeDragStop={persist}
-      onSelectionDragStop={(_, moved) => { if (moved.length) persist(_, moved[0], moved); }}
+      onNodeDragStart={startDrag}
+      onNodeDrag={updateDrag}
+      onNodeDragStop={stopDrag}
+      onSelectionDragStart={(event, moved) => { if (moved.length) startDrag(event, moved[0], moved, false); }}
+      onSelectionDrag={(event, moved) => { if (moved.length) updateDrag(event, moved[0], moved); }}
+      onSelectionDragStop={(event, moved) => { if (moved.length) stopDrag(event, moved[0], moved); }}
       panOnDrag={[1, 2]}
       nodesDraggable={!rightPressed}
       selectionOnDrag
@@ -560,10 +613,15 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--rule)" />
       <Controls showInteractive={false} position="bottom-left" />
-      <Panel position="top-left" className="pedge-mode" role="group" aria-label="连线显示模式">
+      <Panel position="top-left" className="pedge-mode" role="group" aria-label="画布工具条">
         <span>连线</span>
         <button aria-pressed={edgeMode === "simple"} onClick={() => setEdgeMode("simple")}>精简</button>
         <button aria-pressed={edgeMode === "all"} onClick={() => setEdgeMode("all")}>全部</button>
+        <label>
+          <input type="checkbox" checked={detail} onChange={(e) => setDetail(e.target.checked)} /> 卡片显示步骤
+        </label>
+        <button onClick={() => addStickyAt()}>+ 便签</button>
+        <button onClick={reset} disabled={!Object.keys(saved).length} title="清除拖动过的位置">重排</button>
       </Panel>
       {model.vars.length > 0 && (
         <Panel position="top-right" className="pvars">
@@ -598,20 +656,6 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
           )}
         </Panel>
       )}
-      <Panel position="bottom-right" className="plegend">
-        <div><i className="lg2 t" />调用（从上往下）</div>
-        <div><i className="lg2 s" />开线程</div>
-        <div><i className="lg2 f" />叫醒 / 传数据</div>
-        <label>
-          <input type="checkbox" checked={detail} onChange={(e) => setDetail(e.target.checked)} /> 卡片显示步骤
-        </label>
-        <div className="plegend-b">
-          <button onClick={() => addStickyAt()}>+ 便签</button>
-          <button onClick={reset} disabled={!Object.keys(saved).length} title="清除拖动过的位置">
-            重排
-          </button>
-        </div>
-      </Panel>
     </ReactFlow>
     {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
     </div>
