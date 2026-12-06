@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
 import { answersPrompt, pendingAnswers, type PendingAnswer } from "./answers";
 import { createAnswerSaver } from "./answerSaver";
@@ -10,6 +10,7 @@ import NotesPanel, { useProjectNotes } from "./NotesPanel";
 import EditorWorkspace from "./EditorWorkspace";
 import EditorStatusBar from "./EditorStatusBar";
 import { useEditorGroups } from "./useEditorGroups";
+import { NavHistory, type Location as NavLocation } from "./navHistory";
 import DiffView from "./DiffView";
 import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
@@ -69,7 +70,9 @@ export default function App() {
     setProjectMenu({ x: rect.left, y: rect.bottom + 4, items });
   };
   const [mode, setMode] = useState<Mode>({ mode: "zones" });
-  const [history, setHistory] = useState<string[]>([]);
+  const navigation = useRef(new NavHistory({ kind: "canvas", selected: null }));
+  const [, updateNavigation] = useState(0);
+  const restoring = useRef(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ file: string; from: number; to: number } | null>(null);
   const [version, setVersion] = useState(0);
@@ -275,13 +278,14 @@ export default function App() {
           setFlash(p.skill === "created" ? "已在 .vibec/SKILL.md 放好 AI 规则" : "已把 .vibec/SKILL.md 更新到最新版");
           window.setTimeout(() => setFlash(null), 4000);
         }
-        setHistory([]);
         void refreshLive();
         // 深链接：#fn=<函数 ID 或限定名> 直接打开函数逻辑
         const want = decodeURIComponent(location.hash.match(/^#fn=(.+)$/)?.[1] ?? "");
         const hit = want ? p.functions.find((f) => f.id === want || f.qual === want) : undefined;
         setMode(hit ? { mode: "blocks", id: hit.id } : { mode: "zones" });
         setSelected(hit?.id ?? null);
+        navigation.current = new NavHistory(hit ? { kind: "blocks", id: hit.id } : { kind: "canvas", selected: null });
+        updateNavigation(n => n + 1);
       } catch (e) {
         setError(String(e));
       } finally {
@@ -365,21 +369,82 @@ export default function App() {
 
   const openBlocks = (id: string) => {
     setActiveTab("canvas");
-    if (mode.mode === "blocks") setHistory((h) => [...h, mode.id]);
-    else setHistory([]);
     setMode({ mode: "blocks", id });
     setSelected(id);
     setFocus(null);
   };
-  const back = () => {
-    const prev = history[history.length - 1];
-    if (prev) {
-      setHistory((h) => h.slice(0, -1));
-      setMode({ mode: "blocks", id: prev });
-      setSelected(prev);
-    } else setMode({ mode: "zones" });
-    setFocus(null);
+  // 状态提交时统一记录，覆盖标签、侧栏、画布及现有文件跳转入口。
+  const recordLocation = (loc: NavLocation) => {
+    if (!restoring.current && navigation.current.push(loc)) updateNavigation(n => n + 1);
   };
+  const currentEditor = editorGroups.currentTab;
+  useLayoutEffect(() => {
+    if (!project) return;
+    recordLocation(currentEditor
+      ? { kind: "editor", rel: currentEditor.rel, line: editorGroups.editors.current.get(currentEditor.id)?.getLine() ?? currentEditor.line ?? 1 }
+      : mode.mode === "blocks" ? { kind: "blocks", id: mode.id } : { kind: "canvas", selected });
+  }, [project?.root, currentEditor?.id, currentEditor?.rel, currentEditor?.jumpKey, mode, selected]);
+  const travel = async (forward: boolean) => {
+    if (restoring.current || editorGroups.closing) return;
+    const h = navigation.current, origin = h.current;
+    try {
+      // 直接检查候选文件，避免把被资源管理器排除的文件误判为已删除。
+      const invalid = new Set<NavLocation>();
+      for (const loc of h.destinations(forward)) {
+        if (loc.kind === "blocks" && !ix?.byId.has(loc.id)) { invalid.add(loc); continue; }
+        if (loc.kind === "editor") {
+          try { await api.readFileMeta(loc.rel); }
+          catch { invalid.add(loc); continue; }
+        }
+        break;
+      }
+      if (navigation.current !== h || h.current !== origin) return;
+      const valid = (loc: NavLocation) => !invalid.has(loc);
+      const loc = forward ? h.forward(valid) : h.back(valid);
+      updateNavigation(n => n + 1);
+      if (!loc) return;
+      restoring.current = true;
+      setFocus(null);
+      if (loc.kind === "editor") editorGroups.openFile(loc.rel, loc.line);
+      else {
+        editorGroups.showCanvas();
+        setMode(loc.kind === "blocks" ? { mode: "blocks", id: loc.id } : { mode: "zones" });
+        setSelected(loc.kind === "blocks" ? loc.id : loc.selected);
+      }
+    } catch (e) { setError(`导航失败：${String(e)}`); }
+  };
+  useLayoutEffect(() => { restoring.current = false; });
+  const navigationActions = useRef(travel); navigationActions.current = travel;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      void navigationActions.current(e.key === "ArrowRight");
+    };
+    let pressed: number | null = null;
+    let released: number | null = null;
+    const mouse = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      // 侧键不应先触发编辑组的 pointerdown 激活，导致后退目标被改变。
+      if (e.type === "pointerdown") { e.stopImmediatePropagation(); return; }
+      e.preventDefault(); e.stopImmediatePropagation();
+      // 按下时导航，后续 mouseup/auxclick 仅拦截默认行为。
+      if (e.type === "mousedown") { pressed = e.button; released = null; void navigationActions.current(e.button === 4); }
+      else if (e.type === "mouseup") {
+        if (pressed !== e.button) void navigationActions.current(e.button === 4);
+        pressed = null; released = e.button;
+      } else {
+        if (pressed !== e.button && released !== e.button) void navigationActions.current(e.button === 4);
+        pressed = null; released = null;
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    for (const type of ["pointerdown", "mousedown", "mouseup", "auxclick"] as const) window.addEventListener(type, mouse, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      for (const type of ["pointerdown", "mousedown", "mouseup", "auxclick"] as const) window.removeEventListener(type, mouse, true);
+    };
+  }, []);
 
   // 右侧图标栏：再点一次当前图标 = 收起
   const openRail = (r: Rail) => {
@@ -543,6 +608,8 @@ export default function App() {
           {Icon.left}
         </button>
         <div className="crumbs">
+          <button className="nav-history-btn" title="后退 (Alt+←)" aria-label="后退 (Alt+←)" disabled={!project || !navigation.current.canBack} onClick={() => void travel(false)}>←</button>
+          <button className="nav-history-btn" title="前进 (Alt+→)" aria-label="前进 (Alt+→)" disabled={!project || !navigation.current.canForward} onClick={() => void travel(true)}>→</button>
           <button className="crumb-p et-project-menu" title={`${project?.root ?? 'vibec'} · 点击切换工程`} aria-haspopup="menu" aria-expanded={!!projectMenu} onClick={e => void openProjectMenu(e.currentTarget)}>
             {name ?? "vibec"}
           </button>
@@ -550,7 +617,7 @@ export default function App() {
           {project && activeTab === "canvas" && (
             <>
               <span className="sep">›</span>
-              <button className={`crumb ${mode.mode === "zones" ? "on" : ""}`} onClick={() => (setMode({ mode: "zones" }), setHistory([]))}>
+              <button className={`crumb ${mode.mode === "zones" ? "on" : ""}`} onClick={() => { setMode({ mode: "zones" }); setFocus(null); }}>
                 线程画布
               </button>
             </>
@@ -558,12 +625,6 @@ export default function App() {
           {activeTab === "canvas" && cur && ix && (
             <>
               <span className="sep">›</span>
-              {history.length > 0 && (
-                <button className="crumb back" onClick={back} title="返回上一个函数">
-                  {Icon.back}
-                  {shortName(ix.byId.get(history[history.length - 1])!)}
-                </button>
-              )}
               <button className="crumb on">{shortName(cur)}</button>
             </>
           )}
@@ -630,7 +691,9 @@ export default function App() {
           <Resizer {...resize.props("left")} />
           <section className="center">
             <EditorWorkspace groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
-              editorProps={{ project, ix, version, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote }}
+              editorProps={{ project, ix, version, onCursor: (rel, line) => {
+                if (editorGroups.currentTab?.rel === rel) recordLocation({ kind: "editor", rel, line });
+              }, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote }}
               ranges={rel => changes?.functions.filter(f => f.file === rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []}
               onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}>
             {mode.mode === "zones" ? (

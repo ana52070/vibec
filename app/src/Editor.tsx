@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState } from "react";
 import { Compartment, EditorState, RangeSet, StateEffect, StateField, Prec, type Range } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
 import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
@@ -21,6 +21,7 @@ export interface EditorProps {
   version: number;
   highlightRanges?: [number, number][];
   onStatus?: (info: EditorStatus) => void;
+  onCursor?: (rel: string, line: number) => void;
   onDirty: (rel: string, dirty: boolean) => void;
   onOpenFile: (rel: string, line?: number) => void;
   onOpenFn: (id: string) => void;
@@ -90,6 +91,7 @@ function wordAt(v: EditorView, pos: number) {
 
 export interface EditorStatus { line: number; column: number; selected: number; tabs: boolean; tabSize: number; encoding: Encoding; eol: "CRLF" | "LF"; language: string }
 export interface EditorHandle {
+  getLine(): number | undefined;
   save(): Promise<boolean>;
   reopen(enc: Encoding): Promise<void>;
   saveAs(enc: Encoding): Promise<boolean>;
@@ -128,6 +130,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
   const latest = useRef(props); latest.current = props;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const jumping = useRef(false);
   const baseline = useRef<FileMeta | null>(null);
   const diskConflict = useRef<FileMeta | null>(null);
   const dirty = useRef(false);
@@ -289,7 +292,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       { label: "通过编码保存 → GBK", disabled: large, onClick: () => void save("gbk") },
     ] });
   };
-  useImperativeHandle(ref, () => ({ save: () => save(), reopen, saveAs: save, openEncodingMenu,
+  useImperativeHandle(ref, () => ({ getLine: () => view.current?.state.doc.lineAt(view.current.state.selection.main.head).number, save: () => save(), reopen, saveAs: save, openEncodingMenu,
     setEol: eol => { if (!view.current || view.current.state.readOnly) return; crlf.current = eol === "CRLF"; markDirty(changed()); reportStatus(); }
   }));
   useEffect(() => { reportStatus(); }, [encoding, ready, settings]);
@@ -362,6 +365,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
             mapped.current = mapped.current.map(f => ({ ...f, from: update.changes.mapPos(f.from, 1), to: update.changes.mapPos(f.to, 1) }));
             markDirty(changed());
           }
+          if (update.selectionSet && !jumping.current && update.view.hasFocus) latest.current.onCursor?.(latest.current.rel, update.state.doc.lineAt(update.state.selection.main.head).number);
           if (update.docChanged || update.selectionSet) { reportStatus(); setCursorFn(currentFn(update.view)?.id ?? null); setCandidates(null); }
         }),
       ] }) });
@@ -401,10 +405,12 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     for (const n of lines) ranges.push(Decoration.line({ class: "ed-review-line" }).range(v.state.doc.line(n).from));
     v.dispatch({ effects: setReview.of(Decoration.set(ranges, true)) });
   }, [reviewKey, ready, props.version]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const v = view.current; if (!ready || !v || props.line == null) return;
     const line = v.state.doc.line(Math.max(1, Math.min(props.line, v.state.doc.lines)));
+    jumping.current = true;
     v.dispatch({ selection: { anchor: line.from }, effects: [EditorView.scrollIntoView(line.from, { y: "center" }), setEmphasis.of(Decoration.set([Decoration.line({ class: "ed-jump-line" }).range(line.from)]))] });
+    jumping.current = false;
     v.focus(); clearTimeout(jumpTimer.current);
     jumpTimer.current = setTimeout(() => { if (view.current === v) v.dispatch({ effects: setEmphasis.of(Decoration.none) }); }, 1600);
   }, [props.line, props.jumpKey, ready]);
