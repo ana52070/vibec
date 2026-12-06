@@ -26,14 +26,16 @@ import { answerStatus } from "./answers";
 import type { Index } from "./graph";
 import { CARD_W, buildLanes, mergeFlowEdges, placeLanes, roundedPath, routeFlow, type LEdge, type Point, type RouteBox, type Size } from "./lanes";
 import ContextMenu, { type MenuState } from "./ContextMenu";
+import { activeRequest, type Request, type RequestPatch } from './requests';
 
 // ---------- 节点 ----------
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
 /** 线程入口卡片自带列标题，拖动时标题跟着走 */
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean; flowCount?: number };
+type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean; flowCount?: number; requestCount?: number; specChanged?: boolean };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
-type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky">;
+type DraftData = { request: Request; onEdit: () => void; onDelete: () => void };
+type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky"> | Node<DraftData, 'draft'>;
 
 const LaneHead = ({ data }: { data: HeadData }) => (
   <div className="lhead">
@@ -65,6 +67,8 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
     <>
     {data.head && <LaneHead data={data.head} />}
     <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.change ? data.change.reviewed ? "reviewed-card" : "unreviewed-card" : ""} ${data.calm ? "calm" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
+      <Handle id="plan-in" type="target" position={Position.Left} className="request-handle request-in" />
+      <Handle id="plan-out" type="source" position={Position.Right} className="request-handle" />
       <Handle id="t" type="target" position={Position.Top} style={{ left: 40 }} />
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="tr" type="target" position={Position.Right} />
@@ -84,6 +88,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
           </span>
         )}
       </div>
+      {!!data.requestCount && <div className="request-marks"><span className="request-tag">待改 {data.requestCount}</span>{data.specChanged && <span className="request-tag">规格已改</span>}</div>}
       {a ? <div className="pcard-s">{a.summary}</div> : <div className="pcard-s empty">尚无白话说明</div>}
       {data.detail && a && a.steps.length > 0 && (
         <ol className="pcard-steps">
@@ -127,7 +132,14 @@ const StickyNode = memo(({ data }: NodeProps<Node<StickyData, "sticky">>) => {
   );
 });
 
-const nodeTypes = { card: CardNode, sticky: StickyNode };
+const DraftNode = memo(({ data }: NodeProps<Node<DraftData, 'draft'>>) => <div className="request-draft">
+  <Handle id="plan-in" type="target" position={Position.Left} className="request-handle request-in" />
+  <Handle id="plan-out" type="source" position={Position.Right} className="request-handle" />
+  <div className="request-tag">{data.request.kind === 'new_thread' ? '线程草稿' : '函数草稿'} · {data.request.status === 'draft' ? '待发送' : '已发送'}</div>
+  <strong>{data.request.name || '由 AI 命名'}</strong><p>{data.request.text}</p>
+  <div className="request-actions"><button className="nodrag" onClick={data.onEdit}>编辑</button><button className="nodrag" onClick={data.onDelete}>删除</button></div>
+</div>);
+const nodeTypes = { card: CardNode, sticky: StickyNode, draft: DraftNode };
 
 // ---------- 边：只走横竖 ----------
 
@@ -212,6 +224,9 @@ function estimate(f: Fn, detail: boolean, note?: string, via?: string[]): Size {
 // ---------- 画布 ----------
 
 interface Props {
+  requests: Request[];
+  onEditRequest: (seed: Partial<Request> & Pick<Request, 'kind'>) => void;
+  onPatchRequests: (patches: RequestPatch[]) => void;
   answers?: Record<string, Answer>;
   onOpenFile?: (rel: string, line: number) => void;
   project: ProjectView;
@@ -229,7 +244,7 @@ interface Props {
 
 const VIEW = "lanes";
 
-function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onPaneClick, onOpen, onOpenFile, answers }: Props) {
+function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onPaneClick, onOpen, onOpenFile, answers, requests, onEditRequest, onPatchRequests }: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [panning, setPanning] = useState(false);
   const [rightPressed, setRightPressed] = useState(false);
@@ -274,7 +289,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     });
 
   // 编辑器定位的目标也要展开，保证折叠卡片能被选中并移入视野。
-  const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? []), ...(selected ? [selected] : [])]), [notes, changed, selected]);
+  const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? []), ...requests.filter(activeRequest).flatMap(r => [r.target, r.to, r.parent].filter((id): id is string => !!id)), ...(selected ? [selected] : [])]), [notes, changed, selected, requests]);
   const model = useMemo(() => buildLanes(project, ix, expanded, pinned, settings['canvas.cardsPerLane']), [project, ix, expanded, pinned, settings['canvas.cardsPerLane']]);
   const flowCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -303,6 +318,8 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
           position: sp ? { x: sp[0], y: sp[1] } : lay.pos.get(id)!,
           data: {
             fn: ix.byId.get(id)!,
+            requestCount: requests.filter(r => activeRequest(r) && (r.target === id || r.parent === id || r.to === id)).length,
+            specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === id),
             color: l.color,
             entry: id === l.root,
             detail,
@@ -323,15 +340,26 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     // 不属于现有线程的定位目标临时展示在右侧，切换选择后随之收起。
     if (selected && ix.byId.has(selected) && !ix.byId.get(selected)!.library && !ns.some(n => n.id === selected)) {
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 100;
-      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected) } });
+      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected), requestCount: requests.filter(r => activeRequest(r) && (r.target === selected || r.parent === selected || r.to === selected)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === selected) } });
+    }
+    for (const id of pinned) {
+      const fn = ix.byId.get(id);
+      if (!fn || fn.library || ns.some(n => n.id === id)) continue;
+      const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 60;
+      ns.push({ id, type: 'card', zIndex: 2, position: saved[id] ? { x: saved[id][0], y: saved[id][1] } : { x, y: 80 }, data: { fn, color: '#777', entry: false, detail, note: notes[id], answer: answers?.[id], requestCount: requests.filter(r => activeRequest(r) && (r.target === id || r.parent === id || r.to === id)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === id) } });
     }
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
+    for (const r of requests.filter(r => activeRequest(r) && (r.kind === 'new_fn' || r.kind === 'new_thread'))) {
+      const parent = ns.find(n => n.id === (r.parent || r.lane));
+      ns.push({ id: r.id, type: 'draft', zIndex: 3, position: { x: r.x ?? parent?.position.x ?? 80, y: r.y ?? (parent ? parent.position.y + 180 : 80) }, selected: r.id === selected,
+        data: { request: r, onEdit: () => onEditRequest(r), onDelete: () => onPatchRequests([{ id: r.id, status: 'dropped' }]) } });
+    }
     setNodes(previous => {
       const selection = new Map(previous.map(n => [n.id, n.selected]));
       return ns.map(n => ({ ...n, selected: selection.get(n.id) ?? n.selected }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, detail, notes, stickies, saved, pass, changed, answers, perRow]);
+  }, [model, detail, notes, stickies, saved, pass, changed, answers, perRow, requests]);
 
   // 第一次渲染完拿到真实尺寸，再排一次
   useEffect(() => {
@@ -462,7 +490,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     if (nodes.some(n => n.dragging)) return;
     const n = rf.getNode(selected);
     const el = document.querySelector(".react-flow")?.getBoundingClientRect();
-    if (!n || !el || n.type !== "card") return;
+    if (!n || !el || (n.type !== "card" && n.type !== 'draft')) return;
     const { x, y, zoom } = rf.getViewport();
     const w = n.measured?.width ?? CARD_W, h = n.measured?.height ?? 100;
     const sx = n.position.x * zoom + x, sy = n.position.y * zoom + y;
@@ -527,7 +555,9 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     if (!session) return;
     const all = dragNodes(node, moved).map(n => session.origins.has(n.id) ? { ...n, dragging: false } : n);
     setNodes(all);
-    persist(event, node, all.filter(n => session.moving.has(n.id)));
+    const movedNodes = all.filter(n => session.moving.has(n.id));
+    persist(event, node, movedNodes);
+    persistDrafts(movedNodes);
     drag.current = null;
   };
 
@@ -548,6 +578,22 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     const c = rf.screenToFlowPosition(point ?? { x: (el?.left ?? 0) + (el?.width ?? 800) / 2 - 100, y: (el?.top ?? 0) + 80 });
     onStickies([...stickies, { id: crypto.randomUUID(), x: Math.round(c.x), y: Math.round(c.y), text: "" }]);
   };
+
+  const newDraft = (kind: 'new_fn' | 'new_thread', point: { x: number; y: number }, parent?: AnyNode) => {
+    const c = parent ? { x: parent.position.x, y: parent.position.y + (parent.measured?.height ?? 140) + 50 } : rf.screenToFlowPosition(point);
+    const lane = parent ? model.lanes[model.laneOf.get(parent.id) ?? -1]?.root : undefined;
+    onEditRequest({ kind, parent: parent?.id, lane, x: Math.round(c.x), y: Math.round(c.y) });
+  };
+  const persistDrafts = (moved: AnyNode[]) => {
+    const patches = moved.filter(n => n.type === 'draft').map(n => ({ id: n.id, x: Math.round(n.position.x), y: Math.round(n.position.y) }));
+    if (patches.length) onPatchRequests(patches);
+  };
+  const planEdges: Edge[] = requests.filter(activeRequest).flatMap(r => {
+    const source = r.kind === 'link' ? r.target : (r.kind === 'new_fn' || r.kind === 'new_thread') ? r.parent : null;
+    const target = r.kind === 'link' ? r.to : r.id;
+    if (!source || !target || !nodes.some(n => n.id === source) || !nodes.some(n => n.id === target)) return [];
+    return [{ id: `plan:${r.id}`, source, target, sourceHandle: 'plan-out', targetHandle: 'plan-in', type: 'smoothstep', label: r.kind === 'link' ? `计划 · ${r.linkKind === 'notify' ? '通知或传数据' : '调用'}` : '计划', style: { stroke: '#7c3aed', strokeWidth: 2, strokeDasharray: '7 5' }, labelStyle: { fill: '#7c3aed', fontSize: 12 }, markerEnd: { type: MarkerType.ArrowClosed, color: '#7c3aed' } }];
+  });
 
   const cols = model.lanes.map((l) => (l.root === model.boot ? "main" : l.title));
 
@@ -572,10 +618,19 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         if (n?.type === "card") {
           const f = n.data.fn;
           setMenu({ x: e.clientX, y: e.clientY, items: [
+            { label: "改这个函数…", onClick: () => onEditRequest({ kind: 'modify', target: f.id }) },
+            { label: "在下面新增调用的函数…", onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }, n) },
             { label: "打开源码", disabled: !onOpenFile, onClick: () => onOpenFile?.(f.file, f.line) },
             { label: "看逻辑", onClick: () => onOpen(n.id) },
           ] });
-        } else if (!n) setMenu({ x: e.clientX, y: e.clientY, items: [
+        } else if (n?.type === 'draft') setMenu({ x: e.clientX, y: e.clientY, items: [
+          { label: '编辑草稿…', onClick: () => onEditRequest(n.data.request) },
+          { label: '在下面新增调用的函数…', onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }, n) },
+          { label: '删除草稿', onClick: () => onPatchRequests([{ id: n.id, status: 'dropped' }]) },
+        ] });
+        else if (!n) setMenu({ x: e.clientX, y: e.clientY, items: [
+          { label: '新增函数草稿…', onClick: () => newDraft('new_fn', { x: e.clientX, y: e.clientY }) },
+          { label: '新增线程草稿…', onClick: () => newDraft('new_thread', { x: e.clientX, y: e.clientY }) },
           { label: "新建便签", onClick: () => addStickyAt({ x: e.clientX, y: e.clientY }) },
           { label: "适应视图", onClick: () => { void rf.fitView({ padding: 0.08, duration: 250 }); } },
           { label: "重置此视图布局", onClick: reset },
@@ -583,12 +638,12 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       }}>
     <ReactFlow
       nodes={nodes}
-      edges={edges}
+      edges={[...edges, ...planEdges]}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}
       onNodeClick={(e, n) => { if (n.type === "card" && !e.shiftKey && !e.ctrlKey && !e.metaKey && rf.getNodes().filter(n => n.selected).length <= 1) onSelect(n.id); }}
-      onNodeDoubleClick={(_, n) => n.type === "card" && onOpen(n.id)}
+      onNodeDoubleClick={(_, n) => n.type === 'draft' ? onEditRequest(n.data.request) : n.type === "card" && onOpen(n.id)}
       onNodeMouseEnter={(_, n) => n.type === "card" && setHovered(n.id)}
       onNodeMouseLeave={() => setHovered(null)}
       onPaneClick={clearSelection}
@@ -604,7 +659,9 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       selectionMode={SelectionMode.Partial}
       selectionKeyCode={null}
       deleteKeyCode={null}
-      nodesConnectable={false}
+      nodesConnectable
+      onConnect={c => { if (c.source !== c.target) onEditRequest({ kind: 'link', target: c.source, to: c.target, linkKind: 'call' }); }}
+      isValidConnection={c => c.source !== c.target && c.sourceHandle === 'plan-out' && c.targetHandle === 'plan-in'}
       edgesFocusable={false}
       elevateNodesOnSelect={false}
       zoomOnDoubleClick={false}

@@ -15,6 +15,8 @@ import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
 import LaneCanvas from "./LaneCanvas";
 import ReviewPanel from "./ReviewPanel";
+import RequestsPanel, { RequestEditor } from './RequestsPanel';
+import { activeRequest, copyRequests, type Request, type RequestPatch } from './requests';
 import Explorer from "./Explorer";
 import { QuickOpen, useQuickOpenHotkey } from "./QuickOpen";
 import { SearchPanel } from "./SearchPanel";
@@ -35,7 +37,7 @@ const harnessPrompt = (root: string, settings: Settings, pending: PendingAnswer[
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
 /** 右侧图标栏：审阅 / 笔记 / 详情 / 提交 / 未提交改动 */
-type Rail = "review" | "notes" | "info" | "commits" | "worktree";
+type Rail = "requests" | "review" | "notes" | "info" | "commits" | "worktree";
 
 export default function App() {
   const settings = useSettings();
@@ -73,6 +75,42 @@ export default function App() {
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [requests, setRequests] = useState<Request[]>([]);
+  const [requestEditor, setRequestEditor] = useState<Request | null>(null);
+  const [requestsCopied, setRequestsCopied] = useState(false);
+  const requestQueue = useRef<Promise<void>>(Promise.resolve());
+  const requestSequence = useRef(0);
+  const patchRequests = (patches: RequestPatch[]): Promise<void> => {
+    const sequence = ++requestSequence.current;
+    const task = requestQueue.current.catch(() => {}).then(async () => {
+      const items = await api.saveRequests(patches);
+      if (sequence === requestSequence.current) setRequests(old => JSON.stringify(old) === JSON.stringify(items) ? old : items);
+    });
+    requestQueue.current = task;
+    void task.catch(e => setError(String(e)));
+    return task;
+  };
+  useEffect(() => {
+    if (!project) return;
+    let alive = true;
+    const refresh = () => {
+      const seq = requestSequence.current;
+      requestQueue.current.catch(() => {}).then(() => api.requests()).then(items => {
+        if (alive && seq === requestSequence.current) setRequests(old => JSON.stringify(old) === JSON.stringify(items) ? old : items);
+      }).catch(e => { if (alive) setError(String(e)); });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 2000);
+    window.addEventListener('focus', refresh);
+    return () => { alive = false; clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, [project?.root]);
+  const draftCount = requests.filter(r => r.status === 'draft').length;
+  const editRequest = (seed: Partial<Request> & Pick<Request, 'kind'>) => {
+    const f = project?.functions.find(f => f.id === seed.target);
+    const existing = seed.id ? requests.find(r => r.id === seed.id) : seed.kind === 'spec' ? requests.find(r => r.kind === 'spec' && r.target === seed.target && activeRequest(r)) : undefined;
+    const spec = { summary: f?.annotation?.summary ?? '', steps: f?.annotation?.steps ?? [] };
+    setRequestEditor(existing ?? { id: crypto.randomUUID(), text: seed.kind === 'spec' ? '按新说明修改实现并更新注释' : '', status: 'draft', created: Math.floor(Date.now() / 1000), hash: f?.hash, ...(seed.kind === 'spec' ? { old: spec, new: spec } : {}), ...seed });
+  };
   const [flash, setFlash] = useState<string | null>(null);
   const ix = useMemo(() => (project ? buildIndex(project) : null), [project]);
   const editorGroups = useEditorGroups();
@@ -315,11 +353,14 @@ export default function App() {
 
   const pick = () => (inTauri ? launcher.show().catch((e) => setError(String(e))) : openPath("web"));
   const [copied, setCopied] = useState(false);
-  const copyPrompt = () => {
+  const copyPrompt = async (changesOnly = false) => {
     if (!project) return;
-    navigator.clipboard.writeText(harnessPrompt(project.root, settings, pending) + (attachNotes && projectNotes.text.trim() ? `\n\n## 我的笔记/测试记录\n\n${projectNotes.text}` : '')).catch(e => setError(String(e)));
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    try {
+      await copyRequests(requestQueue.current, api.requests, project, text => navigator.clipboard.writeText(text), patchRequests,
+        changes => (changesOnly ? changes : harnessPrompt(project.root, settings, pending) + (changes ? '\n\n' + changes : '')) + (attachNotes && projectNotes.text.trim() ? `\n\n## 我的笔记/测试记录\n\n${projectNotes.text}` : ''));
+      setCopied(true); setRequestsCopied(true);
+      window.setTimeout(() => { setCopied(false); setRequestsCopied(false); }, 2000);
+    } catch (e) { setError(String(e)); }
   };
 
   const openBlocks = (id: string) => {
@@ -426,13 +467,14 @@ export default function App() {
           )}
         </div>
       );
-    if (sel && ix) return <Inspector answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
+    if (sel && ix) return <Inspector specRequest={requests.find(r => r.kind === 'spec' && r.target === sel.id && activeRequest(r))} onEditSpec={() => editRequest({ kind: 'spec', target: sel.id })} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
     if (selVar && project && ix) return <VarInspector project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
   };
 
   const appendProjectNote = (text: string) => { projectNotes.append(text); setRail('notes'); setRightOpen(true); };
   const rightPane = () => {
+    if (rail === 'requests' && project) return <RequestsPanel requests={requests} project={project} copied={requestsCopied} onCopy={() => void copyPrompt(true)} onSelect={id => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(id); }} onEdit={editRequest} onPatch={patches => patchRequests(patches).catch(e => setError(String(e)))} />;
     if (rail === 'notes') return <NotesPanel notes={projectNotes} attach={attachNotes} onAttach={setAttachNotes} />;
     if (rail === "commits")
       return (
@@ -548,7 +590,7 @@ export default function App() {
       {project && project.stats.fresh + project.stats.stale === 0 && (
         <div className="banner">
           <b>这个工程还没有白话说明。</b>卡片上暂时只有函数名。把提示词发给 harness（Claude Code 等），AI 会按 vibec skill 补说明，写完这里会自动刷新。
-          <button onClick={copyPrompt}>{copied ? "已复制 ✓" : "复制提示词"}</button>
+          <button onClick={() => void copyPrompt()}>{copied ? "已复制 ✓" : "复制提示词"}</button>
         </div>
       )}
 
@@ -593,6 +635,9 @@ export default function App() {
               onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}>
             {mode.mode === "zones" ? (
               <LaneCanvas
+                requests={requests}
+                onEditRequest={editRequest}
+                onPatchRequests={patches => { void patchRequests(patches).catch(e => setError(String(e))); }}
                 project={project}
                 ix={ix}
                 selected={selected}
@@ -626,6 +671,7 @@ export default function App() {
             <button className={`review-rail ${rail === "review" && rightOpen ? "on" : ""}`} title={`审阅 · ${unreviewed} 个未审`} aria-label="审阅" onClick={() => openRail("review")}>
               {Icon.review}{unreviewed > 0 && <span className="review-badge">{unreviewed}</span>}
             </button>
+            <button className={`review-rail ${rail === 'requests' && rightOpen ? 'on' : ''}`} title="变更单" aria-label="变更单" onClick={() => openRail('requests')}>{Icon.request}{draftCount > 0 && <span className="review-badge request-badge">{draftCount}</span>}</button>
             <button className={rail === "notes" && rightOpen ? "on" : ""} title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
             <button className={rail === "info" && rightOpen ? "on" : ""} title="详情 / 源码" onClick={() => openRail("info")}>
               {Icon.doc}
@@ -647,6 +693,15 @@ export default function App() {
         </div>
       )}
 
+      {project && requestEditor && <RequestEditor key={requestEditor.id} request={requestEditor} project={project} onClose={() => setRequestEditor(null)} onSave={r => {
+        const patch: RequestPatch = { id: r.id };
+        const original = requests.find(v => v.id === requestEditor.id) ? requestEditor : null;
+        if (!original) return patchRequests([r]);
+        for (const key of Object.keys(r) as (keyof Request)[]) {
+          if (key !== 'id' && key !== 'status' && JSON.stringify(r[key]) !== JSON.stringify(original[key])) Object.assign(patch, { [key]: r[key] });
+        }
+        return Object.keys(patch).length > 1 ? patchRequests([{ ...patch, status: 'draft' }]) : Promise.resolve();
+      }} />}
       {project && (
         <QuickOpen open={quickOpen} onClose={() => setQuickOpen(false)} files={files.filter(f => !isExcluded(f, settings['files.exclude']))} project={{ ...project, functions: project.functions.filter(f => !isExcluded(f.file, settings['files.exclude'])) }} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
       )}
@@ -668,8 +723,8 @@ export default function App() {
             已说明 {s.fresh}
           </span>
           {s.stale > 0 && <span className="sb-i red">待重读 {s.stale}</span>}
-          <span className="sb-i link" onClick={copyPrompt} title="复制一段提示词给 harness：读 .vibec/SKILL.md，补写 / 更新白话说明">
-            {copied ? "已复制 ✓" : `复制给 AI 的提示词${pending.length ? ` · ${pending.length} 条回答` : ""}`}
+          <span className="sb-i link" onClick={() => void copyPrompt()} title="复制一段提示词给 harness：读 .vibec/SKILL.md，补写 / 更新白话说明">
+            {copied ? "已复制 ✓" : `复制给 AI 的提示词${pending.length ? ` · ${pending.length} 条回答` : ""}${draftCount ? ` · ${draftCount} 条变更` : ''}`}
           </span>
           <button className="sb-term" aria-pressed={terminalOpen} title="切换终端（Ctrl+`）" onClick={() => setTerminalOpen(value => !value)}>终端</button>
           {flash && <span className="sb-i flash">{flash}</span>}

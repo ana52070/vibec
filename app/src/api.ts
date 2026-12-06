@@ -1,5 +1,6 @@
 // 与 vibec-core 的 serde 结构一一对应
 import { invoke } from "@tauri-apps/api/core";
+import type { Request, RequestPatch } from './requests';
 import { isExcluded, SETTINGS_STORAGE_KEY } from './settingsModel';
 
 export type Status = "fresh" | "stale" | "missing";
@@ -214,6 +215,12 @@ const fsRequest = async (op: string, data: object): Promise<void> => {
   if (!r.ok) throw new Error(await r.text());
 };
 const web = {
+  requests: (): Promise<Request[]> => getJson('/__vibec/requests'),
+  saveRequests: async (patches: RequestPatch[]): Promise<Request[]> => {
+    const r = await fetch('/__vibec/requests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patches) });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  },
   readProjectNotes: (): Promise<string> => getJson("/__vibec/project-notes"),
   writeProjectNotes: async (content: string): Promise<void> => { const r = await fetch("/__vibec/project-notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }); if (!r.ok) throw new Error(await r.text()); },
   gitStatus: (): Promise<GitStatus> => getJson("/__vibec/git-status"),
@@ -293,6 +300,8 @@ const web = {
 
 export const api = inTauri
   ? {
+      requests: () => invoke<Request[]>('read_requests'),
+      saveRequests: (patches: RequestPatch[]) => invoke<Request[]>('save_requests', { patches }),
       readProjectNotes: () => invoke<string>("read_project_notes"),
       writeProjectNotes: (content: string) => invoke<void>("write_project_notes", { content }),
       gitStatus: () => invoke<GitStatus>("git_status"),
