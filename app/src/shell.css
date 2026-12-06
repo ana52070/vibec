@@ -521,7 +521,6 @@ body { font-size: var(--set-ui-font-size); }
 [data-theme=dark] :is(.ed-jump-line,.ed-review-line) { background:#49402e !important; }
 
 [data-theme=dark] :is(.ed-tabs,.ex-row.ex-selected) { background:var(--hover); color:var(--ink); }
-[data-theme=dark] .plegend { background:var(--paper); color:var(--ink); }
 [data-theme=dark] .pcard-steps { color:var(--mute); }
 
 /* ac-：工程补全，颜色跟随主题 */
