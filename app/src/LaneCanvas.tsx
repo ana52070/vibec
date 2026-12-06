@@ -32,6 +32,7 @@ import { CARD_W, buildLanes, mergeFlowEdges, placeLanes, roundedPath, routeFlow,
 import ContextMenu, { type MenuState } from "./ContextMenu";
 import { activeRequest, type Request, type RequestPatch } from './requests';
 import { AI_FLOW_TOOLTIP, AiBadge, SourceLegend } from "./SourceBadge";
+import { CardStaleHints } from "./StaleHints";
 
 // ---------- 节点 ----------
 
@@ -112,6 +113,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
       )}
       {data.note && <div className="pcard-note">✎ {data.note}</div>}
       {data.via && <div className="pcard-via">经 {data.via.join(" → ")}</div>}
+      <CardStaleHints fn={fn} />
     </div>
     </>
   );
@@ -233,6 +235,7 @@ function estimate(f: Fn, detail: boolean, note?: string, via?: string[]): Size {
   if (detail && a) for (const s of a.steps) h += 20 * textLines(s, 18);
   if (note) h += 20 * textLines(note, 18) + 10;
   if (via) h += 20;
+  if (f.suspect?.length || f.indirect?.length) h += 22;
   return { width: CARD_W, height: h };
 }
 

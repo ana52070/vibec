@@ -70,6 +70,9 @@ pub struct Annotation {
     /// 积木块的白话标签：相对函数首行的行偏移 → 标签
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blocks: BTreeMap<u32, String>,
+    /// 写说明时的依赖指纹（直接调用的工程函数与读写全局符号 → 指纹）
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deps: BTreeMap<String, String>,
 }
 
 /// AI 推断的跨函数数据流（解析拿不到的：队列、回调、共享缓存…）

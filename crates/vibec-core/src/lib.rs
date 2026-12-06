@@ -21,7 +21,8 @@ pub mod text;
 use anyhow::{Result, bail};
 use model::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use store::*;
 
@@ -46,6 +47,7 @@ pub struct Project {
     pub ann: Annotations,
     pub scope: scope::Scope,
     index: HashMap<String, usize>,
+    global_index: HashMap<String, usize>,
 }
 
 pub fn scan_files(root: &Path, cfg: &Config) -> Vec<String> {
@@ -104,12 +106,17 @@ impl Project {
         let graph = build_graph(&root, &config);
         let ann = load_annotations(&root)?;
         let index = graph.functions.iter().enumerate().map(|(i, f)| (f.id.clone(), i)).collect();
+        let global_index = graph.globals.iter().enumerate().map(|(i, g)| (g.name.clone(), i)).collect();
         let scope = scope::detect(&root, &config);
-        Ok(Self { root, config, graph, ann, scope, index })
+        Ok(Self { root, config, graph, ann, scope, index, global_index })
     }
 
     pub fn func(&self, id: &str) -> Option<&Function> {
         self.index.get(id).map(|&i| &self.graph.functions[i])
+    }
+
+    pub fn global(&self, name: &str) -> Option<&Global> {
+        self.global_index.get(name).map(|&i| &self.graph.globals[i])
     }
 
     /// 按 ID 精确查找；找不到时按限定名/短名模糊匹配（唯一时）
@@ -132,6 +139,126 @@ impl Project {
             Some(a) if a.hash == f.hash => Status::Fresh,
             Some(_) => Status::Stale,
         }
+    }
+
+    fn global_fingerprint(&self, g: &Global) -> String {
+        if !g.decl_hash.is_empty() {
+            return format!("{}|{}", g.ty, g.decl_hash);
+        }
+        // 兜底：若解析器未提供 decl_hash，按类型与声明行文本计算指纹
+        let line_text = std::fs::read(self.root.join(&g.file))
+            .ok()
+            .and_then(|b| {
+                let (s, _) = text::decode(&b);
+                s.lines().nth(g.line.saturating_sub(1) as usize).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            })
+            .unwrap_or_default();
+        let mut h = Sha256::new();
+        h.update(g.ty.as_bytes());
+        h.update(b"\0");
+        h.update(line_text.as_bytes());
+        let dig: String = h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+        format!("{}|{dig}", g.ty)
+    }
+
+    /// 计算函数当前的依赖指纹（直接调用的工程内函数 + 读写的工程内全局变量）
+    pub fn compute_deps(&self, f: &Function) -> BTreeMap<String, String> {
+        let mut deps = BTreeMap::new();
+        for e in self.callees(&f.id) {
+            if e.kind != EdgeKind::Call || e.to == f.id {
+                continue;
+            }
+            if let Some(callee) = self.func(&e.to) {
+                if !self.scope.is_library(&callee.file) {
+                    deps.insert(format!("fn:{}", callee.id), callee.hash.clone());
+                }
+            }
+        }
+        for name in &f.globals {
+            if let Some(g) = self.global(name) {
+                if !self.scope.is_library(&g.file) {
+                    deps.insert(format!("global:{name}"), self.global_fingerprint(g));
+                }
+            }
+        }
+        deps
+    }
+
+    /// 依赖传播判定：说明本体为 fresh，但写说明时记录的依赖指纹已有变化
+    pub fn suspect(&self, f: &Function) -> Vec<String> {
+        if self.status(f) != Status::Fresh {
+            return vec![];
+        }
+        let Some(ann) = self.ann.functions.get(&f.id) else {
+            return vec![];
+        };
+        if ann.deps.is_empty() {
+            return vec![];
+        }
+        let mut reasons = vec![];
+        for (key, recorded) in &ann.deps {
+            if let Some(callee_id) = key.strip_prefix("fn:") {
+                match self.func(callee_id) {
+                    Some(callee) if self.scope.is_library(&callee.file) => {}
+                    Some(callee) if callee.hash != *recorded => {
+                        reasons.push(format!("调用的 {} 改过", callee.qual));
+                    }
+                    Some(_) => {}
+                    None => {
+                        let name = callee_id.rsplit('#').next().unwrap_or(callee_id);
+                        reasons.push(format!("调用的 {} 已删除或改名", name));
+                    }
+                }
+            } else if let Some(gname) = key.strip_prefix("global:") {
+                match self.global(gname) {
+                    Some(g) if self.scope.is_library(&g.file) => {}
+                    Some(g) if self.global_fingerprint(g) != *recorded => {
+                        reasons.push(format!("全局变量 {} 的声明变了", g.name));
+                    }
+                    Some(_) => {}
+                    None => {
+                        reasons.push(format!("全局变量 {} 的声明变了（已不存在）", gname));
+                    }
+                }
+            }
+        }
+        reasons
+    }
+
+    /// 列出所有“可能过期”的工程内函数（按重要程度排序）
+    pub fn suspect_list(&self) -> Vec<(&Function, Vec<String>)> {
+        let fanout: HashMap<&str, usize> = self.graph.edges.iter().fold(HashMap::new(), |mut m, e| {
+            *m.entry(e.from.as_str()).or_default() += 1;
+            m
+        });
+        let mut v: Vec<(&Function, Vec<String>, i64)> = self
+            .graph
+            .functions
+            .iter()
+            .filter_map(|f| {
+                if self.scope.is_library(&f.file) {
+                    return None;
+                }
+                let reasons = self.suspect(f);
+                if reasons.is_empty() {
+                    return None;
+                }
+                let lines = f.end_line.saturating_sub(f.line) + 1;
+                let mut score = lines.min(200) as i64 + 8 * *fanout.get(f.id.as_str()).unwrap_or(&0) as i64;
+                if f.thread_entry {
+                    score += 1000;
+                }
+                if f.is_loop {
+                    score += 500;
+                }
+                if f.name == "main" {
+                    score += 2000;
+                }
+                Some((f, reasons, score))
+            })
+            .collect();
+        v.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.id.cmp(&b.0.id)));
+        v.into_iter().map(|(f, r, _)| (f, r)).collect()
     }
 
     pub fn callers(&self, id: &str) -> Vec<&Edge> {
@@ -215,6 +342,7 @@ impl Project {
                 }
                 continue;
             }
+            let deps = self.compute_deps(&f);
             self.ann.functions.insert(
                 f.id.clone(),
                 {
@@ -227,7 +355,7 @@ impl Project {
                             errs.push(format!("{}：块标签行号 {ln} 不在函数范围 {}-{} 内", f.id, f.line, f.end_line));
                         }
                     }
-                    Annotation { hash: f.hash.clone(), summary: a.summary.trim().to_string(), steps: a.steps, note: a.note.unwrap_or_default(), choices: a.choices.unwrap_or_default(), review: a.review, updated: now(), blocks }
+                    Annotation { hash: f.hash.clone(), summary: a.summary.trim().to_string(), steps: a.steps, note: a.note.unwrap_or_default(), choices: a.choices.unwrap_or_default(), review: a.review, updated: now(), blocks, deps }
                 },
             );
             n += 1;
@@ -337,7 +465,7 @@ impl Project {
                 if let Some(ext) = extern_by_id.get(f.id.as_str()) {
                     func.extern_calls = (*ext).clone();
                 }
-                FunctionView { library: self.scope.is_library(&f.file), status: self.status(f), annotation: self.ann.functions.get(&f.id).cloned(), func }
+                FunctionView { library: self.scope.is_library(&f.file), status: self.status(f), annotation: self.ann.functions.get(&f.id).cloned(), suspect: self.suspect(f), func }
             })
             .collect();
         let flows: Vec<Edge> = self
@@ -428,6 +556,9 @@ pub struct FunctionView {
     pub func: Function,
     pub status: Status,
     pub annotation: Option<Annotation>,
+    /// 说明本体为 fresh 但依赖已变时的中文原因列表
+    #[serde(default)]
+    pub suspect: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

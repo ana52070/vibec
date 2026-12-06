@@ -17,6 +17,11 @@ export interface Finding {
   related?: string[];
 }
 
+export interface IndirectCall {
+  text: string;
+  line: number;
+}
+
 export interface Annotation {
   hash: string;
   summary: string;
@@ -27,6 +32,8 @@ export interface Annotation {
   updated: number;
   /** 积木块标签：相对函数首行的行偏移 → 白话 */
   blocks?: Record<string, string>;
+  /** 写说明时记录的依赖指纹（直接调用函数哈希与全局变量声明指纹） */
+  deps?: Record<string, string>;
 }
 
 export interface Fn {
@@ -47,8 +54,10 @@ export interface Fn {
   globals: string[];
   writes: string[];
   externCalls?: string[];
+  indirect?: IndirectCall[];
   status: Status;
   annotation: Annotation | null;
+  suspect?: string[];
 }
 
 export interface GEdge {

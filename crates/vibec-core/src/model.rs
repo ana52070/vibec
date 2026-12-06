@@ -10,6 +10,16 @@ pub struct CallSite {
     pub is_method: bool,
 }
 
+/// 无法静态确定目标的间接调用点（如函数指针、成员回调、函数表分派）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndirectCall {
+    /// 调用代码片段（单行摘要）
+    pub text: String,
+    /// 1-based 行号
+    pub line: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Function {
@@ -50,6 +60,9 @@ pub struct Function {
     /// 函数体内的全部原始调用点（含行号与参数文本，不持久化也不序列化）
     #[serde(skip)]
     pub call_sites: Vec<CallSite>,
+    /// 无法静态确定目标的间接调用点
+    #[serde(default)]
+    pub indirect: Vec<IndirectCall>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +74,9 @@ pub struct Global {
     pub line: u32,
     /// const 全局量只读，不算线程间数据通道
     pub is_const: bool,
+    /// 声明文本规范化哈希（忽略空白与注释，用于依赖过期检测）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decl_hash: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

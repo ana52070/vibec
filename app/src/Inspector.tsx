@@ -7,6 +7,7 @@ import type { Index } from "./graph";
 import NoteBox from "./NoteBox";
 import type { Request } from './requests';
 import { AI_DISCLAIMER, AiBadge, AiReviewList, InspectorFactMeta } from "./SourceBadge";
+import { IndirectSection, SuspectSection } from "./StaleHints";
 
 interface Props {
   findings?: Finding[];
@@ -99,6 +100,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
               <Links title="它调用谁" edges={factOut} pick={(e) => e.to} ix={ix} onSelect={onSelect} />
             </div>
           )}
+          <IndirectSection fn={fn} onJump={onOpenFile ? (line) => onOpenFile(fn.file, line) : undefined} />
           <FindingsSection findings={findings} onFix={onFix} onOpenFile={onOpenFile} />
         </section>
         <section className="ins-sec ins-sec-ai" aria-label="AI 的解读">
@@ -126,6 +128,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
               在 harness 里运行 <code>vibec stale</code>，让 AI 按 skill 补白话说明。
             </div>
           )}
+          <SuspectSection fn={fn} />
           {specRequest?.new && <div className="request-spec-compare"><span className="request-tag">规格已改</span><div className="request-old">原说明：{specRequest.old?.summary}<ol>{specRequest.old?.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div><div>新规格：{specRequest.new.summary}<ol>{specRequest.new.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div></div>}
           {a?.note ? <div className="src-ai-block"><QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} /></div> : <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />}
           {(aiInc.length > 0 || aiOut.length > 0) && (
