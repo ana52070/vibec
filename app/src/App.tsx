@@ -1,9 +1,12 @@
 import { MI } from "./menuIcons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
+import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type OwnershipStore, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type SetOwnershipInput, type Sticky } from "./api";
 import { pendingAnswers } from "./answers";
 import { createAnswerSaver } from "./answerSaver";
+import { OwnerRailIcon } from "./Ownership";
+import OwnershipPanel from "./OwnershipPanel";
+import { buildVerifyRequestSeed, effectiveLevel, summarizeOwnership } from "./ownershipModel";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
 import TerminalPanel from "./Terminal";
@@ -35,8 +38,8 @@ import { isExcluded } from './settingsModel';
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
-/** 右侧图标栏：审阅 / 笔记 / 详情 / 提交 / 未提交改动 */
-type Rail = "requests" | "review" | "notes" | "info" | "commits" | "worktree";
+/** 右侧图标栏：审阅 / 负责 / 变更单 / 笔记 / 详情 / 提交 / 未提交改动 */
+type Rail = "requests" | "review" | "owner" | "notes" | "info" | "commits" | "worktree";
 
 export default function App() {
   const settings = useSettings();
@@ -121,7 +124,7 @@ export default function App() {
   const setActiveTab = (_key: string) => editorGroups.showCanvas();
   const [reveal, setReveal] = useState<{ rel: string; key: number }>();
   const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); };
-  const refreshExplorer = () => { api.reload().then(p => { setProject(p); setVersion(v => v + 1); }).catch(e => setError(String(e))); };
+  const refreshExplorer = () => { api.reload().then(p => { setProject(p); if (p.ownership) { ownershipRef.current = p.ownership; setOwnership(p.ownership); } setVersion(v => v + 1); }).catch(e => setError(String(e))); };
   const pathMatches = (rel: string, prefix: string) => rel === prefix || rel.startsWith(prefix + "/");
   const explorerRenamed = (from: string, to: string) => {
     editorGroups.dispatch({ type: "rename", from, to }); refreshExplorer();
@@ -155,6 +158,33 @@ export default function App() {
 
   // 用户层：备注和便签（只由用户写，存在 .vibec/layout.json）
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [ownership, setOwnership] = useState<OwnershipStore>({ version: 1, entries: {} });
+  const ownershipRef = useRef(ownership);
+  ownershipRef.current = ownership;
+  const ownershipQueue = useRef<Promise<void>>(Promise.resolve());
+  const saveOwnership = useCallback((input: SetOwnershipInput): Promise<void> => {
+    const task = ownershipQueue.current.catch(() => {}).then(async () => {
+      const store = await api.setOwnership(input);
+      ownershipRef.current = store;
+      setOwnership(store);
+    });
+    ownershipQueue.current = task;
+    return task;
+  }, []);
+  const refreshOwnership = useCallback(() => {
+    void ownershipQueue.current.catch(() => {}).then(() => api.ownership()).then(store => {
+      ownershipRef.current = store;
+      setOwnership(store);
+    }).catch(() => {});
+  }, []);
+  const promoteOwnership = useCallback((c: ChangedFn) => {
+    const fn = project?.functions.find(f => f.id === c.id);
+    if (!fn || fn.library || fn.hash !== c.hash) return;
+    if (effectiveLevel(ownershipRef.current.entries[fn.id], fn.hash) < 2) {
+      void saveOwnership({ fnId: fn.id, level: 2, hash: fn.hash }).catch(e => setError(`负责状态联动失败：${String(e)}`));
+    }
+  }, [project, saveOwnership]);
+  const ownerSummary = useMemo(() => (project ? summarizeOwnership(project, ownership.entries) : null), [project, ownership]);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const answersRef = useRef(answers);
   answersRef.current = answers;
@@ -269,6 +299,9 @@ export default function App() {
       try {
         const p = await api.open(path);
         setProject(p);
+        const own = p.ownership ?? { version: 1, entries: {} };
+        ownershipRef.current = own;
+        setOwnership(own);
         setNotes(p.layout.notes ?? {});
         setAnswers(p.layout.answers ?? {});
         setStickies(p.layout.stickies ?? []);
@@ -307,6 +340,7 @@ export default function App() {
       timer.current = window.setTimeout(async () => {
         try {
           const p = await api.reload();
+          if (p.ownership) { ownershipRef.current = p.ownership; setOwnership(p.ownership); }
           setProject((old) => {
             if (old) {
               const before = new Map(old.functions.map((f) => [f.id, f.status]));
@@ -331,7 +365,7 @@ export default function App() {
   // 浏览器预览保存后也刷新工程，使画布说明状态与源码保持一致。
   useEffect(() => {
     if (inTauri) return;
-    const saved = () => { api.reload().then(p => { setProject(p); setVersion(v => v + 1); refreshLive(); }).catch(e => setError(String(e))); };
+    const saved = () => { api.reload().then(p => { setProject(p); if (p.ownership) { ownershipRef.current = p.ownership; setOwnership(p.ownership); } setVersion(v => v + 1); refreshLive(); }).catch(e => setError(String(e))); };
     const poll = window.setInterval(saved, 5000);
     window.addEventListener("vibec:editor-saved", saved);
     return () => { window.clearInterval(poll); window.removeEventListener("vibec:editor-saved", saved); };
@@ -340,9 +374,10 @@ export default function App() {
   // harness 在外面提交了：回到窗口时刷新
   useEffect(() => {
     if (!project) return;
-    window.addEventListener("focus", refreshLive);
-    return () => window.removeEventListener("focus", refreshLive);
-  }, [project, refreshLive]);
+    const onFocus = () => { void refreshLive(); refreshOwnership(); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [project, refreshLive, refreshOwnership]);
 
   useEffect(() => {
     if (project) void refreshLive();
@@ -460,6 +495,7 @@ export default function App() {
       setLocked("worktree");
     }
     if (r === "commits" || r === "review") void refreshLive();
+    if (r === "owner") refreshOwnership();
   };
   const lock = (t: string | null) => {
     setLocked(t);
@@ -530,7 +566,7 @@ export default function App() {
           )}
         </div>
       );
-    if (sel && ix) return <Inspector specRequest={requests.find(r => r.kind === 'spec' && r.target === sel.id && activeRequest(r))} onEditSpec={() => editRequest({ kind: 'spec', target: sel.id })} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
+    if (sel && ix) return <Inspector specRequest={requests.find(r => r.kind === 'spec' && r.target === sel.id && activeRequest(r))} onEditSpec={() => editRequest({ kind: 'spec', target: sel.id })} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} ownership={ownership.entries[sel.id]} onOwnership={saveOwnership} onSelect={setSelected} onFocus={openBlocks} />;
     if (selVar && project && ix) return <VarInspector onOpenFile={openFile} project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
   };
@@ -558,11 +594,13 @@ export default function App() {
     if (rail === "review") return <ReviewPanel isRepo={!!git?.isRepo} changes={reviewChanges} baseline={reviewInfo}
       annotationOf={id => project?.functions.find(f => f.id === id)?.annotation}
       onSelect={locate} onOpenCode={c => openFile(c.file, c.line ?? undefined)}
+      onPromoteOwnership={promoteOwnership}
       onComplete={async () => {
         setReviewInfo(await api.reviewMark());
         setPicked(null);
         await refreshLive();
       }} {...review_} />;
+    if (rail === "owner" && project) return <OwnershipPanel project={project} ownership={ownership} onLocate={locate} onInspect={id => { locate(id); setRail("info"); setInfoTab("info"); setRightOpen(true); }} onRequestVerify={fns => editRequest(buildVerifyRequestSeed(fns))} />;
     if (rail === "worktree") return <WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setPicked(null); setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...review_} />;
     return (
       <>
@@ -704,6 +742,7 @@ export default function App() {
                 notes={notes}
                 answers={answers}
                 stickies={stickies}
+                ownership={ownership.entries}
                 changed={changedMap}
                 onStickies={(st) => saveNotes(notes, st)}
                 onPaneClick={() => { if (rail === "info") setRightOpen(false); }}
@@ -730,6 +769,9 @@ export default function App() {
           <nav className="rail">
             <button className={`review-rail ${rail === "review" && rightOpen ? "on" : ""}`} title={`审阅 · ${unreviewed} 个未审`} aria-label="审阅" onClick={() => openRail("review")}>
               {Icon.review}{unreviewed > 0 && <span className="review-badge">{unreviewed}</span>}
+            </button>
+            <button className={`review-rail ${rail === "owner" && rightOpen ? "on" : ""}`} title={ownerSummary ? `负责清单 · 负责度 ${ownerSummary.score}%` : "负责清单"} aria-label="负责" onClick={() => openRail("owner")}>
+              {OwnerRailIcon}{ownerSummary && ownerSummary.counts.stale > 0 && <span className="review-badge own-rail-badge">{ownerSummary.counts.stale}</span>}
             </button>
             <button className={`review-rail ${rail === 'requests' && rightOpen ? 'on' : ''}`} title="变更单" aria-label="变更单" onClick={() => openRail('requests')}>{Icon.request}{draftCount > 0 && <span className="review-badge request-badge">{draftCount}</span>}</button>
             <button className={rail === "notes" && rightOpen ? "on" : ""} title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
@@ -783,6 +825,11 @@ export default function App() {
             已说明 {s.fresh}
           </span>
           {s.stale > 0 && <span className="sb-i red">待重读 {s.stale}</span>}
+          {ownerSummary && (
+            <button className={`sb-i link sb-owner ${ownerSummary.counts.stale > 0 ? "warn" : ""}`} onClick={() => openRail("owner")} title="打开函数负责清单">
+              负责度 {ownerSummary.score}%{ownerSummary.counts.stale > 0 ? ` · ${ownerSummary.counts.stale} 失效` : ""}
+            </button>
+          )}
           <button className="sb-i link" onClick={() => { setRail('requests'); setRightOpen(true); }} title="打开变更单，选择本轮交给 AI 的内容">变更单 · 待发送 {pendingCount}</button>
           <button className="sb-term" aria-pressed={terminalOpen} title="切换终端（Ctrl+`）" onClick={() => setTerminalOpen(value => !value)}>终端</button>
           {flash && <span className="sb-i flash">{flash}</span>}

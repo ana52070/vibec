@@ -467,6 +467,17 @@ async fn save_answers(window: WebviewWindow, st: State<'_, AppState>, answers: B
     store::save_layout(&root, &l).map_err(err)
 }
 
+#[tauri::command]
+async fn read_ownership(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::ownership::OwnershipStore> {
+    vibec_core::ownership::load(&root_of(&st, &window)?).map_err(err)
+}
+
+#[tauri::command]
+async fn set_ownership(window: WebviewWindow, st: State<'_, AppState>, input: vibec_core::ownership::SetOwnershipInput) -> R<vibec_core::ownership::OwnershipStore> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::ownership::set_entry(&root, input).map_err(err)).await.map_err(err)?
+}
+
 // ---------- 安装 CLI ----------
 
 #[derive(Serialize)]
@@ -622,6 +633,8 @@ pub fn run() {
             review_mark,
             save_reviewed,
             save_answers,
+            read_ownership,
+            set_ownership,
             tools_status,
             install_cli
         ])

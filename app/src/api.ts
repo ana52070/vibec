@@ -102,7 +102,41 @@ export interface ProjectView {
   stats: { files: number; total: number; fresh: number; stale: number; missing: number };
   /** 打开时 .vibec/SKILL.md 的同步结果：created / updated / same */
   skill?: string;
+  ownership?: OwnershipStore;
   layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; reviewed?: Record<string, string>; answers?: Record<string, Answer> };
+}
+
+export type OwnershipLevel = 0 | 1 | 2 | 3;
+
+export interface OwnershipHistory {
+  level: OwnershipLevel;
+  hash: string;
+  note?: string;
+  command?: string;
+  at: number;
+}
+
+export interface OwnershipEntry {
+  fnId: string;
+  level: OwnershipLevel;
+  hash: string;
+  note?: string;
+  command?: string;
+  at: number;
+  history?: OwnershipHistory[];
+}
+
+export interface OwnershipStore {
+  version: number;
+  entries: Record<string, OwnershipEntry>;
+}
+
+export interface SetOwnershipInput {
+  fnId: string;
+  level: OwnershipLevel;
+  hash: string;
+  note?: string;
+  command?: string | null;
 }
 
 export interface Answer {
@@ -232,6 +266,12 @@ const web = {
     const r = await fetch("/__vibec/answers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) });
     if (!r.ok) throw new Error(await r.text());
   },
+  ownership: (): Promise<OwnershipStore> => getJson("/__vibec/ownership"),
+  setOwnership: async (input: SetOwnershipInput): Promise<OwnershipStore> => {
+    const r = await fetch("/__vibec/ownership", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  },
   listDirs: (): Promise<string[]> => getJson("/__vibec/dirs"),
   createFile: (rel: string) => fsRequest("create-file", { rel }),
   createDir: (rel: string) => fsRequest("create-dir", { rel }),
@@ -309,6 +349,8 @@ export const api = inTauri
       gitUnstage: (paths: string[]) => invoke<void>("git_unstage", { paths }),
       gitCommit: (message: string) => invoke<string>("git_commit", { message }),
       saveAnswers: (answers: Record<string, Answer>) => invoke<void>("save_answers", { answers }),
+      ownership: () => invoke<OwnershipStore>("read_ownership"),
+      setOwnership: (input: SetOwnershipInput) => invoke<OwnershipStore>("set_ownership", { input }),
       listDirs: () => invoke<string[]>("list_dirs"),
       setLibrary: (path: string, library: boolean) => invoke<void>("set_library", { path, library }),
       createFile: (rel: string) => invoke<void>("create_file", { rel }),

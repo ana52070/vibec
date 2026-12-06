@@ -22,7 +22,8 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { api, shortName, type Answer, type ChangeKind, type Fn, type ProjectView, type Sticky } from "./api";
+import { api, shortName, type Answer, type ChangeKind, type Fn, type OwnershipEntry, type ProjectView, type Sticky } from "./api";
+import { OwnershipBadge } from "./Ownership";
 import { answerStatus } from "./answers";
 import type { Index } from "./graph";
 import { CARD_W, buildLanes, mergeFlowEdges, placeLanes, roundedPath, routeFlow, type LEdge, type Point, type RouteBox, type Size } from "./lanes";
@@ -33,7 +34,7 @@ import { activeRequest, type Request, type RequestPatch } from './requests';
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
 /** 线程入口卡片自带列标题，拖动时标题跟着走 */
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean; flowCount?: number; requestCount?: number; specChanged?: boolean };
+type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; ownership?: OwnershipEntry; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean; flowCount?: number; requestCount?: number; specChanged?: boolean };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
 type DraftData = { request: Request; onEdit: () => void; onDelete: () => void };
 type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky"> | Node<DraftData, 'draft'>;
@@ -78,6 +79,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
       <Handle id="bl" type="source" position={Position.Bottom} style={{ left: 16 }} />
       <Handle id="b" type="source" position={Position.Bottom} />
       <div className="pcard-n">
+        <OwnershipBadge fn={fn} entry={data.ownership} />
         {shortName(fn)}
         {!!data.flowCount && <span className="pcard-flow" title={`有 ${data.flowCount} 条数据流，悬停或选中卡片查看`}>数据流 {data.flowCount}</span>}
         {fn.isLoop && <span className="ptag">循环</span>}
@@ -235,6 +237,7 @@ interface Props {
   selected: string | null;
   notes: Record<string, string>;
   stickies: Sticky[];
+  ownership?: Record<string, OwnershipEntry>;
   onStickies: (s: Sticky[]) => void;
   /** git 审阅中：改动过的函数 */
   changed?: Map<string, { kind: ChangeKind; reviewed: boolean }>;
@@ -245,7 +248,7 @@ interface Props {
 
 const VIEW = "lanes";
 
-function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onPaneClick, onOpen, onOpenFile, answers, requests, onEditRequest, onPatchRequests }: Props) {
+function Inner({ project, ix, selected, notes, stickies, ownership, changed, onStickies, onSelect, onPaneClick, onOpen, onOpenFile, answers, requests, onEditRequest, onPatchRequests }: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [panning, setPanning] = useState(false);
   const [rightPressed, setRightPressed] = useState(false);
@@ -327,6 +330,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
             via: l.via.get(id),
             note: notes[id],
             answer: answers?.[id],
+            ownership: ownership?.[id],
             change: changed?.get(id),
             calm: !!changed && !changed.has(id),
             flowCount: flowCounts.get(id),
@@ -341,13 +345,13 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     // 不属于现有线程的定位目标临时展示在右侧，切换选择后随之收起。
     if (selected && ix.byId.has(selected) && !ix.byId.get(selected)!.library && !ns.some(n => n.id === selected)) {
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 100;
-      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected), requestCount: requests.filter(r => activeRequest(r) && (r.target === selected || r.parent === selected || r.to === selected)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === selected) } });
+      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], ownership: ownership?.[selected], change: changed?.get(selected), requestCount: requests.filter(r => activeRequest(r) && (r.target === selected || r.parent === selected || r.to === selected)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === selected) } });
     }
     for (const id of pinned) {
       const fn = ix.byId.get(id);
       if (!fn || fn.library || ns.some(n => n.id === id)) continue;
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 60;
-      ns.push({ id, type: 'card', zIndex: 2, position: saved[id] ? { x: saved[id][0], y: saved[id][1] } : { x, y: 80 }, data: { fn, color: '#777', entry: false, detail, note: notes[id], answer: answers?.[id], requestCount: requests.filter(r => activeRequest(r) && (r.target === id || r.parent === id || r.to === id)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === id) } });
+      ns.push({ id, type: 'card', zIndex: 2, position: saved[id] ? { x: saved[id][0], y: saved[id][1] } : { x, y: 80 }, data: { fn, color: '#777', entry: false, detail, note: notes[id], answer: answers?.[id], ownership: ownership?.[id], requestCount: requests.filter(r => activeRequest(r) && (r.target === id || r.parent === id || r.to === id)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === id) } });
     }
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
     for (const r of requests.filter(r => activeRequest(r) && (r.kind === 'new_fn' || r.kind === 'new_thread'))) {
@@ -360,7 +364,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       return ns.map(n => ({ ...n, selected: selection.get(n.id) ?? n.selected }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, detail, notes, stickies, saved, pass, changed, answers, perRow, requests]);
+  }, [model, detail, notes, stickies, saved, pass, changed, answers, ownership, perRow, requests]);
 
   // 第一次渲染完拿到真实尺寸，再排一次
   useEffect(() => {
