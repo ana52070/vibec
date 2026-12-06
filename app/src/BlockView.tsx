@@ -4,6 +4,7 @@ import { api, shortName, type Answer, type Block, type Fn } from "./api";
 import QuestionBox from "./QuestionBox";
 import { resolveName, type Index } from "./graph";
 import NoteBox from "./NoteBox";
+import { AI_FLOW_TOOLTIP, AiBadge } from "./SourceBadge";
 
 interface Ctx {
   ix: Index;
@@ -81,7 +82,12 @@ function Expanded({ id, c, spawn }: { id: string | null; c: Ctx; spawn: boolean 
       <div className="ol-open-h">
         {spawn ? "在新线程里运行 " : ""}
         <b>{shortName(f)}</b>
-        {f.annotation && <span> —— {f.annotation.summary}</span>}
+        {f.annotation && (
+          <span className="src-ai-inline">
+            {" "}—— <AiBadge />
+            {f.annotation.summary}
+          </span>
+        )}
       </div>
       {c.depth < 4 ? <Blocks fn={f} c={{ ...c, fn: f, depth: c.depth + 1 }} /> : <div className="dim small">层级太深，双击函数名进入查看</div>}
     </div>
@@ -107,7 +113,8 @@ function Leaf({ b, c }: { b: Block; c: Ctx }) {
     <>
       <Row b={b} c={c} className={`k-${b.kind}`}>
         {text ? (
-          <span className="ol-text">
+          <span className="ol-text src-ai-text">
+            <AiBadge />
             {icon}
             {text}
           </span>
@@ -120,8 +127,8 @@ function Leaf({ b, c }: { b: Block; c: Ctx }) {
         )}
         <Callees list={list} c={c} open={open} setOpen={setOpen} />
         {incoming.map((e) => (
-          <span key={e.from} className="ol-wake">
-            ⇠ 由 {shortName(c.ix.byId.get(e.from)!)} 叫醒：{e.label}
+          <span key={e.from} className="ol-wake" title={AI_FLOW_TOOLTIP}>
+            <AiBadge /> ⇠ 由 {shortName(c.ix.byId.get(e.from)!)} 叫醒：{e.label}
           </span>
         ))}
       </Row>
@@ -138,7 +145,9 @@ function Cond({ b, c }: { b: Block; c: Ctx }) {
   return (
     <>
       <Row b={b} c={c} tw={fold ? "▸" : "▾"} onTw={() => setFold((f) => !f)} className="k-if">
-        <span className="ol-k if">◆ {l ?? "如果"}</span>
+        <span className={`ol-k if ${l ? "src-ai-label" : ""}`}>
+          {l && <AiBadge />}◆ {l ?? "如果"}
+        </span>
         {!l && <code className="ol-code">{b.cond}</code>}
         <Callees list={list} c={c} open={open} setOpen={setOpen} />
       </Row>
@@ -164,7 +173,9 @@ function Loop({ b, c }: { b: Block; c: Ctx }) {
   return (
     <>
       <Row b={b} c={c} tw={fold ? "▸" : "▾"} onTw={() => setFold((f) => !f)} className="k-loop">
-        <span className="ol-k loop">⟳ {l ?? (forever ? "一直循环" : "循环")}</span>
+        <span className={`ol-k loop ${l ? "src-ai-label" : ""}`}>
+          {l && <AiBadge />}⟳ {l ?? (forever ? "一直循环" : "循环")}
+        </span>
         {!l && !forever && <code className="ol-code">{b.cond}</code>}
       </Row>
       {!fold && (
@@ -235,14 +246,21 @@ export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHov
           {fn.status === "stale" && <span className="ptag red">代码已变 · 说明待重读</span>}
         </div>
         <h2>{shortName(fn)}</h2>
-        {a ? <p className="osum">{a.summary}</p> : <p className="osum dim">尚无白话说明（在 harness 里运行 vibec stale 让 AI 补）</p>}
+        {a ? (
+          <p className="osum src-ai-block">
+            <AiBadge />
+            {a.summary}
+          </p>
+        ) : (
+          <p className="osum dim">尚无白话说明（在 harness 里运行 vibec stale 让 AI 补）</p>
+        )}
         {a && a.steps.length > 0 && (
           <div className="osteps">
             <button className="btn-text" onClick={() => setStepsOpen((o) => !o)}>
-              {stepsOpen ? "▾" : "▸"} 白话步骤（{a.steps.length}）
+              {stepsOpen ? "▾" : "▸"} 白话步骤（{a.steps.length}） <AiBadge />
             </button>
             {stepsOpen && (
-              <ol>
+              <ol className="src-ai-block">
                 {a.steps.map((s, i) => (
                   <li key={i}>{s}</li>
                 ))}
@@ -250,11 +268,12 @@ export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHov
             )}
           </div>
         )}
-        <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />
+        {a?.note ? <div className="src-ai-block"><QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} /></div> : <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />}
         <NoteBox value={note} onSave={onNote} />
         <div className="octx">
           {starters.map((e) => (
-            <span key={e.kind + e.from} className={`octx-i k-${e.kind}`} onClick={() => onOpen(e.from)}>
+            <span key={e.kind + e.from} className={`octx-i k-${e.kind}`} title={e.kind === "flow" ? AI_FLOW_TOOLTIP : undefined} onClick={() => onOpen(e.from)}>
+              {e.kind === "flow" && <><AiBadge /> </>}
               {e.kind === "spawn" ? "⇉ 由 " : "⇠ "}
               <b>{shortName(ix.byId.get(e.from)!)}</b>
               {e.kind === "spawn" ? " 启动为线程" : `：${e.label}`}

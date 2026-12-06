@@ -27,10 +27,113 @@ export interface Request {
 export type RequestPatch = Pick<Request, 'id'> & Partial<Request> & { expected?: Request };
 export const requestLabels = { modify: '修改', new_fn: '新增函数', new_thread: '新增线程', link: '新增关系', spec: '改规格', question: '提问' };
 export const activeRequest = (r: Request) => r.status === 'draft' || r.status === 'sent';
-export function possiblyHandled(r: Request, project: Pick<ProjectView, 'functions'>): boolean {
-  if (r.status !== 'sent') return false;
-  if (r.kind === 'new_fn') return !!r.name && project.functions.some(f => f.name === r.name || f.qual === r.name);
-  return ['modify', 'spec', 'link'].includes(r.kind) && !!r.hash && project.functions.some(f => f.id === r.target && f.hash !== r.hash);
+export type VerifyState = 'verified' | 'mismatch' | 'unknown';
+export interface VerifyResult {
+  state: VerifyState;
+  reason: string;
+}
+export type VerifyProject = Pick<ProjectView, 'functions' | 'edges'> & Partial<Pick<ProjectView, 'flows'>>;
+
+const normFnName = (s?: string | null) => (s ?? '').trim().replace(/\(\s*\)$/, '');
+
+export function verifyRequest(r: Request, project: VerifyProject, allRequests?: Request[]): VerifyResult | null {
+  if (r.status !== 'sent' && r.status !== 'done') return null;
+
+  const findByName = (name: string) => project.functions.filter(f => f.name === name || f.qual === name);
+  const resolveEndpoint = (id?: string | null): { ids: string[]; label: string } => {
+    if (!id) return { ids: [], label: '未指定' };
+    const fn = project.functions.find(f => f.id === id);
+    if (fn) return { ids: [fn.id], label: fn.qual || fn.name };
+    const draft = allRequests?.find(x => x.id === id);
+    const draftName = normFnName(draft?.name);
+    if (draftName) return { ids: findByName(draftName).map(m => m.id), label: draftName };
+    return { ids: [id], label: id };
+  };
+
+  if (r.kind === 'new_fn') {
+    const want = normFnName(r.name);
+    if (!want) return { state: 'unknown', reason: '未指定函数名，需人工确认' };
+    const matches = findByName(want);
+    if (!matches.length) return { state: 'mismatch', reason: `未在工程中找到函数 ${want}` };
+    const parentFn = r.parent ? project.functions.find(f => f.id === r.parent) : undefined;
+    if (parentFn) {
+      const parentLabel = parentFn.qual || parentFn.name;
+      const hasCall = project.edges.some(e => e.kind === 'call' && e.from === parentFn.id && matches.some(m => m.id === e.to));
+      return hasCall
+        ? { state: 'verified', reason: `函数 ${want} 已出现，且已被 ${parentLabel} 调用` }
+        : { state: 'mismatch', reason: `函数已出现，但没有被 ${parentLabel} 调用` };
+    }
+    return { state: 'verified', reason: `函数 ${want} 已出现` };
+  }
+
+  if (r.kind === 'new_thread') {
+    const want = normFnName(r.name);
+    if (!want) return { state: 'unknown', reason: '未指定线程名，需人工确认' };
+    const matches = findByName(want);
+    if (!matches.length) return { state: 'mismatch', reason: `未在工程中找到线程函数 ${want}` };
+    const entries = matches.filter(f => f.threadEntry);
+    if (!entries.length) return { state: 'mismatch', reason: `函数 ${want} 已出现，但未识别为线程入口` };
+    if (r.parent) {
+      const starter = resolveEndpoint(r.parent);
+      const hasSpawn = project.edges.some(e => e.kind === 'spawn' && starter.ids.includes(e.from) && entries.some(m => m.id === e.to));
+      return hasSpawn
+        ? { state: 'verified', reason: `线程入口 ${want} 已出现，且由 ${starter.label} 启动` }
+        : { state: 'mismatch', reason: `线程入口 ${want} 已出现，但没有被 ${starter.label} 启动` };
+    }
+    return { state: 'verified', reason: `线程入口 ${want} 已出现` };
+  }
+
+  if (r.kind === 'link') {
+    const from = resolveEndpoint(r.target);
+    const to = resolveEndpoint(r.to);
+    if (r.linkKind === 'notify') {
+      const hasFlow = (project.flows ?? []).some(e => from.ids.includes(e.from) && to.ids.includes(e.to));
+      return {
+        state: 'unknown',
+        reason: hasFlow ? 'AI 已登记数据流（非解析事实），需人工确认' : '通知/传数据需人工确认',
+      };
+    }
+    const hasCall = project.edges.some(e => e.kind === 'call' && from.ids.includes(e.from) && to.ids.includes(e.to));
+    return hasCall
+      ? { state: 'verified', reason: `已存在 ${from.label} → ${to.label} 的调用` }
+      : { state: 'mismatch', reason: `未找到 ${from.label} → ${to.label} 的调用` };
+  }
+
+  if (r.kind === 'modify' || r.kind === 'spec') {
+    const fn = r.target ? project.functions.find(f => f.id === r.target) : undefined;
+    if (!fn) return { state: 'mismatch', reason: r.target ? `找不到目标函数 ${r.target}` : '缺少目标函数' };
+    const wantSummary = r.kind === 'spec' ? (r.new?.summary?.trim() ?? '') : '';
+    const curSummary = r.kind === 'spec' ? (fn.annotation?.summary?.trim() ?? '') : '';
+    const summaryDiff = r.kind === 'spec' && !!wantSummary && curSummary !== wantSummary;
+    if (!r.hash) {
+      return {
+        state: 'unknown',
+        reason: summaryDiff ? '缺少原函数哈希，且说明未更新为新规格，需你审阅确认' : '缺少原函数哈希，需你审阅确认',
+      };
+    }
+    if (fn.hash === r.hash) {
+      return {
+        state: 'mismatch',
+        reason: summaryDiff ? '目标函数代码未变化，且说明未更新为新规格' : '目标函数代码未变化',
+      };
+    }
+    return {
+      state: 'unknown',
+      reason: summaryDiff ? '代码已改动，但说明未更新为新规格，是否符合要求需你审阅' : '代码已改动，是否符合要求需你审阅',
+    };
+  }
+
+  // question
+  if (r.status === 'done' && r.doneNote?.trim()) return { state: 'verified', reason: '已回答' };
+  if (r.status === 'done') return { state: 'mismatch', reason: '已标记完成，但未填写回答' };
+  return { state: 'unknown', reason: '等待回答' };
+}
+
+export function doneMismatchText(r: Request, result: VerifyResult): string {
+  if (r.doneNote === '用户标记完成') return `已标记完成，但核对未通过：${result.reason}`;
+  const missingCall = (r.kind === 'link' && r.linkKind !== 'notify') || (r.kind === 'new_fn' && result.reason.includes('没有被'));
+  if (missingCall) return `AI 标记完成，但没找到对应的调用（${result.reason}）`;
+  return `AI 标记完成，但核对未通过：${result.reason}`;
 }
 
 export function requestsPrompt(requests: Request[], project: Pick<ProjectView, 'root' | 'functions'>): string {

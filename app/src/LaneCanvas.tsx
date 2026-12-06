@@ -28,6 +28,7 @@ import type { Index } from "./graph";
 import { CARD_W, buildLanes, mergeFlowEdges, placeLanes, roundedPath, routeFlow, type LEdge, type Point, type RouteBox, type Size } from "./lanes";
 import ContextMenu, { type MenuState } from "./ContextMenu";
 import { activeRequest, type Request, type RequestPatch } from './requests';
+import { AI_FLOW_TOOLTIP, AiBadge, SourceLegend } from "./SourceBadge";
 
 // ---------- 节点 ----------
 
@@ -79,7 +80,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
       <Handle id="b" type="source" position={Position.Bottom} />
       <div className="pcard-n">
         {shortName(fn)}
-        {!!data.flowCount && <span className="pcard-flow" title={`有 ${data.flowCount} 条数据流，悬停或选中卡片查看`}>数据流 {data.flowCount}</span>}
+        {!!data.flowCount && <span className="pcard-flow" title={`有 ${data.flowCount} 条 AI 登记的数据流（非解析事实），悬停或选中卡片查看`}>AI 数据流 {data.flowCount}</span>}
         {fn.isLoop && <span className="ptag">循环</span>}
         {fn.status === "stale" && <span className="ptag red">待重读</span>}
         {data.change && (
@@ -90,17 +91,17 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
         )}
       </div>
       {!!data.requestCount && <div className="request-marks"><span className="request-tag">待改 {data.requestCount}</span>{data.specChanged && <span className="request-tag">规格已改</span>}</div>}
-      {a ? <div className="pcard-s">{a.summary}</div> : <div className="pcard-s empty">尚无白话说明</div>}
+      {a ? <div className="pcard-s src-ai-block"><AiBadge />{a.summary}</div> : <div className="pcard-s empty">尚无白话说明</div>}
       {data.detail && a && a.steps.length > 0 && (
-        <ol className="pcard-steps">
+        <ol className="pcard-steps src-ai-block">
           {a.steps.map((s, i) => (
             <li key={i}>{s}</li>
           ))}
         </ol>
       )}
       {a?.note && (
-        <div className="pcard-w" title={a.note}>
-          ⚠ {firstClause(a.note)}
+        <div className="pcard-w" title={`AI 提醒（仅供参考）：${a.note}`}>
+          <AiBadge /> ⚠ {firstClause(a.note)}
           {data.answer ? <span className="qb-mark" title={answerStatus(fn, data.answer)}>✓</span> : !!a.choices?.length && <span className="qb-mark">待回答</span>}
         </div>
       )}
@@ -146,7 +147,7 @@ const nodeTypes = { card: CardNode, sticky: StickyNode, draft: DraftNode };
 
 type OData = { kind: LEdge["kind"]; label?: string; count?: number; title?: string; boot?: boolean; lane?: number; active?: boolean; faded?: boolean; boxes?: RouteBox[]; channel?: number; sourceSide?: number; targetSide?: number; labelAt?: Point; dragging?: boolean; bus?: number };
 
-const COLOR = { tree: "#3f3b35", spawn: "#047857", flow: "#b91c1c" };
+const COLOR = { tree: "#3f3b35", spawn: "#047857", flow: "#7a6d8a" };
 
 function OrthoEdge(p: EdgeProps<Edge<OData>>) {
   const d = p.data!;
@@ -192,12 +193,20 @@ function OrthoEdge(p: EdgeProps<Edge<OData>>) {
         id={p.id}
         path={path}
         markerEnd={p.markerEnd}
-        style={{ stroke: c, strokeWidth: (d.kind === "spawn" ? 2 : 1.4) + (d.active ? 1 : 0), strokeDasharray: d.kind === "flow" ? "6 4" : undefined, opacity: d.faded ? 0.12 : 1, transition: "opacity .15s" }}
+        style={{
+          stroke: c,
+          strokeWidth: (d.kind === "spawn" ? 2 : d.kind === "flow" ? 1.6 : 1.4) + (d.active ? 1 : 0),
+          strokeDasharray: d.kind === "flow" ? "2 4" : undefined,
+          strokeLinecap: d.kind === "flow" ? "round" : undefined,
+          opacity: d.faded ? 0.12 : 1,
+          transition: "opacity .15s",
+        }}
       />
       </g>
       {d.label && !d.faded && !d.dragging && (
         <EdgeLabelRenderer>
           <div className={`pedge-l nodrag nopan k-${d.kind}`} title={d.title} style={{ transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)` }}>
+            {d.kind === "flow" && <span className="pedge-ai">AI：</span>}
             <span className="pedge-text">{d.label}</span>
             {!!d.count && d.count > 1 && <span className="pedge-count">等 {d.count} 条</span>}
           </div>
@@ -458,10 +467,10 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
             candidates.push({ x: channel, y: preferred.y - step * 26 }, { x: channel, y: preferred.y + step * 26 });
           }
           const point = candidates.find(p => {
-            const r = { x: p.x - 66, y: p.y - 11, width: 132, height: 22 };
+            const r = { x: p.x - 78, y: p.y - 11, width: 156, height: 22 };
             return ![...boxes, ...labels].some(b => overlaps(r, b));
           });
-          if (point) { labelAt = point; labels.push({ x: point.x - 66, y: point.y - 11, width: 132, height: 22 }); }
+          if (point) { labelAt = point; labels.push({ x: point.x - 78, y: point.y - 11, width: 156, height: 22 }); }
         }
       }
       let bus: number | undefined;
@@ -471,7 +480,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         if (blocked || tx < sx) bus = Math.min(...boxes.filter(b => b.x + b.width > Math.min(sr.x, tr.x) && b.x < Math.max(sr.x + sr.width, tr.x + tr.width) && b.y < Math.max(sr.y, tr.y) + 60).map(b => b.y), sr.y - 50, tr.y - 50) - 14;
       }
       const [sh, th] = e.kind === "tree" ? ["bl", "l"] : e.boot ? ["b", "t"] : e.kind === "flow" ? [sourceSide > 0 ? "r" : "sl", targetSide > 0 ? "tr" : "l"] : ["r", "l"];
-      const title = e.kind === "flow" ? members.map((m, i) => `${i + 1}. ${shortName(ix.byId.get(m.from)!)} → ${shortName(ix.byId.get(m.to)!)}：${m.title || m.label || "数据流"}`).join("\n") : e.title;
+      const title = e.kind === "flow" ? `${AI_FLOW_TOOLTIP}\n` + members.map((m, i) => `${i + 1}. ${shortName(ix.byId.get(m.from)!)} → ${shortName(ix.byId.get(m.to)!)}：${m.title || m.label || "数据流"}`).join("\n") : e.title;
       return {
         id: group.id, source: e.from, target: e.to, sourceHandle: sh, targetHandle: th, type: "ortho",
         markerEnd: { type: MarkerType.ArrowClosed, color: COLOR[e.kind], width: 14, height: 14 },
@@ -682,6 +691,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         </label>
         <button onClick={() => addStickyAt()}>+ 便签</button>
         <button onClick={reset} disabled={!Object.keys(saved).length} title="清除拖动过的位置">重排</button>
+        <SourceLegend />
       </Panel>
       {model.vars.length > 0 && (
         <Panel position="top-right" className="pvars">
