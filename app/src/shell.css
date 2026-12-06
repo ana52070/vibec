@@ -171,6 +171,15 @@
 .cm-x { border: none; background: none; padding: 0 4px; font-size: 16px; color: #aaa; transition: transform 0.2s var(--ease); }
 .cm-x.open { transform: rotate(90deg); }
 .cm-x:hover:not(:disabled) { background: none; border: none; color: var(--ink); }
+.cm-tree-row { margin: 0 6px; }
+.cm-tree-row > .cm { position: relative; height: 52px; box-sizing: border-box; margin: 0; padding-top: 0; padding-bottom: 0; gap: 4px; border-radius: 4px; }
+.cm-graph { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
+.cm-ref { display: inline-block; max-width: 110px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; margin-right: 4px; padding: 0 4px; border: 1px solid #517fa850; border-radius: 4px; color: #517fa8; font-size: 10px; font-weight: 500; line-height: 16px; }
+.cm-ref.head { color: var(--accent); border-color: currentColor; font-weight: 700; }
+.cm-ref.tag { color: #a38343; border-color: #a3834350; border-radius: 2px; }
+.cm-expanded { position: relative; display: flow-root; min-height: 1px; }
+.cm-graph-continuation { position: absolute; top: 0; left: 0; pointer-events: none; }
+.cm-expanded > .gl, .cm-expanded > .gl-note { margin-left: 0; }
 .gl { margin: 0 8px 6px 32px; padding: 4px 6px 6px; border-left: 2px solid #f1c6b8; animation: slideIn 0.2s var(--ease); }
 .gl-prog { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--mute); padding: 2px 4px 2px; }
 .gl-prog .gp-prog { flex: 1; margin: 0; }
