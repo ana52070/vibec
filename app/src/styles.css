@@ -214,6 +214,13 @@ code, .mono { font-family: var(--mono); }
 .tag-flow { color: var(--red); border-style: dashed; }
 .zcard-w { margin: 6px 0; font-size: 12px; color: var(--red); }
 .code-h { padding: 10px 14px; border-bottom: 1px solid var(--rule); font-size: 12px; }
+.code-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.code-pane-title { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; flex: none; min-height: 32px; width: 100%; margin: 0; padding: 7px 12px; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; background: var(--paper); color: var(--ink); text-align: left; font: 11.5px var(--mono); }
+button.code-pane-title { cursor: pointer; }
+button.code-pane-title:hover { background: var(--hover); border: 0; border-bottom: 1px solid var(--rule); }
+button.code-pane-title:focus-visible { outline: 2px solid var(--red); outline-offset: -2px; }
+.code-pane-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-pane-lines { flex: none; color: var(--mute); white-space: pre; }
 .code-host { flex: 1; min-height: 0; overflow: hidden; }
 .code-host .cm-editor { height: 100%; }
 

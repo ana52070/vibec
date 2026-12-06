@@ -1,3 +1,4 @@
+import { MI } from "./menuIcons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, isLibrary, shortName, type Fn, type ProjectView } from "./api";
 import { buildTree, fileCounts, visibleRows } from "./ExplorerTree";
@@ -132,27 +133,27 @@ export default function Explorer({ project, version, currentFile, reveal, select
     e.preventDefault(); e.stopPropagation(); setSelection(target); treeRef.current?.focus();
     const path = target?.path ?? "";
     const create: MenuItem[] = [
-      { label: "新建文件…", onClick: () => begin("file", path, target?.directory ?? true) },
-      { label: "新建文件夹…", onClick: () => begin("dir", path, target?.directory ?? true) },
+      { label: "新建文件…", icon: MI.newFile, onClick: () => begin("file", path, target?.directory ?? true) },
+      { label: "新建文件夹…", icon: MI.newFolder, onClick: () => begin("dir", path, target?.directory ?? true) },
     ];
     const first = project.functions.filter(f => f.file === path && !f.library).sort((a, b) => a.line - b.line)[0];
     const items: MenuItem[] = target && !target.directory ? [
-      { label: "打开", onClick: () => onOpenFile(path) },
-      { label: "在画布中定位", disabled: !first, onClick: () => first && onLocate(first.id) }, "-", ...create,
+      { label: "打开", icon: MI.open, onClick: () => onOpenFile(path) },
+      { label: "在画布中定位", icon: MI.locate, disabled: !first, onClick: () => first && onLocate(first.id) }, "-", ...create,
     ] : [...create];
     if (target) items.push("-", {
-      label: isLibrary(project, path) ? "取消库代码标记（纳入分析）" : "标记为库代码（不分析）",
+      icon: MI.library, label: isLibrary(project, path) ? "取消库代码标记（纳入分析）" : "标记为库代码（不分析）",
       onClick: () => { void run(api.setLibrary(path, !isLibrary(project, path)).then(() => { onRefresh(); })); },
     });
     items.push("-");
     if (target) items.push(
-      { label: "复制路径", onClick: () => { void run(navigator.clipboard.writeText(project.root.replace(/[\\/]$/, "") + (project.root.includes("\\") ? "\\" + path.replaceAll("/", "\\") : "/" + path))); } },
-      { label: "复制相对路径", onClick: () => { void run(navigator.clipboard.writeText(path)); } },
+      { label: "复制路径", icon: MI.path, onClick: () => { void run(navigator.clipboard.writeText(project.root.replace(/[\\/]$/, "") + (project.root.includes("\\") ? "\\" + path.replaceAll("/", "\\") : "/" + path))); } },
+      { label: "复制相对路径", icon: MI.copy, onClick: () => { void run(navigator.clipboard.writeText(path)); } },
     );
-    items.push({ label: "在文件资源管理器中显示", onClick: () => { void run(api.revealPath(path)); } });
-    if (target) items.push("-", { label: "重命名…", hint: "F2", onClick: () => begin("rename", path, target.directory) }, { label: "删除", hint: "Delete", danger: true, onClick: () => setDeleting(path) });
-    if (!target || target.directory) { if (target) items.push("-"); items.push({ label: "折叠全部", onClick: () => { setQuery(""); setExpanded(new Set()); } }); }
-    if (!target) items.push({ label: "刷新", onClick: () => { setRetry(v => v + 1); onRefresh(); } });
+    items.push({ label: "在文件资源管理器中显示", icon: MI.reveal, onClick: () => { void run(api.revealPath(path)); } });
+    if (target) items.push("-", { label: "重命名…", icon: MI.rename, hint: "F2", onClick: () => begin("rename", path, target.directory) }, { label: "删除", icon: MI.trash, hint: "Delete", danger: true, onClick: () => setDeleting(path) });
+    if (!target || target.directory) { if (target) items.push("-"); items.push({ label: "折叠全部", icon: MI.collapse, onClick: () => { setQuery(""); setExpanded(new Set()); } }); }
+    if (!target) items.push({ label: "刷新", icon: MI.refresh, onClick: () => { setRetry(v => v + 1); onRefresh(); } });
     setMenu({ x: e.clientX, y: e.clientY, items });
   };
   const section = (id: string, title: string, count: number, content: ReactNode) => (

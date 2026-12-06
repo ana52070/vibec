@@ -1,3 +1,4 @@
+import { MI } from "./menuIcons";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Compartment, EditorState, RangeSet, StateEffect, StateField, Prec, type Range } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, WidgetType, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, type DecorationSet } from "@codemirror/view";
@@ -7,7 +8,7 @@ import { acceptCompletion, autocompletion, completionKeymap, type CompletionCont
 import { search, searchKeymap, openSearchPanel, gotoLine } from "@codemirror/search";
 import { api, inTauri, type Encoding, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
 import { resolveName, type Index } from "./graph";
-import ContextMenu, { type MenuState } from "./ContextMenu";
+import ContextMenu, { type MenuItem, type MenuState } from "./ContextMenu";
 import { cppExtensions } from "./codeTheme";
 import { answerStatus } from "./answers";
 import { useSettings, useResolvedTheme } from './settings';
@@ -110,6 +111,37 @@ function usesTabs(text: string): boolean {
 const keywords = "alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default define delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register reinterpret_cast requires restrict return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq _Alignas _Alignof _Atomic _BitInt _Bool _Complex _Generic _Imaginary _Noreturn _Static_assert _Thread_local".split(" ");
 const completionTypes: Record<string, string> = { macro: "constant", function: "function", variable: "variable", type: "type", enum: "enum", namespace: "namespace" };
 
+
+/** 编辑器菜单独立构建，便于后续加入“提问…”等选区操作。 */
+export function editorMenuItems(v: EditorView, onError: (message: string) => void, onAddToNotes?: () => void): MenuItem[] {
+  const state = v.state;
+  const selected = state.selection.ranges.some(r => !r.empty);
+  const text = state.selection.ranges.map(r => state.sliceDoc(r.from, r.to)).join(state.lineBreak);
+  const replace = (content: string, userEvent: string) => {
+    if (!v.dom.isConnected || v.state.readOnly) return;
+    if (v.state.doc !== state.doc) { onError("源码已变化，请重新选择后操作。"); return; }
+    v.dispatch({ ...state.replaceSelection(content), scrollIntoView: true, userEvent });
+    v.focus();
+  };
+  const copy = async (cut: boolean) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (cut) replace("", "delete.cut");
+      else if (v.dom.isConnected) v.focus();
+    } catch (e) { onError(`剪贴板操作失败：${String(e)}`); }
+  };
+  const items: MenuItem[] = [
+    { label: "剪切", icon: MI.cut, hint: "Ctrl+X", disabled: !selected || state.readOnly, onClick: () => { void copy(true); } },
+    { label: "复制", icon: MI.copy, hint: "Ctrl+C", disabled: !selected, onClick: () => { void copy(false); } },
+    { label: "粘贴", icon: MI.paste, hint: "Ctrl+V", disabled: state.readOnly, onClick: () => {
+      void navigator.clipboard.readText().then(text => replace(text, "input.paste")).catch(e => onError(`剪贴板操作失败：${String(e)}`));
+    } },
+    "-",
+    { label: "全选", icon: MI.selectAll, hint: "Ctrl+A", onClick: () => { v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } }); v.focus(); } },
+  ];
+  if (onAddToNotes && selected) items.push("-", { label: "加入笔记", icon: MI.note, onClick: onAddToNotes });
+  return items;
+}
 
 const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref) {
   const settings = useSettings(), theme = useResolvedTheme();
@@ -280,13 +312,13 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
   const openEncodingMenu = (button: HTMLButtonElement) => {
     const rect = button.getBoundingClientRect();
     setEncodingMenu({ x: rect.left, y: rect.bottom, items: [
-      { label: "通过编码重新打开 → UTF-8", onClick: () => void reopen("utf-8") },
-      { label: "通过编码重新打开 → UTF-8 BOM", onClick: () => void reopen("utf-8-bom") },
-      { label: "通过编码重新打开 → GBK", onClick: () => void reopen("gbk") },
+      { label: "通过编码重新打开 → UTF-8", icon: MI.refresh, onClick: () => void reopen("utf-8") },
+      { label: "通过编码重新打开 → UTF-8 BOM", icon: MI.refresh, onClick: () => void reopen("utf-8-bom") },
+      { label: "通过编码重新打开 → GBK", icon: MI.refresh, onClick: () => void reopen("gbk") },
       "-",
-      { label: "通过编码保存 → UTF-8", disabled: large, onClick: () => void save("utf-8") },
-      { label: "通过编码保存 → UTF-8 BOM", disabled: large, onClick: () => void save("utf-8-bom") },
-      { label: "通过编码保存 → GBK", disabled: large, onClick: () => void save("gbk") },
+      { label: "通过编码保存 → UTF-8", icon: MI.save, disabled: large, onClick: () => void save("utf-8") },
+      { label: "通过编码保存 → UTF-8 BOM", icon: MI.save, disabled: large, onClick: () => void save("utf-8-bom") },
+      { label: "通过编码保存 → GBK", icon: MI.save, disabled: large, onClick: () => void save("gbk") },
     ] });
   };
   useImperativeHandle(ref, () => ({ save: () => save(), reopen, saveAs: save, openEncodingMenu,
@@ -421,14 +453,16 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     {error && <div className="ed-error" role="alert" onClick={() => setError("")}>{error}</div>}
     {!ready && !error && <div className="ed-notice">正在读取源码…</div>}
     <div className="ed-host" ref={host} onContextMenu={e => {
+      if ((e.target as HTMLElement).closest("input, textarea")) return;
       const v = view.current, selection = v?.state.selection.main;
-      if (!v || !selection || selection.empty || !props.onAddToNotes) return;
-      e.preventDefault();
+      if (!v || !selection) return;
+      e.preventDefault(); e.stopPropagation();
       const code = v.state.sliceDoc(selection.from, selection.to);
       const line = v.state.doc.lineAt(selection.from).number;
       // 采用比选中源码中的反引号更长的围栏。
       const fence = '`'.repeat(Math.max(3, ...Array.from(code.matchAll(/`+/g), m => m[0].length + 1)));
-      setEncodingMenu({ x: e.clientX, y: e.clientY, items: [{ label: '加入笔记', onClick: () => props.onAddToNotes?.(`${props.rel}:${line}\n\n${fence}\n${code}\n${fence}`) }] });
+      const addNote = props.onAddToNotes && !selection.empty ? () => props.onAddToNotes?.(`${props.rel}:${line}\n\n${fence}\n${code}\n${fence}`) : undefined;
+      setEncodingMenu({ x: e.clientX, y: e.clientY, items: editorMenuItems(v, setError, addNote) });
     }} />
     {encodingMenu && <ContextMenu {...encodingMenu} onClose={() => setEncodingMenu(null)} />}
     {candidates && <div className="ed-candidates" role="menu" style={{ left: candidates.x, top: candidates.y }} onPointerDown={e => e.stopPropagation()}>{candidates.list.map(f => <button key={f.id} role="menuitem" onClick={() => { props.onOpenFile(f.file, f.line); setCandidates(null); }}>{f.qual}<small>{f.file}:{f.line}</small></button>)}</div>}

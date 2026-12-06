@@ -108,13 +108,13 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
           </div>
         )}
       </div>
-      <CodePane file={fn.file} from={fn.line} to={fn.endLine} version={version} />
+      <CodePane file={fn.file} from={fn.line} to={fn.endLine} version={version} onOpen={onOpenFile} />
     </div>
   );
 }
 
 /** 共享变量胶囊：谁写、谁读、定义在哪 */
-export function VarInspector({ project, ix, varKey, version, onClose, onSelect }: { project: ProjectView; ix: Index; varKey: string; version: number; onClose: () => void; onSelect: (id: string) => void }) {
+export function VarInspector({ project, ix, varKey, version, onClose, onSelect, onOpenFile }: { project: ProjectView; ix: Index; varKey: string; version: number; onClose: () => void; onSelect: (id: string) => void; onOpenFile?: (file: string, line: number) => void }) {
   const isGlobal = varKey.startsWith("g:");
   const name = isGlobal ? varKey.slice(2) : varKey.slice(2).split("::").pop()!;
   const cls = isGlobal ? null : varKey.slice(2).split("::")[0];
@@ -154,8 +154,8 @@ export function VarInspector({ project, ix, varKey, version, onClose, onSelect }
           </div>
         </div>
       </div>
-      {g && <CodePane file={g.file} from={g.line} to={g.line} version={version} />}
-      {!g && c && <CodePane file={c.file} from={c.line} to={c.line} version={version} />}
+      {g && <CodePane file={g.file} from={g.line} to={g.line} version={version} onOpen={onOpenFile} />}
+      {!g && c && <CodePane file={c.file} from={c.line} to={c.line} version={version} onOpen={onOpenFile} />}
     </div>
   );
 }
