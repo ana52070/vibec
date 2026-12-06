@@ -10,6 +10,7 @@ interface Props extends ReviewProps {
   onSelect: (id: string) => void;
   onOpenCode: (c: ChangedFn) => void;
   onComplete: () => Promise<void>;
+  onPromoteOwnership?: (c: ChangedFn) => void;
 }
 
 export default function ReviewPanel(p: Props) {
@@ -47,7 +48,7 @@ export default function ReviewPanel(p: Props) {
           {a && a.hash !== c.hash && <small className="review-stale">说明已过期，请核对本轮改动</small>}
           {a?.review?.length ? <ul className="review-points">{a.review.map((point, i) => <li key={i}>{point}</li>)}</ul> : <p className="dim">AI 未写审阅要点</p>}
           {a?.note && <p className="review-note">⚠ {a.note}</p>}
-          <div className="review-actions" onClick={e => e.stopPropagation()}><button onClick={() => p.onPick(c)}>看 diff</button><button disabled={c.kind === "deleted"} onClick={() => p.onOpenCode(c)}>打开代码</button><label><input type="checkbox" checked={ok} disabled={busy} onChange={e => p.onReview(c, e.target.checked)} />已审</label></div>
+          <div className="review-actions" onClick={e => e.stopPropagation()}><button onClick={() => p.onPick(c)}>看 diff</button><button disabled={c.kind === "deleted"} onClick={() => p.onOpenCode(c)}>打开代码</button><label><input type="checkbox" checked={ok} disabled={busy} onChange={e => { p.onReview(c, e.target.checked); if (e.target.checked && c.kind !== "deleted") p.onPromoteOwnership?.(c); }} />已审</label></div>
         </article>;
       })}
     </section>)}

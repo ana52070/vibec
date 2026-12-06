@@ -279,6 +279,36 @@ function vibecWeb(): Plugin {
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
           });
+        } else if (url.pathname === "/__vibec/ownership") {
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          if (req.method === "GET") {
+            execFile(exe, ["-C", root, "owner", "--store", "--json"], { maxBuffer: 64 << 20, windowsHide: true }, (err, out, errOut) => {
+              res.statusCode = err ? 500 : 200;
+              res.end(err ? errOut || String(err) : out);
+            });
+            return;
+          }
+          if (req.method !== "POST") { res.statusCode = 405; return res.end("需要 GET 或 POST"); }
+          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end("禁止跨站写入负责清单"); }
+          if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") { res.statusCode = 415; return res.end("需要 application/json"); }
+          let body = "";
+          req.setEncoding("utf8");
+          req.on("data", (c) => { body += c; });
+          req.on("end", () => {
+            try {
+              const { fnId, level, hash, note, command } = JSON.parse(body);
+              if (typeof fnId !== "string" || !fnId.trim() || !Number.isSafeInteger(level) || level < 0 || level > 3 || typeof hash !== "string" || !hash.trim()) {
+                throw new Error("负责状态参数无效");
+              }
+              if (note != null && typeof note !== "string") throw new Error("验证记录格式无效");
+              if (command != null && typeof command !== "string") throw new Error("关联命令格式无效");
+              const args = ["-C", root, "owner", "--json", "set", `--hash=${hash}`, `--note=${note ?? ""}`, ...(command ? [`--command=${command}`] : []), "--", fnId, String(level)];
+              execFile(exe, args, { maxBuffer: 64 << 20, windowsHide: true }, (err, out, errOut) => {
+                res.statusCode = err ? 400 : 200;
+                res.end(err ? errOut || String(err) : out);
+              });
+            } catch (e) { res.statusCode = 400; res.end(String(e)); }
+          });
         } else if (url.pathname === "/__vibec/answers") {
           if (req.method !== "POST") { res.statusCode = 405; return res.end("需要 POST"); }
           let body = "";

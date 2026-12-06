@@ -185,6 +185,37 @@ enum Cmd {
         #[arg(long)]
         include: Vec<String>,
     },
+    /// 查看或设置函数负责清单（读懂 / 审过 / 实机验证）
+    Owner {
+        /// 输出 JSON
+        #[arg(long, global = true)]
+        json: bool,
+        /// 仅读取原始 ownership.json 存储
+        #[arg(long, hide = true)]
+        store: bool,
+        #[command(subcommand)]
+        action: Option<OwnerCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum OwnerCmd {
+    /// 设置函数负责等级（0 未确认 / 1 读懂 / 2 审过 / 3 实机验证；仅用户/脚本使用，AI 不得调用）
+    Set {
+        /// 函数 ID（如 src/main.cpp#main），或唯一的限定名/短名
+        id: String,
+        /// 等级：0/1/2/3 或 未确认/读懂/审过/实机验证
+        level: String,
+        /// 验证记录或说明（等级 3 实机验证时必填）
+        #[arg(long)]
+        note: Option<String>,
+        /// 可选关联命令（如测试命令）
+        #[arg(long)]
+        command: Option<String>,
+        /// 直接指定函数哈希（供预览中间件使用）
+        #[arg(long, hide = true)]
+        hash: Option<String>,
+    },
 }
 
 fn main() {
@@ -207,6 +238,42 @@ mod request_cli_tests {
         assert!(help.contains("用法："));
         assert!(help.contains("显示帮助"));
     }
+}
+
+#[cfg(test)]
+mod owner_cli_tests {
+    use super::*;
+    #[test]
+    fn owner_cli_parses_report_and_set() {
+        for args in [
+            vec!["vibec", "owner"],
+            vec!["vibec", "owner", "--json"],
+            vec!["vibec", "owner", "--store", "--json"],
+            vec!["vibec", "owner", "set", "src/main.c#main", "3", "--note", "实机测试通过", "--command", "ctest"],
+            vec!["vibec", "owner", "--json", "set", "src/main.c#main", "2"],
+            vec!["vibec", "owner", "set", "src/main.c#main", "审过", "--json"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok());
+        }
+    }
+}
+
+fn format_utc_ts(secs: u64) -> String {
+    let days = (secs / 86400) as i64;
+    let sod = secs % 86400;
+    let h = sod / 3600;
+    let m = (sod % 3600) / 60;
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + if mo <= 2 { 1 } else { 0 };
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02} UTC")
 }
 
 fn tag(s: Status) -> &'static str {
@@ -570,6 +637,80 @@ fn run() -> Result<()> {
             let mut p = Project::open(&cli.dir)?;
             println!("清理了 {} 条", p.prune()?);
         }
+        Cmd::Owner { json, store, action } => match action {
+            Some(OwnerCmd::Set { id, level, note, command, hash }) => {
+                let lv = vibec_core::ownership::parse_level(&level)?;
+                if let Some(h) = hash {
+                    let s = vibec_core::ownership::set_entry(
+                        &cli.dir,
+                        vibec_core::ownership::SetOwnershipInput { fn_id: id, level: lv, hash: h, note: note.unwrap_or_default(), command },
+                    )?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&s)?);
+                    } else {
+                        println!("已写入负责状态");
+                    }
+                } else {
+                    let p = Project::open(&cli.dir)?;
+                    let (entry, s) = vibec_core::ownership::set_for_project(&p, &id, lv, note.unwrap_or_default(), command)?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&s)?);
+                    } else {
+                        println!("已设置 {} → {}（hash {}）", entry.fn_id, vibec_core::ownership::level_label(entry.level), entry.hash);
+                        if !entry.note.is_empty() {
+                            println!("  记录：{}", entry.note);
+                        }
+                        if let Some(cmd) = entry.command {
+                            println!("  命令：{cmd}");
+                        }
+                    }
+                }
+            }
+            None if store => {
+                let s = vibec_core::ownership::load(&cli.dir)?;
+                println!("{}", serde_json::to_string_pretty(&s)?);
+            }
+            None => {
+                let p = Project::open(&cli.dir)?;
+                let s = vibec_core::ownership::load(&p.root)?;
+                let rpt = vibec_core::ownership::report(&p, &s);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&rpt)?);
+                    return Ok(());
+                }
+                println!("负责度 {}% · 共 {} 个函数", rpt.score, rpt.total);
+                println!(
+                    "等级分布：实机验证 {} · 审过 {} · 读懂 {} · 已失效 {} · 未确认 {}",
+                    rpt.counts.verified, rpt.counts.reviewed, rpt.counts.understood, rpt.counts.stale, rpt.counts.unconfirmed
+                );
+                let mut cov = format!("线程入口 {}/{} 已实机验证", rpt.thread_entries.verified, rpt.thread_entries.total);
+                if rpt.interrupt_entries.total > 0 {
+                    cov.push_str(&format!(" · 中断入口 {}/{} 已实机验证", rpt.interrupt_entries.verified, rpt.interrupt_entries.total));
+                }
+                println!("入口覆盖：{cov}");
+                if !rpt.stale.is_empty() {
+                    println!("\n已失效（{}）：", rpt.stale.len());
+                    for item in &rpt.stale {
+                        println!(
+                            "  [已失效] {}（原：{}，代码在 {} 之后改过）  ({}:{})",
+                            item.fn_id,
+                            vibec_core::ownership::level_label(item.level),
+                            format_utc_ts(item.at),
+                            item.file,
+                            item.line
+                        );
+                    }
+                }
+                if !rpt.high_risk_unconfirmed.is_empty() {
+                    let show = rpt.high_risk_unconfirmed.len().min(10);
+                    println!("\n未确认高风险函数（显示前 {}，共 {}）：", show, rpt.high_risk_unconfirmed.len());
+                    for item in rpt.high_risk_unconfirmed.iter().take(show) {
+                        let tags = if item.reasons.is_empty() { String::new() } else { format!(" [{}]", item.reasons.join(" / ")) };
+                        println!("  {}  ({}:{}){tags}", item.fn_id, item.file, item.line);
+                    }
+                }
+            }
+        },
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
-import { shortName, type Answer, type Finding, type Fn, type GEdge, type ProjectView } from "./api";
+import { shortName, type Answer, type Finding, type Fn, type GEdge, type OwnershipEntry, type ProjectView, type SetOwnershipInput } from "./api";
 import { FindingsSection } from "./Findings";
+import { OwnershipSection } from "./Ownership";
 import QuestionBox from "./QuestionBox";
 import CodePane from "./CodePane";
 import type { Index } from "./graph";
@@ -23,6 +24,8 @@ interface Props {
   onFocus: (id: string) => void;
   note: string;
   onNote: (text: string) => void;
+  ownership?: OwnershipEntry;
+  onOwnership?: (input: SetOwnershipInput) => Promise<void>;
 }
 
 const STATUS = {
@@ -56,7 +59,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
   );
 }
 
-export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, specRequest, onEditSpec, findings, onFix }: Props) {
+export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, specRequest, onEditSpec, findings, onFix, ownership, onOwnership }: Props) {
   const a = fn.annotation;
   const [label, cls] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
@@ -86,6 +89,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
             复制 ID
           </button>
         </div>
+        {onOwnership && <OwnershipSection fn={fn} entry={ownership} onSave={onOwnership} />}
         <section className="ins-sec ins-sec-fact" aria-label="代码事实">
           <div className="ins-sec-h">代码事实</div>
           <InspectorFactMeta fn={fn} ix={ix} onSelect={onSelect} />
