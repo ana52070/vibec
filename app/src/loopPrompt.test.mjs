@@ -39,3 +39,13 @@ test('新增、关系和规格保留函数锚点、草稿依赖与新旧步骤',
  for (const value of ['sample [new]', 'main.c:4', '采样线程', '通知或传数据', '旧步骤', '新步骤']) assert.ok(result.text.includes(value), value);
  assert.ok(!result.text.includes('[id: sent]'));
 });
+test('可能过期数量附加到补写说明条目，且库函数不计入', () => {
+ const suspectFn = { ...fn, id: 's', status: 'fresh', suspect: ['调用的 read_temp 改过'] };
+ const libSuspect = { ...fn, id: 'l', library: true, status: 'fresh', suspect: ['调用的 x 改过'] };
+ const both = loopItems({ ...input, project: { ...input.project, functions: [fn, suspectFn, libSuspect] } }).find(x => x.id === 'base');
+ assert.ok(both && both.summary.includes('另有 1 个可能过期') && both.text.includes('另有 1 个可能过期'));
+ const onlySuspect = loopItems({ ...input, project: { ...input.project, functions: [suspectFn, libSuspect] } }).find(x => x.id === 'base');
+ assert.ok(onlySuspect && onlySuspect.summary.includes('1 个函数说明可能过期') && onlySuspect.text.includes('vibec stale'));
+ const none = loopItems({ ...input, project: { ...input.project, functions: [{ ...fn, status: 'fresh' }, libSuspect] } }).find(x => x.id === 'base');
+ assert.equal(none, undefined);
+});

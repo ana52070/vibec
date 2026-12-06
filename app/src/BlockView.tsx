@@ -4,6 +4,7 @@ import { api, shortName, type Answer, type Block, type Fn } from "./api";
 import QuestionBox from "./QuestionBox";
 import { resolveName, type Index } from "./graph";
 import NoteBox from "./NoteBox";
+import { IndirectSection, SuspectSection } from "./StaleHints";
 
 interface Ctx {
   ix: Index;
@@ -11,6 +12,7 @@ interface Ctx {
   fn: Fn;
   depth: number;
   onOpen: (id: string) => void;
+  onOpenFile?: (rel: string, line: number) => void;
   onHover: (r: { file: string; from: number; to: number } | null) => void;
   version: number;
   /** 函数 ID → 审阅范围里改动的行（绝对行号） */
@@ -27,6 +29,7 @@ function Row({ b, c, tw, onTw, className, children }: { b: Block; c: Ctx; tw?: s
   // 判断 / 循环只看它自己那一行，其余看整块
   const [from, to] = b.kind === "if" || b.kind === "loop" || b.kind === "switch" ? [b.line, b.line] : [b.line, b.endLine];
   const chg = (c.changedLines?.(c.fn.id) ?? []).some(([x, y]) => x <= to && from <= y);
+  const indirectHere = (c.fn.indirect ?? []).filter((ic) => ic.line >= from && ic.line <= to);
   return (
     <div
       className={`ol-row ${className ?? ""} ${chg ? "chg" : ""}`}
@@ -37,7 +40,19 @@ function Row({ b, c, tw, onTw, className, children }: { b: Block; c: Ctx; tw?: s
       <span className={`ol-tw ${onTw ? "btn" : ""}`} onClick={onTw}>
         {tw ?? "·"}
       </span>
-      <div className="ol-main">{children}</div>
+      <div className="ol-main">
+        {children}
+        {indirectHere.length > 0 && (
+          <button
+            type="button"
+            className="sh-ol-indirect"
+            title={`这些调用目标无法静态确定，图上没有画出，请看代码：\n${indirectHere.map((ic) => `L${ic.line}: ${ic.text}`).join("\n")}`}
+            onClick={(e) => (e.stopPropagation(), c.onOpenFile?.(c.fn.file, indirectHere[0].line))}
+          >
+            ⤳ 间接调用{indirectHere.length > 1 ? ` ${indirectHere.length}` : ""}
+          </button>
+        )}
+      </div>
       <span className="ol-ln">{b.line}</span>
     </div>
   );
@@ -221,7 +236,7 @@ interface Props {
 
 export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover, changedLines, onOpenFile, answer, onAnswer }: Props) {
   const a = fn.annotation;
-  const c: Ctx = { ix, fn, depth: 0, onOpen, onHover, version, changedLines };
+  const c: Ctx = { ix, fn, depth: 0, onOpen, onOpenFile, onHover, version, changedLines };
   const starters = (ix.inc.get(fn.id) ?? []).filter((e) => e.kind === "spawn" || e.kind === "flow");
   const callers = (ix.inc.get(fn.id) ?? []).filter((e) => e.kind === "call");
   const [stepsOpen, setStepsOpen] = useState(false);
@@ -250,6 +265,7 @@ export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHov
             )}
           </div>
         )}
+        <SuspectSection fn={fn} />
         <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />
         <NoteBox value={note} onSave={onNote} />
         <div className="octx">
@@ -271,6 +287,11 @@ export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHov
             </span>
           )}
         </div>
+        <IndirectSection
+          fn={fn}
+          onJump={onOpenFile ? (line) => onOpenFile(fn.file, line) : (line) => onHover({ file: fn.file, from: line, to: line })}
+          onHover={(line) => onHover(line ? { file: fn.file, from: line, to: line } : null)}
+        />
       </div>
       <div className="obody">
         <Blocks fn={fn} c={c} />

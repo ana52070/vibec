@@ -341,29 +341,49 @@ fn run() -> Result<()> {
         Cmd::Stale { limit, min_lines, json } => {
             let p = Project::open(&cli.dir)?;
             let todo = p.todo(min_lines);
+            let suspects = p.suspect_list();
             if json {
                 let items: Vec<_> = todo
                     .iter()
                     .take(limit)
                     .map(|(f, s)| serde_json::json!({"id": f.id, "status": s, "file": f.file, "line": f.line, "endLine": f.end_line, "threadEntry": f.thread_entry, "loop": f.is_loop}))
                     .collect();
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"total": todo.len(), "items": items}))?);
+                let suspect_items: Vec<_> = suspects
+                    .iter()
+                    .take(limit)
+                    .map(|(f, reasons)| serde_json::json!({"id": f.id, "file": f.file, "line": f.line, "endLine": f.end_line, "reasons": reasons}))
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"total": todo.len(), "items": items, "suspectTotal": suspects.len(), "suspect": suspect_items}))?);
                 return Ok(());
             }
-            if todo.is_empty() {
+            if todo.is_empty() && suspects.is_empty() {
                 println!("全部说明都是最新的 ✓");
                 return Ok(());
             }
-            println!("待处理 {} 个（显示前 {}）：", todo.len(), limit.min(todo.len()));
-            for (f, s) in todo.iter().take(limit) {
-                let mut flags = vec![];
-                if f.thread_entry {
-                    flags.push("线程入口");
+            if !todo.is_empty() {
+                println!("待处理 {} 个（显示前 {}）：", todo.len(), limit.min(todo.len()));
+                for (f, s) in todo.iter().take(limit) {
+                    let mut flags = vec![];
+                    if f.thread_entry {
+                        flags.push("线程入口");
+                    }
+                    if f.is_loop {
+                        flags.push("常驻循环");
+                    }
+                    println!("  [{}] {}  ({}:{}-{}){}", tag(*s), f.id, f.file, f.line, f.end_line, if flags.is_empty() { String::new() } else { format!(" {}", flags.join("/")) });
                 }
-                if f.is_loop {
-                    flags.push("常驻循环");
+            } else {
+                println!("待处理 0 个（说明本体均为最新）");
+            }
+            if !suspects.is_empty() {
+                if !todo.is_empty() {
+                    println!();
                 }
-                println!("  [{}] {}  ({}:{}-{}){}", tag(*s), f.id, f.file, f.line, f.end_line, if flags.is_empty() { String::new() } else { format!(" {}", flags.join("/")) });
+                println!("可能过期 {} 个（显示前 {}，依赖已变，核对无误后重新 annotate 刷新指纹）：", suspects.len(), limit.min(suspects.len()));
+                for (f, reasons) in suspects.iter().take(limit) {
+                    println!("  [可能过期] {}  ({}:{}-{})", f.id, f.file, f.line, f.end_line);
+                    println!("    原因：{}", reasons.join("；"));
+                }
             }
         }
         Cmd::Review { mark, info, json } => {
@@ -431,6 +451,13 @@ fn run() -> Result<()> {
             println!("位置    {}:{}-{}", f.file, f.line, f.end_line);
             println!("签名    {}", f.signature);
             println!("状态    {}{}{}", tag(p.status(f)), if f.thread_entry { " · 线程入口" } else { "" }, if f.is_loop { " · 常驻循环" } else { "" });
+            let suspect = p.suspect(f);
+            if !suspect.is_empty() {
+                println!("可能过期 {}", suspect.join("；"));
+            }
+            if !f.indirect.is_empty() {
+                println!("间接调用 {}", f.indirect.iter().map(|c| format!("{} (L{})", c.text, c.line)).collect::<Vec<_>>().join("  "));
+            }
             if !f.fields.is_empty() {
                 println!("成员    {}", f.fields.join(", "));
             }

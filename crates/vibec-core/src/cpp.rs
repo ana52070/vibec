@@ -21,6 +21,10 @@ struct RawFn {
     calls: Vec<RawCall>,
     /// 局部变量 / 参数名 → 类型文本
     locals: HashMap<String, String>,
+    /// 显式声明为函数指针的局部变量 / 参数名
+    fn_ptr_locals: HashSet<String>,
+    /// 候选间接调用点（在 link 阶段结合全局信息判定）
+    call_sites: Vec<CallSite>,
 }
 
 pub struct RawFile {
@@ -28,6 +32,10 @@ pub struct RawFile {
     classes: Vec<(ClassInfo, Vec<String>)>, // (类, 基类)
     /// (全局变量, 是否 extern 声明)
     globals: Vec<(Global, bool)>,
+    fn_ptr_types: HashSet<String>,
+    fn_types: HashSet<String>,
+    fn_ptr_globals: HashSet<String>,
+    fn_ptr_fields: HashSet<(String, String)>,
 }
 
 const STD_COMMON: &[&str] = &[
@@ -186,7 +194,15 @@ pub fn parse_file(rel: &str, source: &str) -> Option<RawFile> {
     parser.set_language(&tree_sitter_cpp::LANGUAGE.into()).ok()?;
     let tree = parser.parse(source, None)?;
     let src = source.as_bytes();
-    let mut out = RawFile { fns: vec![], classes: vec![], globals: vec![] };
+    let mut out = RawFile {
+        fns: vec![],
+        classes: vec![],
+        globals: vec![],
+        fn_ptr_types: HashSet::new(),
+        fn_types: HashSet::new(),
+        fn_ptr_globals: HashSet::new(),
+        fn_ptr_fields: HashSet::new(),
+    };
     let mut ctx = Ctx { ns: vec![], class: vec![] };
     visit(tree.root_node(), src, rel, &mut ctx, &mut out);
     Some(out)
@@ -220,16 +236,7 @@ fn visit(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
                     let mut fields = vec![];
                     for ch in named_children(body) {
                         if ch.kind() == "field_declaration" {
-                            let ty = ch.child_by_field_name("type").map(|t| collapse_ws(text(t, src))).unwrap_or_default();
-                            let mut c = ch.walk();
-                            for d in ch.children_by_field_name("declarator", &mut c) {
-                                if find_function_declarator(d).is_some() {
-                                    continue;
-                                }
-                                if let Some(fname) = declarator_name(d, src) {
-                                    fields.push(Field { sync: is_sync_type(&ty), name: fname, ty: ty.clone() });
-                                }
-                            }
+                            collect_field_decl(ch, &name, src, &mut fields, &mut out.fn_ptr_fields);
                         }
                     }
                     let mut bases = vec![];
@@ -263,19 +270,30 @@ fn visit(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
             }
         }
         "declaration" if ctx.class.is_empty() => {
-            // 文件级变量声明（函数原型跳过）
+            // 文件级变量声明（函数原型跳过；函数指针变量按全局变量记录）
             let t = text(n, src);
             let is_extern = t.trim_start().starts_with("extern");
             let ty = n.child_by_field_name("type").map(|x| collapse_ws(text(x, src))).unwrap_or_default();
             let is_const = t.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "const" || w == "constexpr");
             let mut c = n.walk();
             for d in n.children_by_field_name("declarator", &mut c) {
+                if let Some(name) = fn_ptr_declarator_name(d, src) {
+                    let decl_hash = decl_fingerprint(n, d, src);
+                    let fpty = fn_ptr_type_summary(n, d, src, &ty);
+                    out.fn_ptr_globals.insert(name.clone());
+                    out.globals.push((
+                        Global { name, ty: fpty, file: rel.to_string(), line: n.start_position().row as u32 + 1, is_const, decl_hash },
+                        is_extern,
+                    ));
+                    continue;
+                }
                 if find_function_declarator(d).is_some() {
                     continue;
                 }
                 if let Some(name) = declarator_name(d, src) {
+                    let decl_hash = decl_fingerprint(n, d, src);
                     out.globals.push((
-                        Global { name, ty: ty.clone(), file: rel.to_string(), line: n.start_position().row as u32 + 1, is_const },
+                        Global { name, ty: ty.clone(), file: rel.to_string(), line: n.start_position().row as u32 + 1, is_const, decl_hash },
                         is_extern,
                     ));
                 }
@@ -286,6 +304,9 @@ fn visit(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
                     visit(ch, src, rel, ctx, out);
                 }
             }
+        }
+        "type_definition" | "alias_declaration" => {
+            visit_type_alias(n, src, rel, ctx, out);
         }
         "function_definition" => {
             if let Some(fs) = parse_function(n, src, rel, ctx) {
@@ -324,18 +345,22 @@ fn parse_function(n: Node, src: &[u8], rel: &str, ctx: &Ctx) -> Option<Vec<RawFn
     let signature: String = signature.chars().take(240).collect();
 
     let mut locals = HashMap::new();
+    let mut fn_ptr_locals = HashSet::new();
     if let Some(params) = fd.child_by_field_name("parameters") {
         for p in named_children(params) {
             let ty = p.child_by_field_name("type").map(|t| collapse_ws(text(t, src))).unwrap_or_default();
             if let Some(d) = p.child_by_field_name("declarator") {
-                if let Some(v) = declarator_name(d, src) {
+                if let Some(v) = fn_ptr_declarator_name(d, src) {
+                    fn_ptr_locals.insert(v.clone());
+                    locals.insert(v, collapse_ws(text(p, src)));
+                } else if let Some(v) = declarator_name(d, src) {
                     locals.insert(v, ty);
                 }
             }
         }
     }
 
-    let mut st = BodyState::new(locals, Owner { qual: qual.clone(), class: class.clone(), file: rel.to_string() });
+    let mut st = BodyState::new(locals, fn_ptr_locals, Owner { qual: qual.clone(), class: class.clone(), file: rel.to_string() });
     // 构造函数初始化列表也算函数体
     for ch in named_children(n) {
         if ch.kind() == "field_initializer_list" {
@@ -364,14 +389,16 @@ struct BodyState {
     is_loop: bool,
     idents: HashSet<String>,
     locals: HashMap<String, String>,
+    fn_ptr_locals: HashSet<String>,
+    call_sites: Vec<CallSite>,
     owner: Owner,
     /// 匿名线程（std::thread([..]{..}) / std::async([..]{..})）
     subs: Vec<RawFn>,
 }
 
 impl BodyState {
-    fn new(locals: HashMap<String, String>, owner: Owner) -> Self {
-        Self { writes: HashSet::new(), hasher: Sha256::new(), calls: vec![], is_loop: false, idents: HashSet::new(), locals, owner, subs: vec![] }
+    fn new(locals: HashMap<String, String>, fn_ptr_locals: HashSet<String>, owner: Owner) -> Self {
+        Self { writes: HashSet::new(), hasher: Sha256::new(), calls: vec![], is_loop: false, idents: HashSet::new(), locals, fn_ptr_locals, call_sites: vec![], owner, subs: vec![] }
     }
     fn finish(self, name: String, signature: String, n: Node) -> RawFn {
         let hash = self.hasher.finalize();
@@ -394,9 +421,12 @@ impl BodyState {
                 fields: self.idents.into_iter().collect(), // 稍后与类成员/全局变量求交集
                 globals: vec![],
                 writes: self.writes.into_iter().collect(), // 稍后与全局/成员求交集
+                indirect: vec![],
             },
             calls: self.calls,
             locals: self.locals,
+            fn_ptr_locals: self.fn_ptr_locals,
+            call_sites: self.call_sites,
         }
     }
 }
@@ -449,6 +479,9 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
     match kind {
         "call_expression" => {
             if let Some(f) = n.child_by_field_name("function") {
+                if let Some(site) = call_site_of(n, f, src) {
+                    st.call_sites.push(site);
+                }
                 if let Some(mut c) = raw_call(f, src) {
                     // C 风格起线程/任务：函数名作为参数传入，如 pthread_create(&t, NULL, worker, arg)
                     // &x 传址给函数：视为可能被写；x.push(...) 这类修改型方法：视为写
@@ -501,7 +534,7 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
                 // 匿名线程：单独建一个“线程@行号”节点，里面的调用归它
                 let line = n.start_position().row as u32 + 1;
                 let name = format!("<线程@{line}>");
-                let mut sub = BodyState::new(st.locals.clone(), st.owner.clone());
+                let mut sub = BodyState::new(st.locals.clone(), st.fn_ptr_locals.clone(), st.owner.clone());
                 if let Some(b) = n.child_by_field_name("body") {
                     walk_body(b, src, &mut sub, false);
                 }
@@ -556,7 +589,10 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
             let ty = n.child_by_field_name("type").map(|t| collapse_ws(text(t, src))).unwrap_or_default();
             let mut c = n.walk();
             for d in n.children_by_field_name("declarator", &mut c) {
-                if let Some(v) = declarator_name(d, src) {
+                if let Some(v) = fn_ptr_declarator_name(d, src) {
+                    st.fn_ptr_locals.insert(v.clone());
+                    st.locals.insert(v, fn_ptr_type_summary(n, d, src, &ty));
+                } else if let Some(v) = declarator_name(d, src) {
                     st.locals.insert(v, ty.clone());
                 }
             }
@@ -618,7 +654,15 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
     let mut bases: HashMap<String, Vec<String>> = HashMap::new();
     let mut fns: Vec<RawFn> = vec![];
     let mut globals: HashMap<String, (Global, bool)> = HashMap::new();
+    let mut fn_ptr_types: HashSet<String> = HashSet::new();
+    let mut fn_types: HashSet<String> = HashSet::new();
+    let mut fn_ptr_globals: HashSet<String> = HashSet::new();
+    let mut fn_ptr_fields: HashSet<(String, String)> = HashSet::new();
     for r in raws {
+        fn_ptr_types.extend(r.fn_ptr_types);
+        fn_types.extend(r.fn_types);
+        fn_ptr_globals.extend(r.fn_ptr_globals);
+        fn_ptr_fields.extend(r.fn_ptr_fields);
         for (c, b) in r.classes {
             if let Some(&i) = class_idx.get(&c.name) {
                 // 同名类合并字段（比如条件编译的两个版本）
@@ -731,6 +775,19 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
         }
     }
 
+    collect_indirect_calls(
+        &mut fns,
+        &by_name,
+        &classes,
+        &class_idx,
+        &bases,
+        &globals,
+        &fn_ptr_types,
+        &fn_types,
+        &fn_ptr_globals,
+        &fn_ptr_fields,
+    );
+
     let mut functions: Vec<Function> = fns.into_iter().map(|f| f.func).collect();
     for i in entries {
         functions[i].thread_entry = true;
@@ -811,6 +868,10 @@ fn resolve(
         return (if cands.len() == 1 { cands.to_vec() } else { vec![] }, true);
     }
 
+    // 裸调用：若同名局部/参数已声明为函数指针，则不连到工程同名函数
+    if caller.fn_ptr_locals.contains(&call.name) {
+        return (vec![], false);
+    }
     // 裸调用：优先本类，其次本文件自由函数，再次唯一候选
     if let Some(c) = my_class {
         let v = of_class(c);
@@ -856,4 +917,439 @@ pub fn outline(rel: &str, source: &str) -> Vec<FnOutline> {
             FnOutline { id: if *n == 1 { base } else { format!("{base}~{n}") }, qual: f.func.qual, name: f.func.name, line: f.func.line, end_line: f.func.end_line, hash: f.func.hash }
         })
         .collect()
+}
+
+// ---------- 依赖指纹与未解析的间接调用统计（集中实现） ----------
+
+#[derive(Debug, Clone)]
+enum CallSiteKind {
+    /// 语法上确定的间接调用：table[i](...) / (*fp)(...) / get_fn()(...) / ((fn_t)p)(...) / (c ? a : b)(...)
+    Always,
+    /// 标识符调用：cb(x)
+    Ident { name: String },
+    /// 成员访问调用：obj->fn(x) / obj.fn(x) / a->b->fn(x)
+    Member { chain: Vec<String>, field: String },
+}
+
+#[derive(Debug, Clone)]
+struct CallSite {
+    kind: CallSiteKind,
+    text: String,
+    line: u32,
+}
+
+fn hash_non_comment_tokens(n: Node, src: &[u8], hasher: &mut Sha256) {
+    if n.kind() == "comment" {
+        return;
+    }
+    if n.child_count() == 0 {
+        hasher.update(text(n, src).as_bytes());
+        hasher.update(b" ");
+        return;
+    }
+    let mut c = n.walk();
+    for ch in n.children(&mut c) {
+        hash_non_comment_tokens(ch, src, hasher);
+    }
+}
+
+/// 声明节点的规范化指纹：保留修饰符、类型和目标声明器，忽略注释、空白与其他并列变量
+fn decl_fingerprint(decl: Node, target_d: Node, src: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    let mut c = decl.walk();
+    for (i, ch) in decl.children(&mut c).enumerate() {
+        if decl.field_name_for_child(i as u32) == Some("declarator") && ch.id() != target_d.id() {
+            continue;
+        }
+        if !ch.is_named() && matches!(text(ch, src), "," | ";") {
+            continue;
+        }
+        hash_non_comment_tokens(ch, src, &mut hasher);
+    }
+    hasher.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn contains_ptr_or_ref(n: Node, src: &[u8]) -> bool {
+    if matches!(n.kind(), "pointer_declarator" | "reference_declarator" | "abstract_pointer_declarator" | "abstract_reference_declarator") {
+        return true;
+    }
+    if !n.is_named() && matches!(text(n, src), "*" | "&" | "&&") {
+        return true;
+    }
+    let mut c = n.walk();
+    for ch in n.children(&mut c) {
+        if ch.kind() == "parameter_list" {
+            continue;
+        }
+        if contains_ptr_or_ref(ch, src) {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_declarator_ident(n: Node, src: &[u8]) -> Option<String> {
+    match n.kind() {
+        "identifier" | "field_identifier" | "type_identifier" => Some(text(n, src).to_string()),
+        "qualified_identifier" => n.child_by_field_name("name").and_then(|x| extract_declarator_ident(x, src)),
+        "parenthesized_declarator" => n.named_child(0).and_then(|x| extract_declarator_ident(x, src)),
+        _ => n
+            .child_by_field_name("declarator")
+            .and_then(|d| extract_declarator_ident(d, src))
+            .or_else(|| {
+                for ch in named_children(n) {
+                    if ch.kind() == "parameter_list" {
+                        continue;
+                    }
+                    if let Some(id) = extract_declarator_ident(ch, src) {
+                        return Some(id);
+                    }
+                }
+                None
+            }),
+    }
+}
+
+/// 识别函数指针声明器（如 `void (*cb)(int)`、`void (*table[4])(int)`），排除普通函数原型 `void foo(int)`
+fn fn_ptr_declarator_name(n: Node, src: &[u8]) -> Option<String> {
+    match n.kind() {
+        "function_declarator" => {
+            let inner = n.child_by_field_name("declarator")?;
+            if inner.kind() == "parenthesized_declarator" && contains_ptr_or_ref(inner, src) {
+                return extract_declarator_ident(inner, src);
+            }
+            None
+        }
+        "init_declarator" | "pointer_declarator" | "reference_declarator" | "array_declarator" | "attributed_declarator" => {
+            if let Some(d) = n.child_by_field_name("declarator") {
+                return fn_ptr_declarator_name(d, src);
+            }
+            for ch in named_children(n) {
+                if let Some(name) = fn_ptr_declarator_name(ch, src) {
+                    return Some(name);
+                }
+            }
+            None
+        }
+        "parenthesized_declarator" => n.named_child(0).and_then(|ch| fn_ptr_declarator_name(ch, src)),
+        _ => None,
+    }
+}
+
+fn fn_ptr_type_summary(decl: Node, d: Node, src: &[u8], base_ty: &str) -> String {
+    let raw = if d.kind() == "init_declarator" {
+        d.child_by_field_name("declarator").map(|x| text(x, src)).unwrap_or_else(|| text(d, src))
+    } else {
+        text(d, src)
+    };
+    let s = collapse_ws(&format!("{base_ty} {raw}"));
+    if s.is_empty() { collapse_ws(text(decl, src)).trim_end_matches(';').to_string() } else { s }
+}
+
+fn collect_field_decl(
+    ch: Node,
+    class_name: &str,
+    src: &[u8],
+    fields: &mut Vec<Field>,
+    fn_ptr_fields: &mut HashSet<(String, String)>,
+) {
+    let ty = ch.child_by_field_name("type").map(|t| collapse_ws(text(t, src))).unwrap_or_default();
+    let mut c = ch.walk();
+    for d in ch.children_by_field_name("declarator", &mut c) {
+        if let Some(fname) = fn_ptr_declarator_name(d, src) {
+            let fpty = fn_ptr_type_summary(ch, d, src, &ty);
+            fn_ptr_fields.insert((class_name.to_string(), fname.clone()));
+            fields.push(Field { sync: false, name: fname, ty: fpty });
+            continue;
+        }
+        if find_function_declarator(d).is_some() {
+            continue;
+        }
+        if let Some(fname) = declarator_name(d, src) {
+            fields.push(Field { sync: is_sync_type(&ty), name: fname, ty: ty.clone() });
+        }
+    }
+}
+
+fn visit_type_alias(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
+    if n.kind() == "alias_declaration" {
+        let name = n.child_by_field_name("name").map(|x| text(x, src).to_string());
+        let rhs = n.child_by_field_name("type").map(|x| collapse_ws(text(x, src))).unwrap_or_default();
+        if let Some(name) = name {
+            if rhs.contains("(*") || rhs.contains("function<") {
+                out.fn_ptr_types.insert(name);
+            }
+        }
+        return;
+    }
+    // type_definition: typedef ...
+    let ty_node = n.child_by_field_name("type");
+    let ty_text = ty_node.map(|t| collapse_ws(text(t, src))).unwrap_or_default();
+    if let Some(tn) = ty_node {
+        if matches!(tn.kind(), "class_specifier" | "struct_specifier" | "union_specifier") {
+            if let Some(body) = tn.child_by_field_name("body") {
+                let mut struct_names = vec![];
+                if let Some(sn) = tn.child_by_field_name("name") {
+                    let sname = strip_templates(text(sn, src));
+                    let sname = split_qual(&sname).pop().unwrap_or(sname);
+                    struct_names.push(sname);
+                }
+                let mut c = n.walk();
+                for d in n.children_by_field_name("declarator", &mut c) {
+                    if let Some(alias) = extract_declarator_ident(d, src) {
+                        if !struct_names.contains(&alias) {
+                            struct_names.push(alias);
+                        }
+                    }
+                }
+                for sname in &struct_names {
+                    let mut fields = vec![];
+                    for ch in named_children(body) {
+                        if ch.kind() == "field_declaration" {
+                            collect_field_decl(ch, sname, src, &mut fields, &mut out.fn_ptr_fields);
+                        }
+                    }
+                    out.classes.push((
+                        ClassInfo { name: sname.clone(), file: rel.to_string(), line: tn.start_position().row as u32 + 1, fields },
+                        vec![],
+                    ));
+                }
+                if let Some(first) = struct_names.first() {
+                    ctx.class.push(first.clone());
+                    for ch in named_children(body) {
+                        visit(ch, src, rel, ctx, out);
+                    }
+                    ctx.class.pop();
+                } else {
+                    for ch in named_children(body) {
+                        visit(ch, src, rel, ctx, out);
+                    }
+                }
+                return;
+            }
+        }
+    }
+    let mut c = n.walk();
+    for d in n.children_by_field_name("declarator", &mut c) {
+        if let Some(name) = fn_ptr_declarator_name(d, src) {
+            out.fn_ptr_types.insert(name);
+        } else if find_function_declarator(d).is_some() {
+            if let Some(name) = extract_declarator_ident(d, src) {
+                out.fn_types.insert(name);
+            }
+        } else if ty_text.contains("function<") {
+            if let Some(name) = extract_declarator_ident(d, src) {
+                out.fn_ptr_types.insert(name);
+            }
+        }
+    }
+}
+
+fn compact_call_text(n: Node, src: &[u8]) -> String {
+    let s = collapse_ws(text(n, src));
+    if s.chars().count() > 80 {
+        s.chars().take(79).collect::<String>() + "…"
+    } else {
+        s
+    }
+}
+
+/// 从 `a->b[i].c` 中抽出成员路径 `["a", "b", "c"]`；复杂表达式返回空
+fn extract_member_chain(n: Node, src: &[u8]) -> Vec<String> {
+    match n.kind() {
+        "identifier" | "field_identifier" | "this" => vec![text(n, src).to_string()],
+        "field_expression" => {
+            let Some(arg) = n.child_by_field_name("argument") else { return vec![] };
+            let Some(field) = n.child_by_field_name("field") else { return vec![] };
+            let mut chain = extract_member_chain(arg, src);
+            if chain.is_empty() {
+                return vec![];
+            }
+            chain.push(strip_templates(text(field, src)));
+            chain
+        }
+        "subscript_expression" | "pointer_expression" | "parenthesized_expression" => {
+            let inner = n
+                .child_by_field_name("argument")
+                .or_else(|| n.child_by_field_name("value"))
+                .or_else(|| named_children(n).into_iter().next());
+            inner.map(|x| extract_member_chain(x, src)).unwrap_or_default()
+        }
+        _ => vec![],
+    }
+}
+
+fn call_site_of(call: Node, func: Node, src: &[u8]) -> Option<CallSite> {
+    let kind = match func.kind() {
+        "subscript_expression" | "pointer_expression" | "call_expression" | "conditional_expression" | "cast_expression" => {
+            CallSiteKind::Always
+        }
+        "parenthesized_expression" => {
+            let inner = named_children(func).into_iter().next()?;
+            match inner.kind() {
+                "identifier" => CallSiteKind::Ident { name: text(inner, src).to_string() },
+                "field_expression" => {
+                    let field = strip_templates(text(inner.child_by_field_name("field")?, src));
+                    let chain = inner.child_by_field_name("argument").map(|a| extract_member_chain(a, src)).unwrap_or_default();
+                    CallSiteKind::Member { chain, field }
+                }
+                "qualified_identifier" | "template_function" => return None,
+                _ => CallSiteKind::Always,
+            }
+        }
+        "identifier" => CallSiteKind::Ident { name: text(func, src).to_string() },
+        "field_expression" => {
+            let field = strip_templates(text(func.child_by_field_name("field")?, src));
+            let chain = func.child_by_field_name("argument").map(|a| extract_member_chain(a, src)).unwrap_or_default();
+            CallSiteKind::Member { chain, field }
+        }
+        _ => return None,
+    };
+    Some(CallSite {
+        kind,
+        text: compact_call_text(call, src),
+        line: call.start_position().row as u32 + 1,
+    })
+}
+
+fn looks_like_macro(name: &str) -> bool {
+    let mut has_upper = false;
+    for ch in name.chars() {
+        if ch.is_ascii_lowercase() {
+            return false;
+        }
+        if ch.is_ascii_uppercase() {
+            has_upper = true;
+        }
+    }
+    has_upper && name.len() >= 2
+}
+
+fn is_fn_ptr_type_text(ty: &str, fn_ptr_types: &HashSet<String>, fn_types: &HashSet<String>) -> bool {
+    if ty.contains("(*") || ty.contains("function<") {
+        return true;
+    }
+    let has_star = ty.contains('*');
+    for tok in ty.split(|c: char| !c.is_alphanumeric() && c != '_') {
+        if fn_ptr_types.contains(tok) || (has_star && fn_types.contains(tok)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn class_has_field<'a>(
+    cls: &str,
+    field: &str,
+    classes: &'a [ClassInfo],
+    class_idx: &HashMap<String, usize>,
+    bases: &HashMap<String, Vec<String>>,
+) -> Option<&'a Field> {
+    let mut stack = vec![cls.to_string()];
+    let mut seen = HashSet::new();
+    while let Some(c) = stack.pop() {
+        if !seen.insert(c.clone()) {
+            continue;
+        }
+        if let Some(&ci) = class_idx.get(&c) {
+            if let Some(f) = classes[ci].fields.iter().find(|f| f.name == field) {
+                return Some(f);
+            }
+        }
+        if let Some(bs) = bases.get(&c) {
+            for b in bs {
+                stack.push(b.clone());
+            }
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_indirect_calls(
+    fns: &mut [RawFn],
+    by_name: &HashMap<String, Vec<usize>>,
+    classes: &[ClassInfo],
+    class_idx: &HashMap<String, usize>,
+    bases: &HashMap<String, Vec<String>>,
+    globals: &HashMap<String, (Global, bool)>,
+    fn_ptr_types: &HashSet<String>,
+    fn_types: &HashSet<String>,
+    fn_ptr_globals: &HashSet<String>,
+    fn_ptr_fields: &HashSet<(String, String)>,
+) {
+    for f in fns.iter_mut() {
+        let is_c_file = f.func.file.to_ascii_lowercase().ends_with(".c");
+        let my_class = f.func.class.clone();
+        let mut out = vec![];
+        for site in &f.call_sites {
+            let is_indirect = match &site.kind {
+                CallSiteKind::Always => true,
+                CallSiteKind::Ident { name } => {
+                    if f.fn_ptr_locals.contains(name) {
+                        true
+                    } else if let Some(ty) = f.locals.get(name) {
+                        is_fn_ptr_type_text(ty, fn_ptr_types, fn_types)
+                            || (!looks_like_macro(name) && !by_name.contains_key(name))
+                    } else if let Some(cls) = my_class.as_deref() {
+                        if fn_ptr_fields.contains(&(cls.to_string(), name.clone())) {
+                            true
+                        } else if let Some(fld) = class_has_field(cls, name, classes, class_idx, bases) {
+                            is_fn_ptr_type_text(&fld.ty, fn_ptr_types, fn_types)
+                        } else if let Some((g, _)) = globals.get(name) {
+                            fn_ptr_globals.contains(name)
+                                || is_fn_ptr_type_text(&g.ty, fn_ptr_types, fn_types)
+                                || (!looks_like_macro(name) && !by_name.contains_key(name))
+                        } else {
+                            false
+                        }
+                    } else if let Some((g, _)) = globals.get(name) {
+                        fn_ptr_globals.contains(name)
+                            || is_fn_ptr_type_text(&g.ty, fn_ptr_types, fn_types)
+                            || (!looks_like_macro(name) && !by_name.contains_key(name))
+                    } else {
+                        false
+                    }
+                }
+                CallSiteKind::Member { chain, field } => {
+                    let mut cur_cls: Option<String> = None;
+                    if let Some(first) = chain.first() {
+                        cur_cls = if first == "this" {
+                            my_class.clone()
+                        } else {
+                            let ty = f
+                                .locals
+                                .get(first)
+                                .cloned()
+                                .or_else(|| {
+                                    my_class
+                                        .as_deref()
+                                        .and_then(|c| class_has_field(c, first, classes, class_idx, bases))
+                                        .map(|fld| fld.ty.clone())
+                                })
+                                .or_else(|| globals.get(first).map(|(g, _)| g.ty.clone()));
+                            ty.as_deref().and_then(|t| class_in_type(t, class_idx))
+                        };
+                        for seg in chain.iter().skip(1) {
+                            cur_cls = cur_cls
+                                .as_deref()
+                                .and_then(|c| class_has_field(c, seg, classes, class_idx, bases))
+                                .and_then(|fld| class_in_type(&fld.ty, class_idx));
+                        }
+                    }
+                    if let Some(cls) = cur_cls {
+                        fn_ptr_fields.contains(&(cls.clone(), field.clone()))
+                            || class_has_field(&cls, field, classes, class_idx, bases).is_some()
+                    } else {
+                        // 纯 C 文件中结构体没有成员方法，任何 obj->fn(...) / obj.fn(...) 均为成员函数指针调用
+                        is_c_file
+                    }
+                }
+            };
+            if is_indirect {
+                out.push(IndirectCall { text: site.text.clone(), line: site.line });
+            }
+        }
+        f.func.indirect = out;
+    }
 }

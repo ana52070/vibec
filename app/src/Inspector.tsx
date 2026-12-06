@@ -4,6 +4,7 @@ import CodePane from "./CodePane";
 import type { Index } from "./graph";
 import NoteBox from "./NoteBox";
 import type { Request } from './requests';
+import { IndirectSection, SuspectSection } from "./StaleHints";
 
 interface Props {
   specRequest?: Request;
@@ -95,6 +96,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
             在 harness 里运行 <code>vibec stale</code>，让 AI 按 skill 补白话说明。
           </div>
         )}
+        <SuspectSection fn={fn} />
         {specRequest?.new && <div className="request-spec-compare"><span className="request-tag">规格已改</span><div className="request-old">原说明：{specRequest.old?.summary}<ol>{specRequest.old?.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div><div>新规格：{specRequest.new.summary}<ol>{specRequest.new.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div></div>}
         <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />
         <NoteBox value={note} onSave={onNote} />
@@ -107,6 +109,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
             <span className="ins-h">用到的成员</span> <span className="mono small">{fn.fields.join("  ")}</span>
           </div>
         )}
+        <IndirectSection fn={fn} onJump={onOpenFile ? (line) => onOpenFile(fn.file, line) : undefined} />
       </div>
       <CodePane file={fn.file} from={fn.line} to={fn.endLine} version={version} onOpen={onOpenFile} />
     </div>
