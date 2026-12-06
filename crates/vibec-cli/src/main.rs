@@ -232,7 +232,7 @@ fn run() -> Result<()> {
                     let target = r.target.as_deref().unwrap_or("");
                     let location = p.func(target).map(|f| format!("{}:{}", f.file, f.line)).unwrap_or_default();
                     let state = match r.status.as_str() { "draft" => "待发送", "sent" => "已发送", "done" => "已完成", _ => "已删除" };
-                    let kind = match r.kind.as_str() { "modify" => "修改", "new_fn" => "新增函数", "new_thread" => "新增线程", "spec" => "改规格", _ => "新增关系" };
+                    let kind = match r.kind.as_str() { "modify" => "修改", "new_fn" => "新增函数", "new_thread" => "新增线程", "spec" => "改规格", "question" => "提问", _ => "新增关系" };
                     println!("[{state}] {} · {kind} · {} {} {}\n  {}", r.id, target, location, r.name.as_deref().unwrap_or(""), r.text);
                     if let Some(parent) = r.parent { println!("  上级/启动者：{parent}"); }
                     if let Some(lane) = r.lane { println!("  所在线程：{lane}"); }
@@ -240,6 +240,8 @@ fn run() -> Result<()> {
                     if let Some(old) = r.old { println!("  原说明：{}\n  {}", old.summary, old.steps.join("\n  ")); }
                     if let Some(new) = r.new { println!("  新规格：{}\n  {}", new.summary, new.steps.join("\n  ")); }
                     if let Some(note) = r.done_note { println!("  完成说明：{note}"); }
+                    if let Some(file) = r.file { println!("  选区：{file}{}", r.line.map(|[start, end]| format!(":{start}-{end}")).unwrap_or_default()); }
+                    if let Some(quote) = r.quote { println!("  选中源码：\n{quote}"); }
                 }
             }
         }

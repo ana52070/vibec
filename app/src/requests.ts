@@ -3,8 +3,11 @@ import type { ProjectView } from './api';
 export interface Specification { summary: string; steps: string[] }
 export interface Request {
   id: string;
-  kind: 'modify' | 'new_fn' | 'new_thread' | 'link' | 'spec';
+  kind: 'modify' | 'new_fn' | 'new_thread' | 'link' | 'spec' | 'question';
   target?: string | null;
+  quote?: string | null;
+  file?: string | null;
+  line?: [number, number] | null;
   to?: string | null;
   linkKind?: 'call' | 'notify' | null;
   text: string;
@@ -22,7 +25,7 @@ export interface Request {
   y?: number | null;
 }
 export type RequestPatch = Pick<Request, 'id'> & Partial<Request> & { expected?: Request };
-export const requestLabels = { modify: '修改', new_fn: '新增函数', new_thread: '新增线程', link: '新增关系', spec: '改规格' };
+export const requestLabels = { modify: '修改', new_fn: '新增函数', new_thread: '新增线程', link: '新增关系', spec: '改规格', question: '提问' };
 export const activeRequest = (r: Request) => r.status === 'draft' || r.status === 'sent';
 export function possiblyHandled(r: Request, project: Pick<ProjectView, 'functions'>): boolean {
   if (r.status !== 'sent') return false;

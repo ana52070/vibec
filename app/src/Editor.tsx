@@ -7,7 +7,9 @@ import { acceptCompletion, autocompletion, completionKeymap, type CompletionCont
 import { search, searchKeymap, openSearchPanel, gotoLine } from "@codemirror/search";
 import { api, inTauri, type Encoding, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
 import { resolveName, type Index } from "./graph";
-import ContextMenu, { type MenuState } from "./ContextMenu";
+import ContextMenu, { type MenuState, type MenuItem } from "./ContextMenu";
+import { MI } from './menuIcons';
+import type { Request } from './requests';
 import { cppExtensions } from "./codeTheme";
 import { answerStatus } from "./answers";
 import { useSettings, useResolvedTheme } from './settings';
@@ -26,6 +28,16 @@ export interface EditorProps {
   onOpenFn: (id: string) => void;
   onLocate: (id: string) => void;
   onAddToNotes?: (text: string) => void;
+  onQuestion?: (seed: Partial<Request> & Pick<Request, 'kind'>) => void;
+}
+/** 独立菜单项，便于和编辑器剪贴板菜单合并。 */
+export function editorQuestionItems(view: EditorView, props: EditorProps, ranges: { fn: Fn; from: number; to: number }[]): MenuItem[] {
+  const selection = view.state.selection.main;
+  if (selection.empty || !props.onQuestion) return [];
+  const line: [number, number] = [view.state.doc.lineAt(selection.from).number, view.state.doc.lineAt(Math.max(selection.from, selection.to - 1)).number];
+  const quote = view.state.sliceDoc(selection.from, selection.to);
+  const target = ranges.filter(f => selection.from >= f.from && selection.to <= f.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]?.fn.id;
+  return [{ label: '提问…', icon: MI.ask, onClick: () => props.onQuestion?.({ kind: 'question', target, file: props.rel, line, quote }) }];
 }
 const setDecorations = StateEffect.define<DecorationSet>();
 const annotations = StateField.define<DecorationSet>({
@@ -422,13 +434,13 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     {!ready && !error && <div className="ed-notice">正在读取源码…</div>}
     <div className="ed-host" ref={host} onContextMenu={e => {
       const v = view.current, selection = v?.state.selection.main;
-      if (!v || !selection || selection.empty || !props.onAddToNotes) return;
+      if (!v || !selection || selection.empty || (!props.onAddToNotes && !props.onQuestion)) return;
       e.preventDefault();
       const code = v.state.sliceDoc(selection.from, selection.to);
       const line = v.state.doc.lineAt(selection.from).number;
       // 采用比选中源码中的反引号更长的围栏。
       const fence = '`'.repeat(Math.max(3, ...Array.from(code.matchAll(/`+/g), m => m[0].length + 1)));
-      setEncodingMenu({ x: e.clientX, y: e.clientY, items: [{ label: '加入笔记', onClick: () => props.onAddToNotes?.(`${props.rel}:${line}\n\n${fence}\n${code}\n${fence}`) }] });
+      setEncodingMenu({ x: e.clientX, y: e.clientY, items: [...editorQuestionItems(v, props, mapped.current), ...(props.onAddToNotes ? [{ label: '加入笔记', onClick: () => props.onAddToNotes?.(`${props.rel}:${line}\n\n${fence}\n${code}\n${fence}`) }] : [])] });
     }} />
     {encodingMenu && <ContextMenu {...encodingMenu} onClose={() => setEncodingMenu(null)} />}
     {candidates && <div className="ed-candidates" role="menu" style={{ left: candidates.x, top: candidates.y }} onPointerDown={e => e.stopPropagation()}>{candidates.list.map(f => <button key={f.id} role="menuitem" onClick={() => { props.onOpenFile(f.file, f.line); setCandidates(null); }}>{f.qual}<small>{f.file}:{f.line}</small></button>)}</div>}
