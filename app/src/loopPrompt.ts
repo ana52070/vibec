@@ -44,7 +44,7 @@ export function loopItems(input: LoopInput): LoopItem[] {
     }
     items.push({ id: `request:${r.id}`, group, target: r.target || undefined, name: fn?.qual || r.name || r.file || undefined, summary: r.text || `${group} ${r.name || ''}`, text });
   }
-  const count = project.functions.filter(f => f.status === 'stale' || f.status === 'missing').length;
+  const count = project.functions.filter(f => !f.library && (f.status === 'stale' || f.status === 'missing')).length;
   if (count) items.push({ id: 'base', group: '补写白话说明', summary: `${count} 个函数需要补写/更新说明`, text: `${count} 个函数需要补写/更新说明。先运行 vibec stale -l 30，优先处理线程入口、常驻循环和核心流程，补写 summary / steps / note 和积木块标签，再运行 stale 确认。${input.extra.trim() ? `\n   ${input.extra.trim()}` : ''}` });
   if (input.attachNotes && input.notes.trim()) items.push({ id: 'notes', group: '笔记', summary: input.notes.trim(), text: input.notes.trim() });
   return items;
