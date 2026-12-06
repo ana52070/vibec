@@ -1,14 +1,31 @@
 /* vibec —— 纸面风格：米白底、衬线标题、细线、少量强调色 */
 :root {
-  --ink: #1c1b19;
-  --mute: #8c877d;
-  --rule: #e3ded3;
+  /* 与 shell.css 同一套 token（此处为兜底，shell.css 后加载会覆盖为同值） */
+  --ink: #211e1a;
+  --ink-2: #5b564c;
+  --mute: #8f887a;
+  --faint: #b3ac9c;
+  --rule: #e4dfd2;
+  --rule-strong: #d3ccba;
   --paper: #fff;
-  --bg: #fbf9f4;
-  --hover: #f3efe6;
-  --red: #b91c1c;
-  --green: #047857;
-  --accent: #c2410c;
+  --bg: #f7f6f2;
+  --side: #f0eee6;
+  --hover: #eae7dc;
+  --red: #cf222e;
+  --red-bg: #ffebe9;
+  --green: #1a7f37;
+  --green-strong: #1f883d;
+  --green-bg: #e2f3e5;
+  --amber: #9a6700;
+  --amber-bg: #fbf0cb;
+  --blue: #0969da;
+  --blue-bg: #ddf4ff;
+  --accent: #c96442;
+  --accent-deep: #a9502f;
+  --accent-bg: #fae9e1;
+  --diff-add-bg: #dafbe1;
+  --diff-del-bg: #ffebe9;
+  --shadow-pop: 0 8px 24px rgba(87, 78, 58, 0.16), 0 2px 6px rgba(87, 78, 58, 0.08);
   --note: #fdf6d8;
   --ai-accent: #7a6d8a;
   --ai-border: #d7d0e0;
