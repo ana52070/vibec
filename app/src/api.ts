@@ -5,6 +5,17 @@ import { isExcluded, SETTINGS_STORAGE_KEY } from './settingsModel';
 
 export type Status = "fresh" | "stale" | "missing";
 export type EdgeKind = "call" | "spawn" | "shared" | "flow";
+export type FindingSeverity = "error" | "warn" | "info";
+
+export interface Finding {
+  rule: string;
+  severity: FindingSeverity;
+  function?: string;
+  file: string;
+  line: number;
+  message: string;
+  related?: string[];
+}
 
 export interface Annotation {
   hash: string;
@@ -35,6 +46,7 @@ export interface Fn {
   fields: string[];
   globals: string[];
   writes: string[];
+  externCalls?: string[];
   status: Status;
   annotation: Annotation | null;
 }
@@ -102,6 +114,7 @@ export interface ProjectView {
   stats: { files: number; total: number; fresh: number; stale: number; missing: number };
   /** 打开时 .vibec/SKILL.md 的同步结果：created / updated / same */
   skill?: string;
+  findings?: Finding[];
   layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; reviewed?: Record<string, string>; answers?: Record<string, Answer> };
 }
 

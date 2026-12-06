@@ -1,11 +1,13 @@
 import { MI } from "./menuIcons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
+import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type Finding, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
 import { pendingAnswers } from "./answers";
 import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
+import { ChecksPanel } from "./Findings";
+import { buildFixRequestText, findingCounts, findingsForFunction, findingsForVar } from "./findingsModel";
 import TerminalPanel from "./Terminal";
 import NotesPanel, { useProjectNotes } from "./NotesPanel";
 import EditorWorkspace from "./EditorWorkspace";
@@ -35,8 +37,8 @@ import { isExcluded } from './settingsModel';
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
-/** 右侧图标栏：审阅 / 笔记 / 详情 / 提交 / 未提交改动 */
-type Rail = "requests" | "review" | "notes" | "info" | "commits" | "worktree";
+/** 右侧图标栏：检查 / 变更单 / 审阅 / 笔记 / 详情 / 提交 / 未提交改动 */
+type Rail = "checks" | "requests" | "review" | "notes" | "info" | "commits" | "worktree";
 
 export default function App() {
   const settings = useSettings();
@@ -115,6 +117,12 @@ export default function App() {
   };
   const [flash, setFlash] = useState<string | null>(null);
   const ix = useMemo(() => (project ? buildIndex(project) : null), [project]);
+  const checkCounts = useMemo(() => findingCounts(project?.findings), [project?.findings]);
+  const fixFinding = (f: Finding) => {
+    const fallback = f.related?.find(id => ix?.byId.has(id)) ?? project?.functions.find(fn => !fn.library && fn.file === f.file)?.id ?? project?.functions.find(fn => !fn.library)?.id ?? null;
+    const target = (f.function && ix?.byId.has(f.function) ? f.function : fallback);
+    editRequest({ kind: "modify", target, file: f.file, line: [f.line, f.line], text: buildFixRequestText(f) });
+  };
   const editorGroups = useEditorGroups();
   const { openFile } = editorGroups;
   const activeTab = editorGroups.currentTab?.rel ?? "canvas";
@@ -530,13 +538,14 @@ export default function App() {
           )}
         </div>
       );
-    if (sel && ix) return <Inspector specRequest={requests.find(r => r.kind === 'spec' && r.target === sel.id && activeRequest(r))} onEditSpec={() => editRequest({ kind: 'spec', target: sel.id })} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
-    if (selVar && project && ix) return <VarInspector onOpenFile={openFile} project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
+    if (sel && ix) return <Inspector findings={findingsForFunction(project?.findings, sel.id)} onFix={fixFinding} specRequest={requests.find(r => r.kind === 'spec' && r.target === sel.id && activeRequest(r))} onEditSpec={() => editRequest({ kind: 'spec', target: sel.id })} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
+    if (selVar && project && ix) return <VarInspector findings={findingsForVar(project.findings, selVar)} onFix={fixFinding} onOpenFile={openFile} project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
   };
 
   const appendProjectNote = (text: string) => { projectNotes.append(text); setRail('notes'); setRightOpen(true); };
   const rightPane = () => {
+    if (rail === 'checks' && project && ix) return <ChecksPanel findings={project.findings} ix={ix} onLocate={id => { locate(id); }} onLocateVar={varKey => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(varKey); setRail('info'); setRightOpen(true); }} onOpenFile={openFile} onFix={fixFinding} />;
     if (rail === 'requests' && project) return <RequestsPanel requests={requests} project={project} copied={requestsCopied} input={loopInput!} onExcluded={setExcluded} onPrepare={preparePrompt} onCopy={copyPrompt} onSelect={id => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(id); }} onEdit={editRequest} onPatch={patches => patchRequests(patches).catch(e => setError(String(e)))} />;
     if (rail === 'notes') return <NotesPanel notes={projectNotes} attach={attachNotes} onAttach={setAttachNotes} />;
     if (rail === "commits")
@@ -728,6 +737,9 @@ export default function App() {
             </div>
           </section>
           <nav className="rail">
+            <button className={`review-rail ${rail === "checks" && rightOpen ? "on" : ""}`} title={`代码检查 · ${checkCounts.total} 个问题`} aria-label="代码检查" onClick={() => openRail("checks")}>
+              {Icon.checks}{checkCounts.total > 0 && <span className={`review-badge ${checkCounts.error > 0 ? "chk-rail-err" : "chk-rail-warn"}`}>{checkCounts.total}</span>}
+            </button>
             <button className={`review-rail ${rail === "review" && rightOpen ? "on" : ""}`} title={`审阅 · ${unreviewed} 个未审`} aria-label="审阅" onClick={() => openRail("review")}>
               {Icon.review}{unreviewed > 0 && <span className="review-badge">{unreviewed}</span>}
             </button>
@@ -783,6 +795,13 @@ export default function App() {
             已说明 {s.fresh}
           </span>
           {s.stale > 0 && <span className="sb-i red">待重读 {s.stale}</span>}
+          <button
+            className={`sb-i link sb-checks ${checkCounts.error > 0 ? "red" : checkCounts.warn > 0 ? "warn" : ""}`}
+            onClick={() => { setRail("checks"); setRightOpen(true); }}
+            title={checkCounts.total > 0 ? `错误 ${checkCounts.error} / 警告 ${checkCounts.warn} / 提示 ${checkCounts.info}，点击查看检查列表` : "确定性代码检查无问题，点击查看"}
+          >
+            检查 {checkCounts.total} 个问题
+          </button>
           <button className="sb-i link" onClick={() => { setRail('requests'); setRightOpen(true); }} title="打开变更单，选择本轮交给 AI 的内容">变更单 · 待发送 {pendingCount}</button>
           <button className="sb-term" aria-pressed={terminalOpen} title="切换终端（Ctrl+`）" onClick={() => setTerminalOpen(value => !value)}>终端</button>
           {flash && <span className="sb-i flash">{flash}</span>}

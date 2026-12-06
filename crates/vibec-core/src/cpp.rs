@@ -14,6 +14,9 @@ struct RawCall {
     /// 调用对象表达式（`obj.f()` / `obj->f()` 中的 obj），this 已剥掉为 None
     object: Option<String>,
     spawn: bool,
+    line: u32,
+    args: Vec<String>,
+    synthetic: bool,
 }
 
 struct RawFn {
@@ -28,6 +31,7 @@ pub struct RawFile {
     classes: Vec<(ClassInfo, Vec<String>)>, // (类, 基类)
     /// (全局变量, 是否 extern 声明)
     globals: Vec<(Global, bool)>,
+    includes: Vec<String>,
 }
 
 const STD_COMMON: &[&str] = &[
@@ -186,7 +190,7 @@ pub fn parse_file(rel: &str, source: &str) -> Option<RawFile> {
     parser.set_language(&tree_sitter_cpp::LANGUAGE.into()).ok()?;
     let tree = parser.parse(source, None)?;
     let src = source.as_bytes();
-    let mut out = RawFile { fns: vec![], classes: vec![], globals: vec![] };
+    let mut out = RawFile { fns: vec![], classes: vec![], globals: vec![], includes: vec![] };
     let mut ctx = Ctx { ns: vec![], class: vec![] };
     visit(tree.root_node(), src, rel, &mut ctx, &mut out);
     Some(out)
@@ -201,6 +205,14 @@ fn module_of(rel: &str) -> String {
 
 fn visit(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
     match n.kind() {
+        "preproc_include" => {
+            if let Some(p) = n.child_by_field_name("path") {
+                let inc = text(p, src).trim().trim_matches(|c| c == '"' || c == '<' || c == '>').trim();
+                if !inc.is_empty() {
+                    out.includes.push(inc.replace('\\', "/"));
+                }
+            }
+        }
         "namespace_definition" => {
             let name = n.child_by_field_name("name").map(|x| text(x, src).to_string()).unwrap_or_default();
             ctx.ns.push(name);
@@ -267,6 +279,10 @@ fn visit(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
             let t = text(n, src);
             let is_extern = t.trim_start().starts_with("extern");
             let ty = n.child_by_field_name("type").map(|x| collapse_ws(text(x, src))).unwrap_or_default();
+            let has_volatile_qual = |node: Node| {
+                named_children(node).into_iter().any(|ch| ch.kind() == "type_qualifier" && text(ch, src).trim() == "volatile")
+            };
+            let n_volatile = has_volatile_qual(n);
             let is_const = t.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "const" || w == "constexpr");
             let mut c = n.walk();
             for d in n.children_by_field_name("declarator", &mut c) {
@@ -274,8 +290,14 @@ fn visit(n: Node, src: &[u8], rel: &str, ctx: &mut Ctx, out: &mut RawFile) {
                     continue;
                 }
                 if let Some(name) = declarator_name(d, src) {
+                    let decl_node = if d.kind() == "init_declarator" { d.child_by_field_name("declarator").unwrap_or(d) } else { d };
+                    let is_volatile = n_volatile || has_volatile_qual(decl_node);
+                    let mut var_ty = ty.clone();
+                    if is_volatile && !var_ty.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "volatile") {
+                        var_ty = if var_ty.is_empty() { "volatile".to_string() } else { format!("volatile {var_ty}") };
+                    }
                     out.globals.push((
-                        Global { name, ty: ty.clone(), file: rel.to_string(), line: n.start_position().row as u32 + 1, is_const },
+                        Global { name, ty: var_ty, file: rel.to_string(), line: n.start_position().row as u32 + 1, is_const },
                         is_extern,
                     ));
                 }
@@ -394,6 +416,8 @@ impl BodyState {
                 fields: self.idents.into_iter().collect(), // 稍后与类成员/全局变量求交集
                 globals: vec![],
                 writes: self.writes.into_iter().collect(), // 稍后与全局/成员求交集
+                extern_calls: vec![],
+                call_sites: vec![],
             },
             calls: self.calls,
             locals: self.locals,
@@ -450,10 +474,13 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
         "call_expression" => {
             if let Some(f) = n.child_by_field_name("function") {
                 if let Some(mut c) = raw_call(f, src) {
+                    let call_line = n.start_position().row as u32 + 1;
+                    let mut call_args = vec![];
                     // C 风格起线程/任务：函数名作为参数传入，如 pthread_create(&t, NULL, worker, arg)
                     // &x 传址给函数：视为可能被写；x.push(...) 这类修改型方法：视为写
                     if let Some(args) = n.child_by_field_name("arguments") {
                         for a in named_children(args) {
+                            call_args.push(collapse_ws(text(a, src)).chars().take(80).collect());
                             if a.kind() == "pointer_expression" && text(a, src).starts_with('&') {
                                 if let Some(r) = a.child_by_field_name("argument").and_then(|x| root_var(x, src)) {
                                     st.writes.insert(r);
@@ -470,12 +497,15 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
                         if let Some(args) = n.child_by_field_name("arguments") {
                             for a in named_children(args) {
                                 if let Some(name) = fn_ref_arg(a, src) {
-                                    st.calls.push(RawCall { name, qualifier: None, object: None, spawn: true });
+                                    st.calls.push(RawCall { name, qualifier: None, object: None, spawn: true, line: call_line, args: vec![], synthetic: true });
                                 }
                             }
                         }
                     }
                     c.spawn = in_spawn;
+                    c.line = call_line;
+                    c.args = call_args;
+                    c.synthetic = false;
                     st.calls.push(c);
                 }
             }
@@ -491,6 +521,9 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
                             qualifier: if segs.is_empty() { None } else { Some(segs.join("::")) },
                             object: None,
                             spawn: true,
+                            line: n.start_position().row as u32 + 1,
+                            args: vec![],
+                            synthetic: true,
                         });
                     }
                 }
@@ -512,7 +545,7 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
                 st.hasher.update(raw.func.hash.as_bytes());
                 st.subs.push(raw);
                 st.subs.extend(nested);
-                st.calls.push(RawCall { name, qualifier: None, object: None, spawn: true });
+                st.calls.push(RawCall { name, qualifier: None, object: None, spawn: true, line, args: vec![], synthetic: true });
                 return;
             }
         }
@@ -572,11 +605,11 @@ fn walk_body(n: Node, src: &[u8], st: &mut BodyState, in_spawn: bool) {
 
 fn raw_call(f: Node, src: &[u8]) -> Option<RawCall> {
     match f.kind() {
-        "identifier" => Some(RawCall { name: text(f, src).to_string(), qualifier: None, object: None, spawn: false }),
+        "identifier" => Some(RawCall { name: text(f, src).to_string(), qualifier: None, object: None, spawn: false, line: 0, args: vec![], synthetic: false }),
         "qualified_identifier" => {
             let mut segs = split_qual(text(f, src));
             let name = segs.pop()?;
-            Some(RawCall { name, qualifier: if segs.is_empty() { None } else { Some(segs.join("::")) }, object: None, spawn: false })
+            Some(RawCall { name, qualifier: if segs.is_empty() { None } else { Some(segs.join("::")) }, object: None, spawn: false, line: 0, args: vec![], synthetic: false })
         }
         "template_function" => {
             let n = f.child_by_field_name("name")?;
@@ -588,7 +621,7 @@ fn raw_call(f: Node, src: &[u8]) -> Option<RawCall> {
             let obj = f.child_by_field_name("argument").map(|a| collapse_ws(text(a, src))).unwrap_or_default();
             let obj = obj.trim_start_matches("this->").trim_start_matches('*').trim().to_string();
             let object = if obj == "this" || obj.is_empty() { None } else { Some(obj) };
-            Some(RawCall { name, qualifier: None, object, spawn: false })
+            Some(RawCall { name, qualifier: None, object, spawn: false, line: 0, args: vec![], synthetic: false })
         }
         _ => None,
     }
@@ -618,7 +651,9 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
     let mut bases: HashMap<String, Vec<String>> = HashMap::new();
     let mut fns: Vec<RawFn> = vec![];
     let mut globals: HashMap<String, (Global, bool)> = HashMap::new();
+    let mut includes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for r in raws {
+        includes.extend(r.includes);
         for (c, b) in r.classes {
             if let Some(&i) = class_idx.get(&c.name) {
                 // 同名类合并字段（比如条件编译的两个版本）
@@ -708,12 +743,30 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
     let mut edges: Vec<Edge> = vec![];
     let mut edge_set: HashSet<(usize, usize, bool)> = HashSet::new();
     let mut entries: HashSet<usize> = HashSet::new();
+    let mut call_sites_per_fn: Vec<Vec<CallSite>> = vec![vec![]; fns.len()];
+    let mut extern_calls_per_fn: Vec<Vec<String>> = vec![vec![]; fns.len()];
 
     for (i, f) in fns.iter().enumerate() {
         let my_class = f.func.class.clone();
         for call in &f.calls {
-            let Some(cands) = by_name.get(&call.name) else { continue };
+            if !call.synthetic {
+                call_sites_per_fn[i].push(CallSite {
+                    name: call.name.clone(),
+                    line: call.line,
+                    args: call.args.clone(),
+                    is_method: call.object.is_some(),
+                });
+            }
+            let Some(cands) = by_name.get(&call.name) else {
+                if !call.synthetic && call.object.is_none() {
+                    extern_calls_per_fn[i].push(call.name.clone());
+                }
+                continue;
+            };
             let (targets, inferred): (Vec<usize>, bool) = resolve(call, f, &my_class, cands, &fns, &classes, &class_idx, &all_derived);
+            if targets.is_empty() && !call.synthetic && call.object.is_none() {
+                extern_calls_per_fn[i].push(call.name.clone());
+            }
             for t in targets {
                 if edge_set.insert((i, t, call.spawn)) {
                     if call.spawn {
@@ -732,6 +785,13 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
     }
 
     let mut functions: Vec<Function> = fns.into_iter().map(|f| f.func).collect();
+    for (i, func) in functions.iter_mut().enumerate() {
+        let mut ext = std::mem::take(&mut extern_calls_per_fn[i]);
+        ext.sort();
+        ext.dedup();
+        func.extern_calls = ext;
+        func.call_sites = std::mem::take(&mut call_sites_per_fn[i]);
+    }
     for i in entries {
         functions[i].thread_entry = true;
     }
@@ -743,7 +803,7 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
     }
     let mut globals: Vec<Global> = globals.into_values().map(|(g, _)| g).collect();
     globals.sort_by(|a, b| a.name.cmp(&b.name));
-    Graph { root: root.to_string(), files, functions, classes, globals, edges }
+    Graph { root: root.to_string(), files, functions, classes, globals, edges, includes: includes.into_iter().collect() }
 }
 
 #[allow(clippy::too_many_arguments)]

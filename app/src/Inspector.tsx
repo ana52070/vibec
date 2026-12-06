@@ -1,4 +1,5 @@
-import { shortName, type Answer, type Fn, type GEdge, type ProjectView } from "./api";
+import { shortName, type Answer, type Finding, type Fn, type GEdge, type ProjectView } from "./api";
+import { FindingsSection } from "./Findings";
 import QuestionBox from "./QuestionBox";
 import CodePane from "./CodePane";
 import type { Index } from "./graph";
@@ -6,6 +7,8 @@ import NoteBox from "./NoteBox";
 import type { Request } from './requests';
 
 interface Props {
+  findings?: Finding[];
+  onFix?: (f: Finding) => void;
   specRequest?: Request;
   onEditSpec?: () => void;
   answer?: Answer;
@@ -52,7 +55,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
   );
 }
 
-export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, specRequest, onEditSpec }: Props) {
+export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, specRequest, onEditSpec, findings, onFix }: Props) {
   const a = fn.annotation;
   const [label, cls] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
@@ -76,6 +79,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
             复制 ID
           </button>
         </div>
+        <FindingsSection findings={findings} onFix={onFix} onOpenFile={onOpenFile} />
         {a ? (
           <div className="ins-ann">
             <div className="card-summary">{a.summary}</div>
@@ -114,7 +118,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
 }
 
 /** 共享变量胶囊：谁写、谁读、定义在哪 */
-export function VarInspector({ project, ix, varKey, version, onClose, onSelect, onOpenFile }: { project: ProjectView; ix: Index; varKey: string; version: number; onClose: () => void; onSelect: (id: string) => void; onOpenFile?: (file: string, line: number) => void }) {
+export function VarInspector({ project, ix, varKey, version, onClose, onSelect, onOpenFile, findings, onFix }: { project: ProjectView; ix: Index; varKey: string; version: number; onClose: () => void; onSelect: (id: string) => void; onOpenFile?: (file: string, line: number) => void; findings?: Finding[]; onFix?: (f: Finding) => void }) {
   const isGlobal = varKey.startsWith("g:");
   const name = isGlobal ? varKey.slice(2) : varKey.slice(2).split("::").pop()!;
   const cls = isGlobal ? null : varKey.slice(2).split("::")[0];
@@ -143,6 +147,7 @@ export function VarInspector({ project, ix, varKey, version, onClose, onSelect, 
           <span className="mono dim">{ty}</span>
         </div>
         {threadSet.size > 1 && <div className="zcard-w">⚠ 被 {threadSet.size} 个线程使用（{[...threadSet].join("、")}），读写要注意加锁</div>}
+        <FindingsSection findings={findings} onFix={onFix} onOpenFile={onOpenFile} />
         <div className="ins-grid">
           <div className="ins-links">
             <div className="ins-h">谁写它 {writers.length}</div>

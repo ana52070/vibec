@@ -2,6 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallSite {
+    pub name: String,
+    pub line: u32,
+    pub args: Vec<String>,
+    pub is_method: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Function {
@@ -36,6 +44,12 @@ pub struct Function {
     /// 写入的全局变量/成员（其余用到的视为只读）
     #[serde(default)]
     pub writes: Vec<String>,
+    /// 未解析到工程内的外部/库 API 调用名（有序去重）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extern_calls: Vec<String>,
+    /// 函数体内的全部原始调用点（含行号与参数文本，不持久化也不序列化）
+    #[serde(skip)]
+    pub call_sites: Vec<CallSite>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,4 +117,7 @@ pub struct Graph {
     pub globals: Vec<Global>,
     /// 仅 call / spawn 边（解析所得）
     pub edges: Vec<Edge>,
+    /// 工程中收集到的 include/import 路径（有序去重，供规则包判定适用范围，不序列化）
+    #[serde(skip)]
+    pub includes: Vec<String>,
 }
