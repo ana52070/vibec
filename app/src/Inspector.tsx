@@ -4,6 +4,7 @@ import CodePane from "./CodePane";
 import type { Index } from "./graph";
 import NoteBox from "./NoteBox";
 import type { Request } from './requests';
+import { AI_DISCLAIMER, AiBadge, AiReviewList, InspectorFactMeta } from "./SourceBadge";
 
 interface Props {
   specRequest?: Request;
@@ -56,6 +57,12 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
   const a = fn.annotation;
   const [label, cls] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
+  const inc = ix.inc.get(fn.id) ?? [];
+  const out = ix.out.get(fn.id) ?? [];
+  const factInc = inc.filter((e) => e.kind !== "flow");
+  const factOut = out.filter((e) => e.kind !== "flow");
+  const aiInc = inc.filter((e) => e.kind === "flow");
+  const aiOut = out.filter((e) => e.kind === "flow");
   return (
     <div className="inspector">
       <div className="ins-top">
@@ -76,37 +83,51 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
             复制 ID
           </button>
         </div>
-        {a ? (
-          <div className="ins-ann">
-            <div className="card-summary">{a.summary}</div>
-            {a.steps.length > 0 && (
-              <ol className="card-steps">
-                {a.steps.map((s, i) => (
-                  <li key={i}>
-                    <span className="n">{i + 1}</span>
-                    <span>{s}</span>
-                  </li>
-                ))}
-              </ol>
-            )}
+        <section className="ins-sec ins-sec-fact" aria-label="代码事实">
+          <div className="ins-sec-h">代码事实</div>
+          <InspectorFactMeta fn={fn} ix={ix} onSelect={onSelect} />
+          {(factInc.length > 0 || factOut.length > 0) && (
+            <div className="ins-grid">
+              <Links title="谁调用它" edges={factInc} pick={(e) => e.from} ix={ix} onSelect={onSelect} />
+              <Links title="它调用谁" edges={factOut} pick={(e) => e.to} ix={ix} onSelect={onSelect} />
+            </div>
+          )}
+        </section>
+        <section className="ins-sec ins-sec-ai" aria-label="AI 的解读">
+          <div className="ins-sec-h">
+            AI 的解读 <AiBadge />
           </div>
-        ) : (
-          <div className="ins-ann dim small">
-            在 harness 里运行 <code>vibec stale</code>，让 AI 按 skill 补白话说明。
-          </div>
-        )}
-        {specRequest?.new && <div className="request-spec-compare"><span className="request-tag">规格已改</span><div className="request-old">原说明：{specRequest.old?.summary}<ol>{specRequest.old?.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div><div>新规格：{specRequest.new.summary}<ol>{specRequest.new.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div></div>}
-        <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />
+          <div className="ins-ai-disclaimer">{AI_DISCLAIMER}</div>
+          {a ? (
+            <div className="ins-ann src-ai-block">
+              <div className="card-summary">{a.summary}</div>
+              {a.steps.length > 0 && (
+                <ol className="card-steps">
+                  {a.steps.map((s, i) => (
+                    <li key={i}>
+                      <span className="n">{i + 1}</span>
+                      <span>{s}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <AiReviewList review={a.review} />
+            </div>
+          ) : (
+            <div className="ins-ann dim small">
+              在 harness 里运行 <code>vibec stale</code>，让 AI 按 skill 补白话说明。
+            </div>
+          )}
+          {specRequest?.new && <div className="request-spec-compare"><span className="request-tag">规格已改</span><div className="request-old">原说明：{specRequest.old?.summary}<ol>{specRequest.old?.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div><div>新规格：{specRequest.new.summary}<ol>{specRequest.new.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div></div>}
+          {a?.note ? <div className="src-ai-block"><QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} /></div> : <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />}
+          {(aiInc.length > 0 || aiOut.length > 0) && (
+            <div className="ins-grid">
+              <Links title="AI 登记的流入" edges={aiInc} pick={(e) => e.from} ix={ix} onSelect={onSelect} />
+              <Links title="AI 登记的流出" edges={aiOut} pick={(e) => e.to} ix={ix} onSelect={onSelect} />
+            </div>
+          )}
+        </section>
         <NoteBox value={note} onSave={onNote} />
-        <div className="ins-grid">
-          <Links title="谁调用它" edges={ix.inc.get(fn.id) ?? []} pick={(e) => e.from} ix={ix} onSelect={onSelect} />
-          <Links title="它调用谁" edges={ix.out.get(fn.id) ?? []} pick={(e) => e.to} ix={ix} onSelect={onSelect} />
-        </div>
-        {fn.fields.length > 0 && (
-          <div className="ins-fields">
-            <span className="ins-h">用到的成员</span> <span className="mono small">{fn.fields.join("  ")}</span>
-          </div>
-        )}
       </div>
       <CodePane file={fn.file} from={fn.line} to={fn.endLine} version={version} onOpen={onOpenFile} />
     </div>

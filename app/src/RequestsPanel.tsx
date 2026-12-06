@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildLoopPrompt, loopItems, type LoopInput } from './loopPrompt';
 import PromptPreview from './PromptPreview';
 import type { ProjectView } from './api';
-import { activeRequest, possiblyHandled, requestLabels, type Request, type RequestPatch } from './requests';
+import { activeRequest, requestLabels, verifyRequest, type Request, type RequestPatch } from './requests';
+import { RequestVerifyBadge } from './SourceBadge';
 
 interface Props {
   requests: Request[];
@@ -34,10 +35,19 @@ export default function RequestsPanel({ requests, project, copied, input, onExcl
   const toggle = (id: string) => onExcluded(input.excluded?.includes(id) ? input.excluded.filter(x => x !== id) : [...(input.excluded ?? []), id]);
   const [dirty, setDirty] = useState<Set<string>>(new Set());
   const visible = requests.filter(r => r.status !== 'dropped');
+  const checks = new Map(visible.map(r => [r.id, verifyRequest(r, project, requests)]));
+  const doneItems = visible.filter(r => r.status === 'done');
+  const doneMismatchCount = doneItems.filter(r => checks.get(r.id)?.state === 'mismatch').length;
+  const [doneOpen, setDoneOpen] = useState(() => doneMismatchCount > 0);
+  const prevMismatch = useRef(doneMismatchCount);
+  useEffect(() => {
+    if (doneMismatchCount > prevMismatch.current) setDoneOpen(true);
+    prevMismatch.current = doneMismatchCount;
+  }, [doneMismatchCount]);
   const group = (status: Request['status']) => visible.filter(r => r.status === status).map(r => {
     const target = project.functions.find(f => f.id === r.target);
-    const hint = possiblyHandled(r, project);
-    return <article key={r.id} className={`request-item ${hint ? 'request-handled' : ''}`}>
+    const check = checks.get(r.id) ?? null;
+    return <article key={r.id} className={`request-item ${check ? `request-verify-${check.state}` : ''}`}>
       <div className="request-heading">{r.status === 'draft' && <input type="checkbox" aria-label={`本次发送 ${r.text}`} checked={!input.excluded?.includes(`request:${r.id}`)} onChange={() => toggle(`request:${r.id}`)} />}<span className="request-tag">{requestLabels[r.kind]}</span>
         <button className="request-target" onClick={() => onSelect(r.target || r.id)}>{target?.qual || r.name || r.target || (r.kind === 'question' ? '工程提问' : '未命名草稿')}</button>
       </div>
@@ -47,7 +57,7 @@ export default function RequestsPanel({ requests, project, copied, input, onExcl
       {r.file && <div className="small dim">{r.file}{r.line && `:${r.line[0]}-${r.line[1]}`}</div>}
       {r.quote && <details><summary>选中源码</summary><pre className="request-quote">{r.quote}</pre></details>}
       {r.doneNote && <div className={r.kind === 'question' ? 'request-answer' : 'small dim'}>{r.kind === 'question' ? '答案：' : '完成说明：'}{r.doneNote}</div>}
-      {hint && <div className="request-hint">可能已处理</div>}
+      <RequestVerifyBadge request={r} result={check} />
       <div className="request-actions">
         {activeRequest(r) && <><button onClick={() => onEdit(r)}>编辑</button><button onClick={() => void onPatch([{ id: r.id, status: 'done', doneNote: '用户标记完成' }])}>标为完成</button></>}
         <button onClick={() => void onPatch([{ id: r.id, status: 'dropped' }])}>删除</button>
@@ -69,7 +79,7 @@ export default function RequestsPanel({ requests, project, copied, input, onExcl
         return !!ids.length && <section key={title}><h4>{title} · {ids.length}</h4>{group('draft').filter(element => ids.includes(String(element.key)))}</section>;
       })}
       <h4>已发送 · {visible.filter(r => r.status === 'sent').length}</h4>{group('sent')}
-      <details><summary>已完成 · {visible.filter(r => r.status === 'done').length}</summary>{group('done')}</details>
+      <details open={doneOpen} onToggle={e => setDoneOpen(e.currentTarget.open)}><summary>已完成 · {doneItems.length}{doneMismatchCount > 0 && <span className="rv-summary-warn">✗ {doneMismatchCount} 项未核实</span>}</summary>{group('done')}</details>
     </div>
     {preview && <PromptPreview result={preview} copied={copied} busy={busy} onClose={() => setPreview(null)} onCopy={() => void run(() => onCopy(preview))} />}
   </div>;

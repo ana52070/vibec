@@ -25,6 +25,8 @@ export interface LEdge {
   from: string;
   to: string;
   kind: "tree" | "spawn" | "flow";
+  /** 信息来源：fact = 解析出的确定性事实，ai = AI 推断登记 */
+  source?: "fact" | "ai";
   label?: string;
   title?: string;
   /** 从顶部启动卡片扇出 */
@@ -211,7 +213,7 @@ export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pin
       if (v === l.root) continue;
       let a = parentOf.get(v);
       while (a && !vis.has(a)) a = parentOf.get(a);
-      push({ from: a ?? l.root, to: v, kind: "tree" });
+      push({ from: a ?? l.root, to: v, kind: "tree", source: "fact" });
     }
   });
   // 跨列：启动线程
@@ -219,7 +221,7 @@ export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pin
     if (e.kind !== "spawn" || !rootSet.has(e.to)) continue;
     const a = repr(e.from);
     if (!a || laneOf.get(a) === laneOf.get(e.to)) continue;
-    push({ from: a, to: e.to, kind: "spawn", label: a === boot ? undefined : "开线程", boot: a === boot });
+    push({ from: a, to: e.to, kind: "spawn", source: "fact", label: a === boot ? undefined : "开线程", boot: a === boot });
     const tl = lanes[laneOf.get(e.to) ?? -1];
     if (tl && !tl.from) tl.from = a;
   }
@@ -229,7 +231,7 @@ export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pin
     if (!a || !b || laneOf.get(a) === laneOf.get(b)) continue;
     const label = e.label ?? "";
     const text = label.includes("：") ? label.split("：").slice(1).join("：") : label;
-    push({ from: a, to: b, kind: "flow", label: text.length > 12 ? text.slice(0, 12) + "…" : text, title: label });
+    push({ from: a, to: b, kind: "flow", source: "ai", label: text.length > 12 ? text.slice(0, 12) + "…" : text, title: label });
   }
 
   // 共享变量矩阵
