@@ -297,3 +297,37 @@ button.pri:hover:not(:disabled) { background: #3a3732; border-color: #3a3732; }
 .react-flow__handle.request-in { opacity: .45; }
 
 .request-marks { display: flex; gap: 6px; margin: 6px 0; }
+
+/* ===================== 确定性代码检查 chk- ===================== */
+.chk-badge { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; padding: 0 5px; border-radius: 3px; font-family: var(--sans); font-size: 10px; font-weight: 700; line-height: 16px; }
+.chk-badge.chk-error { background: #fdecec; color: var(--red); border: 1px solid #f4bebe; }
+.chk-badge.chk-warn { background: #fff3e0; color: #b45309; border: 1px solid #f5cf96; }
+.chk-badge.chk-info { background: #eef2ff; color: #3b5bdb; border: 1px solid #c5d1fb; }
+
+.chk-sec { border-top: 1px solid var(--rule); padding-top: 8px; margin-top: 8px; }
+.chk-sec-h { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.chk-sec-h .ins-h { margin-bottom: 0; }
+.chk-fact { font-size: 10px; padding: 0 5px; line-height: 15px; border-radius: 3px; border: 1px solid var(--rule); color: var(--mute); background: var(--bg); }
+.chk-list { display: flex; flex-direction: column; gap: 6px; }
+.chk-item { padding: 7px 9px; border: 1px solid var(--rule); border-left: 3px solid var(--mute); border-radius: 5px; background: var(--bg); font-size: 12px; }
+.chk-item.chk-error, .chk-row.chk-error { border-left-color: var(--red); }
+.chk-item.chk-warn, .chk-row.chk-warn { border-left-color: #d97706; }
+.chk-item.chk-info, .chk-row.chk-info { border-left-color: #3b82f6; }
+.chk-item-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.chk-sev { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 3px; line-height: 16px; flex-shrink: 0; }
+.chk-sev.chk-error { background: #fdecec; color: var(--red); }
+.chk-sev.chk-warn { background: #fff3e0; color: #b45309; }
+.chk-sev.chk-info { background: #eef2ff; color: #3b5bdb; }
+.chk-rule { font-size: 10.5px; color: var(--mute); }
+.chk-loc { margin-left: auto; border: 0; background: transparent; padding: 0; font: 11px var(--mono); color: var(--mute); }
+button.chk-loc:hover { background: transparent; color: var(--ink); text-decoration: underline; }
+.chk-msg { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
+.chk-item-act { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+.chk-item-act button { font-size: 11px; padding: 2px 8px; }
+.chk-fix { color: #7c3aed; border-color: #7c3aed55; }
+
+.pvars tr.var-conflict { background: #fef2f2; box-shadow: inset 3px 0 0 var(--red); }
+.pvars tr.var-conflict td:first-child { color: var(--red); font-weight: 700; }
+.pvar-alert { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 5px; border-radius: 50%; background: var(--red); color: #fff; font: 700 10px/1 var(--sans); vertical-align: middle; }
+.pvars td.c-conflict { box-shadow: inset 0 0 0 1.5px var(--red); }
+.pvars td.c-r.c-conflict { background: #fee2e2; color: var(--red); }

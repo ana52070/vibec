@@ -174,6 +174,11 @@ enum Cmd {
         #[arg(long)]
         author: Option<String>,
     },
+    /// 运行确定性代码检查（FreeRTOS / 并发等事实级规则）
+    Check {
+        #[arg(long)]
+        json: bool,
+    },
     /// 生成 .vibec/config.json（include/exclude）
     Init {
         /// 只扫描这些目录，可多次指定
@@ -303,6 +308,39 @@ fn run() -> Result<()> {
             println!("{}", serde_json::to_string(&vibec_core::search::search(&cli.dir, &q))?);
         }
         Cmd::FileChanges { rel } => println!("{}", serde_json::to_string(&vibec_core::git::file_line_changes(&cli.dir, &rel)?)?),
+        Cmd::Check { json } => {
+            let p = Project::open(&cli.dir)?;
+            let findings = p.check();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&findings)?);
+            } else if findings.is_empty() {
+                println!("确定性检查通过，未发现问题 ✓");
+            } else {
+                let err_n = findings.iter().filter(|f| f.severity == vibec_core::checks::Severity::Error).count();
+                let warn_n = findings.iter().filter(|f| f.severity == vibec_core::checks::Severity::Warn).count();
+                let info_n = findings.iter().filter(|f| f.severity == vibec_core::checks::Severity::Info).count();
+                println!("共发现 {} 个问题（错误 {err_n} / 警告 {warn_n} / 提示 {info_n}）：", findings.len());
+                for (sev, title) in [
+                    (vibec_core::checks::Severity::Error, "错误"),
+                    (vibec_core::checks::Severity::Warn, "警告"),
+                    (vibec_core::checks::Severity::Info, "提示"),
+                ] {
+                    let group: Vec<_> = findings.iter().filter(|f| f.severity == sev).collect();
+                    if group.is_empty() {
+                        continue;
+                    }
+                    println!("\n【{title}】({} 项)", group.len());
+                    for f in group {
+                        let target = f.function.as_deref().unwrap_or("全局变量");
+                        println!("  [{}] {}  ({}:{})", f.rule, target, f.file, f.line);
+                        println!("    {}", f.message);
+                        if !f.related.is_empty() {
+                            println!("    相关：{}", f.related.join(", "));
+                        }
+                    }
+                }
+            }
+        }
         Cmd::Init { include } => {
             let p = Project::open(&cli.dir)?;
             let mut c = p.config.clone();

@@ -6,6 +6,7 @@
 //! - 布局层：用户拖拽的位置（`store::Layout`）
 
 pub mod blocks;
+pub mod checks;
 pub mod cpp;
 pub mod git;
 pub mod model;
@@ -271,13 +272,72 @@ impl Project {
         Ok(n)
     }
 
+    fn build_analysis(&self) -> (Graph, threads::ThreadMap) {
+        let mut analysis_graph = self.graph.clone();
+        let lib_fn_names: HashMap<&str, &str> = self
+            .graph
+            .functions
+            .iter()
+            .filter(|f| self.scope.is_library(&f.file))
+            .map(|f| (f.id.as_str(), f.name.as_str()))
+            .collect();
+        let mut lib_calls_by_fn: HashMap<&str, Vec<&str>> = HashMap::new();
+        for e in &self.graph.edges {
+            if e.kind == EdgeKind::Call {
+                if let Some(&target_name) = lib_fn_names.get(e.to.as_str()) {
+                    lib_calls_by_fn.entry(e.from.as_str()).or_default().push(target_name);
+                }
+            }
+        }
+        analysis_graph.functions.retain(|f| !self.scope.is_library(&f.file));
+        for f in &mut analysis_graph.functions {
+            if let Some(extra) = lib_calls_by_fn.get(f.id.as_str()) {
+                for name in extra {
+                    if !f.extern_calls.iter().any(|x| x == name) {
+                        f.extern_calls.push((*name).to_string());
+                    }
+                }
+                f.extern_calls.sort();
+            }
+        }
+        let ids: std::collections::HashSet<_> = analysis_graph.functions.iter().map(|f| f.id.as_str()).collect();
+        analysis_graph.edges.retain(|e| ids.contains(e.from.as_str()) && ids.contains(e.to.as_str()));
+        analysis_graph.globals.retain(|g| !self.scope.is_library(&g.file));
+        analysis_graph.classes.retain(|c| !self.scope.is_library(&c.file));
+        let thread_map = threads::thread_map(&analysis_graph);
+        (analysis_graph, thread_map)
+    }
+
+    /// 运行全部适用规则包的确定性代码检查
+    pub fn check(&self) -> Vec<checks::Finding> {
+        let (analysis_graph, thread_map) = self.build_analysis();
+        let ctx = checks::CheckContext::new(&analysis_graph, &thread_map, &self.graph.files, &self.graph.includes);
+        checks::run(&ctx)
+    }
+
     /// 给 UI 的完整视图
     pub fn view(&self) -> ProjectView {
+        let (analysis_graph, thread_map) = self.build_analysis();
+        let findings = {
+            let ctx = checks::CheckContext::new(&analysis_graph, &thread_map, &self.graph.files, &self.graph.includes);
+            checks::run(&ctx)
+        };
+        let extern_by_id: HashMap<&str, &Vec<String>> = analysis_graph
+            .functions
+            .iter()
+            .map(|f| (f.id.as_str(), &f.extern_calls))
+            .collect();
         let functions: Vec<FunctionView> = self
             .graph
             .functions
             .iter()
-            .map(|f| FunctionView { library: self.scope.is_library(&f.file), status: self.status(f), annotation: self.ann.functions.get(&f.id).cloned(), func: f.clone() })
+            .map(|f| {
+                let mut func = f.clone();
+                if let Some(ext) = extern_by_id.get(f.id.as_str()) {
+                    func.extern_calls = (*ext).clone();
+                }
+                FunctionView { library: self.scope.is_library(&f.file), status: self.status(f), annotation: self.ann.functions.get(&f.id).cloned(), func }
+            })
             .collect();
         let flows: Vec<Edge> = self
             .ann
@@ -295,13 +355,6 @@ impl Project {
             }
         }
         stats.files = self.graph.files.len();
-        let mut analysis_graph = self.graph.clone();
-        analysis_graph.functions.retain(|f| !self.scope.is_library(&f.file));
-        let ids: std::collections::HashSet<_> = analysis_graph.functions.iter().map(|f| f.id.as_str()).collect();
-        analysis_graph.edges.retain(|e| ids.contains(e.from.as_str()) && ids.contains(e.to.as_str()));
-        analysis_graph.globals.retain(|g| !self.scope.is_library(&g.file));
-        analysis_graph.classes.retain(|c| !self.scope.is_library(&c.file));
-        let thread_map = threads::thread_map(&analysis_graph);
         ProjectView {
             root: self.root.to_string_lossy().replace('\\', "/"),
             scope: self.scope.clone(),
@@ -315,6 +368,7 @@ impl Project {
             stats,
             layout: load_layout(&self.root).unwrap_or_default(),
             skill: String::new(),
+            findings,
         }
     }
 }
@@ -391,6 +445,9 @@ pub struct ProjectView {
     /// 本次打开时 .vibec/SKILL.md 的同步结果（created / updated / same），由客户端填
     #[serde(default)]
     pub skill: String,
+    /// 确定性代码检查发现的问题
+    #[serde(default)]
+    pub findings: Vec<checks::Finding>,
 }
 
 pub mod symbols;

@@ -22,8 +22,10 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { api, shortName, type Answer, type ChangeKind, type Fn, type ProjectView, type Sticky } from "./api";
+import { api, shortName, type Answer, type ChangeKind, type Finding, type Fn, type ProjectView, type Sticky } from "./api";
 import { answerStatus } from "./answers";
+import { FindingBadge } from "./Findings";
+import { varConflictInfo } from "./findingsModel";
 import type { Index } from "./graph";
 import { CARD_W, buildLanes, mergeFlowEdges, placeLanes, roundedPath, routeFlow, type LEdge, type Point, type RouteBox, type Size } from "./lanes";
 import ContextMenu, { type MenuState } from "./ContextMenu";
@@ -34,7 +36,7 @@ import { AI_FLOW_TOOLTIP, AiBadge, SourceLegend } from "./SourceBadge";
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
 /** 线程入口卡片自带列标题，拖动时标题跟着走 */
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean; flowCount?: number; requestCount?: number; specChanged?: boolean };
+type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean; flowCount?: number; requestCount?: number; specChanged?: boolean; findings?: Finding[] };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
 type DraftData = { request: Request; onEdit: () => void; onDelete: () => void };
 type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky"> | Node<DraftData, 'draft'>;
@@ -80,6 +82,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
       <Handle id="b" type="source" position={Position.Bottom} />
       <div className="pcard-n">
         {shortName(fn)}
+        <FindingBadge findings={data.findings} />
         {!!data.flowCount && <span className="pcard-flow" title={`有 ${data.flowCount} 条 AI 登记的数据流（非解析事实），悬停或选中卡片查看`}>AI 数据流 {data.flowCount}</span>}
         {fn.isLoop && <span className="ptag">循环</span>}
         {fn.status === "stale" && <span className="ptag red">待重读</span>}
@@ -309,6 +312,16 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     }
     return counts;
   }, [model]);
+  const findingsByFn = useMemo(() => {
+    const map = new Map<string, Finding[]>();
+    for (const f of project.findings ?? []) {
+      if (!f.function) continue;
+      const list = map.get(f.function);
+      if (list) list.push(f);
+      else map.set(f.function, [f]);
+    }
+    return map;
+  }, [project.findings]);
   const viaOf = (id: string) => model.lanes[model.laneOf.get(id) ?? -1]?.via.get(id);
 
   const stickyChange = (id: string) => (s: Sticky | null) => onStickies(s ? stickies.map((x) => (x.id === id ? s : x)) : stickies.filter((x) => x.id !== id));
@@ -339,6 +352,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
             change: changed?.get(id),
             calm: !!changed && !changed.has(id),
             flowCount: flowCounts.get(id),
+            findings: findingsByFn.get(id),
             head:
               id === l.root && id !== model.boot
                 ? { title: l.title, sub: l.sub, from: l.from && l.from !== model.boot ? shortName(ix.byId.get(l.from)!) : undefined, color: l.color, root: l.root, hidden: l.hidden, expanded: expanded.has(l.root), onToggle: toggle }
@@ -350,13 +364,13 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     // 不属于现有线程的定位目标临时展示在右侧，切换选择后随之收起。
     if (selected && ix.byId.has(selected) && !ix.byId.get(selected)!.library && !ns.some(n => n.id === selected)) {
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 100;
-      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected), requestCount: requests.filter(r => activeRequest(r) && (r.target === selected || r.parent === selected || r.to === selected)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === selected) } });
+      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected), findings: findingsByFn.get(selected), requestCount: requests.filter(r => activeRequest(r) && (r.target === selected || r.parent === selected || r.to === selected)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === selected) } });
     }
     for (const id of pinned) {
       const fn = ix.byId.get(id);
       if (!fn || fn.library || ns.some(n => n.id === id)) continue;
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 60;
-      ns.push({ id, type: 'card', zIndex: 2, position: saved[id] ? { x: saved[id][0], y: saved[id][1] } : { x, y: 80 }, data: { fn, color: '#777', entry: false, detail, note: notes[id], answer: answers?.[id], requestCount: requests.filter(r => activeRequest(r) && (r.target === id || r.parent === id || r.to === id)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === id) } });
+      ns.push({ id, type: 'card', zIndex: 2, position: saved[id] ? { x: saved[id][0], y: saved[id][1] } : { x, y: 80 }, data: { fn, color: '#777', entry: false, detail, note: notes[id], answer: answers?.[id], findings: findingsByFn.get(id), requestCount: requests.filter(r => activeRequest(r) && (r.target === id || r.parent === id || r.to === id)).length, specChanged: requests.some(r => activeRequest(r) && r.kind === 'spec' && r.target === id) } });
     }
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
     for (const r of requests.filter(r => activeRequest(r) && (r.kind === 'new_fn' || r.kind === 'new_thread'))) {
@@ -369,7 +383,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       return ns.map(n => ({ ...n, selected: selection.get(n.id) ?? n.selected }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, detail, notes, stickies, saved, pass, changed, answers, perRow, requests]);
+  }, [model, detail, notes, stickies, saved, pass, changed, answers, perRow, requests, findingsByFn]);
 
   // 第一次渲染完拿到真实尺寸，再排一次
   useEffect(() => {
@@ -711,16 +725,19 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
                 </tr>
               </thead>
               <tbody>
-                {model.vars.map((v) => (
-                  <tr key={v.key} className={selected === v.key ? "on" : ""} onClick={() => onSelect(v.key)} title={`${v.ty} ${v.name}`}>
-                    <td>{v.name}</td>
-                    {v.cells.map((c, i) => (
-                      <td key={i} className={`c-${c}`}>
-                        {c === "w" ? "写" : c === "r" ? "读" : ""}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {model.vars.map((v) => {
+                  const conflict = varConflictInfo(v, project.findings, model.lanes);
+                  return (
+                    <tr key={v.key} className={`${selected === v.key ? "on" : ""} ${conflict.conflict ? "var-conflict" : ""}`} onClick={() => onSelect(v.key)} title={conflict.rowTitle}>
+                      <td>{conflict.conflict && <span className="pvar-alert" aria-label="存在检查冲突">!</span>}{v.name}</td>
+                      {v.cells.map((c, i) => (
+                        <td key={i} className={`c-${c} ${conflict.cellTitles[i] ? "c-conflict" : ""}`} title={conflict.cellTitles[i]}>
+                          {c === "w" ? "写" : c === "r" ? "读" : ""}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
