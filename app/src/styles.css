@@ -283,3 +283,11 @@ button.pri:hover:not(:disabled) { background: #3a3732; border-color: #3a3732; }
 .pcard.unreviewed-card .ptag.chg { background: #d97925; color: #fff; font-weight: 700; }
 .pcard.reviewed-card[class] { border: 1px solid #82ae92; box-shadow: 0 0 0 1px #82ae9226; }
 .pcard.reviewed-card .ptag.chg { background: #82ae9226; color: #57866a; }
+.request-draft { width: 220px; padding: 14px; border: 2px dashed #7c3aed; background: var(--paper, #faf9f6); opacity: .8; color: var(--ink, #222); box-sizing: border-box; }
+.request-draft strong { display: block; margin-top: 8px; font-size: 13px; }
+.request-draft p { font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+.react-flow__handle.request-handle { width: 10px; height: 10px; border: 2px solid var(--paper, #fff); background: #7c3aed; opacity: .2; z-index: 8; }
+.pcard:hover .request-handle, .request-draft:hover .request-handle, .react-flow.connecting .request-handle { opacity: 1; }
+.react-flow__handle.request-in { opacity: .45; }
+
+.request-marks { display: flex; gap: 6px; margin: 6px 0; }

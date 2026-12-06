@@ -22,6 +22,25 @@ function vibecWeb(): Plugin {
           return res.end("浏览器预览需要设置环境变量 VIBEC_ROOT");
         }
         const url = new URL(req.url, "http://x");
+        if (url.pathname === '/__vibec/requests') {
+          const run = (body?: string) => {
+            const child = execFile(exe, ['-C', root, 'requests', '--all', '--json', ...(body === undefined ? [] : ['--merge'])], { windowsHide: true, maxBuffer: 64 << 20, encoding: 'utf8' }, (error, out, stderr) => {
+              res.statusCode = error ? 400 : 200;
+              res.setHeader('content-type', 'application/json; charset=utf-8');
+              res.end(error ? stderr || String(error) : out);
+            });
+            child.stdin?.on('error', () => {});
+            child.stdin?.end(body ?? '');
+          };
+          if (req.method === 'GET') return void run();
+          if (req.method !== 'POST') { res.statusCode = 405; return res.end('需要 GET 或 POST'); }
+          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end('禁止跨站写入变更单'); }
+          if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') { res.statusCode = 415; return res.end('需要 application/json'); }
+          let body = ''; req.setEncoding('utf8');
+          req.on('data', c => { body += c; });
+          req.on('end', () => run(body));
+          return;
+        }
         if (url.pathname === "/__vibec/project-notes") {
           if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end("禁止跨站文件操作"); }
           const notesPath = () => {

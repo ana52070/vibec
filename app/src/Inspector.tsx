@@ -3,8 +3,11 @@ import QuestionBox from "./QuestionBox";
 import CodePane from "./CodePane";
 import type { Index } from "./graph";
 import NoteBox from "./NoteBox";
+import type { Request } from './requests';
 
 interface Props {
+  specRequest?: Request;
+  onEditSpec?: () => void;
   answer?: Answer;
   onAnswer: (answer: Answer | null) => void;
   onOpenFile?: (rel: string, line: number) => void;
@@ -49,7 +52,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
   );
 }
 
-export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer }: Props) {
+export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, specRequest, onEditSpec }: Props) {
   const a = fn.annotation;
   const [label, cls] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
@@ -66,6 +69,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
           </span>
         </div>
         <div className="ins-actions">
+          {onEditSpec && <button onClick={onEditSpec}>改说明</button>}
           {onOpenFile && <button onClick={() => onOpenFile(fn.file, fn.line)}>在编辑器中打开</button>}
           <button onClick={() => onFocus(fn.id)}>看逻辑</button>
           <button onClick={() => copy(fn.id)} title="复制函数 ID，可在 harness 里用 vibec show <ID>">
@@ -91,6 +95,7 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
             在 harness 里运行 <code>vibec stale</code>，让 AI 按 skill 补白话说明。
           </div>
         )}
+        {specRequest?.new && <div className="request-spec-compare"><span className="request-tag">规格已改</span><div className="request-old">原说明：{specRequest.old?.summary}<ol>{specRequest.old?.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div><div>新规格：{specRequest.new.summary}<ol>{specRequest.new.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div></div>}
         <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />
         <NoteBox value={note} onSave={onNote} />
         <div className="ins-grid">

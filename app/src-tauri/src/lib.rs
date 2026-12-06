@@ -19,6 +19,17 @@ const LAUNCHER: &str = "launcher";
 static LAYOUT_WRITE: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
+async fn read_requests(window: WebviewWindow, st: State<'_, AppState>) -> R<Vec<vibec_core::requests::Request>> {
+    Ok(vibec_core::requests::load(&root_of(&st, &window)?).map_err(err)?.requests)
+}
+
+#[tauri::command]
+async fn save_requests(window: WebviewWindow, st: State<'_, AppState>, patches: Vec<serde_json::Value>) -> R<Vec<vibec_core::requests::Request>> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::requests::merge(&root, patches).map(|d| d.requests).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
 async fn search_text(window: WebviewWindow, st: State<'_, AppState>, q: vibec_core::search::SearchQuery) -> R<vibec_core::search::SearchResult> {
     let root = root_of(&st, &window)?;
     vibec_core::search::compile_query(&q).map_err(err)?;
@@ -566,6 +577,8 @@ pub fn run() {
             term::term_resize,
             term::term_kill,
             read_project_notes,
+            read_requests,
+            save_requests,
             write_project_notes,
             settings::get_settings,
             settings::save_settings,

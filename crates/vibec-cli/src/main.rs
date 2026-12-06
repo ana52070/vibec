@@ -19,6 +19,28 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// 查看画布变更单；默认列出待发送和已发送条目
+    #[command(help_template = "{about-with-newline}\n用法：{usage}\n\n选项：\n{options}", disable_help_flag = true)]
+    Requests {
+        /// 显示帮助
+        #[arg(short = 'h', long, action = clap::ArgAction::Help)]
+        help: Option<bool>,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+        /// 包含已完成和已删除条目
+        #[arg(long)]
+        all: bool,
+        /// 将指定 ID 标为完成
+        #[arg(long)]
+        done: Option<String>,
+        /// 完成说明（与 --done 一起使用）
+        #[arg(long, requires = "done")]
+        note: Option<String>,
+        /// 从标准输入读取按 ID 合并的字段补丁（供画布使用）
+        #[arg(long, hide = true, conflicts_with = "done")]
+        merge: bool,
+    },
     /// 列出全部工程符号（包括库头文件），可按前缀过滤
     Symbols {
         #[arg(long)]
@@ -167,6 +189,21 @@ fn main() {
     }
 }
 
+#[cfg(test)]
+mod request_cli_tests {
+    use super::*;
+    #[test]
+    fn requests_without_help_supports_listing_json_done_and_merge() {
+        for args in [vec!["vibec", "requests"], vec!["vibec", "requests", "--all", "--json"], vec!["vibec", "requests", "--done", "a", "--note", "完成"], vec!["vibec", "requests", "--merge", "--all", "--json"]] {
+            assert!(Cli::try_parse_from(args).is_ok());
+        }
+        assert!(Cli::try_parse_from(["vibec", "requests", "--note", "说明"]).is_err());
+        let help = Cli::try_parse_from(["vibec", "requests", "--help"]).err().unwrap().to_string();
+        assert!(help.contains("用法："));
+        assert!(help.contains("显示帮助"));
+    }
+}
+
 fn tag(s: Status) -> &'static str {
     match s {
         Status::Fresh => "最新",
@@ -178,6 +215,34 @@ fn tag(s: Status) -> &'static str {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Requests { json, all, done, note, merge, help: _ } => {
+            let data = if merge {
+                let mut input = String::new();
+                std::io::stdin().read_to_string(&mut input)?;
+                vibec_core::requests::merge(&cli.dir, serde_json::from_str(&input)?)?
+            } else if let Some(id) = done {
+                vibec_core::requests::done(&cli.dir, &id, note)?
+            } else { vibec_core::requests::load(&cli.dir)? };
+            let items: Vec<_> = data.requests.into_iter().filter(|r| all || r.status == "draft" || r.status == "sent").collect();
+            if json { println!("{}", serde_json::to_string_pretty(&items)?); }
+            else {
+                let p = Project::open(&cli.dir)?;
+                if items.is_empty() { println!("没有待处理的变更单"); }
+                for r in items {
+                    let target = r.target.as_deref().unwrap_or("");
+                    let location = p.func(target).map(|f| format!("{}:{}", f.file, f.line)).unwrap_or_default();
+                    let state = match r.status.as_str() { "draft" => "待发送", "sent" => "已发送", "done" => "已完成", _ => "已删除" };
+                    let kind = match r.kind.as_str() { "modify" => "修改", "new_fn" => "新增函数", "new_thread" => "新增线程", "spec" => "改规格", _ => "新增关系" };
+                    println!("[{state}] {} · {kind} · {} {} {}\n  {}", r.id, target, location, r.name.as_deref().unwrap_or(""), r.text);
+                    if let Some(parent) = r.parent { println!("  上级/启动者：{parent}"); }
+                    if let Some(lane) = r.lane { println!("  所在线程：{lane}"); }
+                    if let Some(to) = r.to { println!("  关系：{} → {to}", r.link_kind.as_deref().unwrap_or("")); }
+                    if let Some(old) = r.old { println!("  原说明：{}\n  {}", old.summary, old.steps.join("\n  ")); }
+                    if let Some(new) = r.new { println!("  新规格：{}\n  {}", new.summary, new.steps.join("\n  ")); }
+                    if let Some(note) = r.done_note { println!("  完成说明：{note}"); }
+                }
+            }
+        }
         Cmd::Symbols { json, prefix, limit } => {
             let items = vibec_core::symbols::scan_disk(&cli.dir)?;
             let items = if let Some(prefix) = prefix { vibec_core::symbols::matching(items, &prefix, limit) } else { items.into_iter().take(limit).collect() };
