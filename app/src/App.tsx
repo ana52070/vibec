@@ -35,6 +35,7 @@ import { buildIndex } from "./graph";
 import { buildLanes } from "./lanes";
 import { useSettings } from './settings';
 import { isExcluded } from './settingsModel';
+import FlowHome from "./FlowHome";
 
 /** 工程窗口由启动器打开：index.html?root=<工程路径>；浏览器预览模式下由 VIBEC_ROOT 决定 */
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
@@ -44,6 +45,11 @@ type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
 type Rail = "checks" | "requests" | "review" | "owner" | "notes" | "info" | "commits" | "worktree";
 
 export default function App() {
+  const [flowOpen, setFlowOpen] = useState(() => new URLSearchParams(location.search).has("flow") || location.search.includes("flow=1") || location.hash.startsWith("#flow"));
+  const flowInitial = useMemo(() => {
+    const m = location.hash.match(/^#flow=(pr|final):(.+)$/);
+    return m ? { kind: m[1] as "pr" | "final", id: decodeURIComponent(m[2]) } : undefined;
+  }, []);
   const settings = useSettings();
   const resize = useSidebarResize();
   const [project, setProject] = useState<ProjectView | null>(null);
@@ -642,6 +648,7 @@ export default function App() {
       <TitleBar
         right={
           <div className="tb-r">
+            <button title="协作 V2 / Git 树" onClick={() => setFlowOpen(true)} style={{ fontSize: 12, padding: "3px 10px" }}>协作 V2 / Git 树</button>
             <button className="icon-btn" title="设置（Ctrl+,）" onClick={() => void api.openSettings()}>{Icon.settings}</button>
             <button className={`icon-btn ${rightOpen ? "on" : ""}`} title="右侧栏" onClick={() => setRightOpen((o) => !o)}>
               {Icon.right}
@@ -687,6 +694,11 @@ export default function App() {
         </div>
       </TitleBar>
       {projectMenu && <ContextMenu {...projectMenu} onClose={() => setProjectMenu(null)} />}
+      {flowOpen && <FlowHome initial={flowInitial} onClose={() => setFlowOpen(false)} onLocateFunction={(name) => {
+        const hit = project?.functions.find(f => f.name === name) ?? project?.functions.find(f => name.includes(f.name));
+        setFlowOpen(false);
+        if (hit) locate(hit.id);
+      }} />}
 
       {error && (
         <div className="error" onClick={() => setError(null)}>

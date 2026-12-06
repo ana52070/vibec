@@ -1,0 +1,43 @@
+.flow-root{position:fixed;inset:0;z-index:2000;background:var(--bg,#fafafa);color:var(--ink,#171717);display:flex;flex-direction:column;font-family:var(--sans)}
+.flow-top{display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--side,#f7f7f7);border-bottom:1px solid var(--rule,#e8e8e8)}
+.flow-top h1{font-size:16px;margin:0 8px 0 0}.flow-top .sp{flex:1}
+.flow-btn{padding:5px 12px;border-radius:6px}.flow-btn.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+.flow-err{background:#fdecec;color:var(--red);padding:8px 14px;cursor:pointer}
+.flow-body{flex:1;display:grid;grid-template-columns:300px 1fr 360px;min-height:0}
+.flow-left{border-right:1px solid var(--rule);overflow:auto;background:var(--side);padding:10px}
+.flow-center{position:relative;overflow:hidden;background:#fff}
+.flow-right{border-left:1px solid var(--rule);overflow:auto;padding:12px;background:var(--paper)}
+.flow-issue{border:1px solid var(--rule);background:#fff;border-radius:8px;padding:9px 10px;margin-bottom:8px;cursor:pointer}
+.flow-issue.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.flow-issue h4{margin:0 0 4px;font-size:13px}.flow-chip{display:inline-block;font-size:10px;padding:1px 6px;border-radius:99px;background:#eef2ee;color:#365c3e;margin-right:4px}
+.flow-chip.warn{background:#fff1e0;color:#b45309}.flow-chip.red{background:#fdecec;color:var(--red)}.flow-chip.blue{background:#eef2ff;color:#3b5bdb}
+.flow-meta{font-size:11px;color:var(--mute);line-height:1.6}
+.flow-summary{margin-top:12px;padding:10px;background:#fff;border:1px solid var(--rule);border-radius:8px;font-size:12px;line-height:1.8}
+.flow-tree-wrap{width:100%;height:100%;overflow:hidden;cursor:grab}.flow-tree-wrap:active{cursor:grabbing}
+.flow-legend{position:absolute;left:10px;bottom:10px;background:rgba(255,255,255,.92);border:1px solid var(--rule);border-radius:8px;padding:6px 10px;font-size:11px;color:var(--mute);display:flex;gap:12px}
+.flow-zoom{position:absolute;right:10px;top:10px;display:flex;gap:4px}
+.flow-label{font-size:11px;font-weight:600;fill:var(--ink)}
+.flow-subject{font-size:11px;fill:#555}
+.flow-pill{font-size:10px;font-weight:700}
+.flow-detail h3{margin:0 0 8px}.flow-detail h4{margin:14px 0 6px}
+.flow-pr-row{display:flex;justify-content:space-between;gap:8px;padding:7px 8px;border:1px solid var(--rule);border-radius:6px;margin-bottom:6px;cursor:pointer;background:#fff}
+.flow-pr-row:hover{background:var(--hover)}
+.flow-form{display:flex;flex-direction:column;gap:8px}.flow-form input,.flow-form textarea,.flow-form select{width:100%;padding:7px 9px;border:1px solid var(--rule);border-radius:6px;font:inherit;background:#fff}
+.flow-form textarea{min-height:70px;resize:vertical}
+.flow-modal{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:2100;display:flex;align-items:center;justify-content:center}
+.flow-modal-card{background:#fff;width:min(920px,94vw);max-height:90vh;overflow:auto;border-radius:12px;padding:18px}
+.flow-grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.flow-diff{font-family:var(--mono);font-size:12px;line-height:1.6;border:1px solid var(--rule);border-radius:8px;overflow:auto}
+.flow-diff .hunk{background:var(--side);padding:4px 8px;font-weight:600;border-top:1px solid var(--rule)}
+.flow-diff .file{padding:6px 8px;font-weight:700;background:#f3f3f3}
+.flow-line{white-space:pre;padding:0 8px}.flow-line.add{background:#e9f8ef}.flow-line.del{background:#fdeeee}
+.flow-sec{border:1px solid var(--rule);border-radius:8px;padding:10px;margin-bottom:8px;background:#fff}
+.flow-sec summary{cursor:pointer;font-weight:700}
+.flow-comment{border-left:3px solid var(--red);background:#fff7f7;padding:7px 9px;margin-bottom:6px;border-radius:4px;font-size:12px}
+.flow-comment.resolved{border-color:var(--green);background:#f0faf4;opacity:.75}
+.flow-banner-red{background:#fdecec;color:var(--red);border:1px solid #f3c4c4;padding:9px;border-radius:8px;margin:8px 0}
+.flow-banner-green{background:#e9f8ef;color:var(--green);padding:9px;border-radius:8px;margin:8px 0}
+.flow-uat-step{border:1px solid var(--rule);border-radius:8px;padding:10px;margin-bottom:8px;background:#fff}
+.flow-empty{padding:40px 24px;text-align:center;color:var(--mute);line-height:1.9}
+.flow-kbd{font-family:var(--mono);font-size:11px;color:var(--mute)}
+pre.flow-prompt{white-space:pre-wrap;background:var(--side);border:1px solid var(--rule);padding:10px;border-radius:8px;max-height:300px;overflow:auto;font-size:12px}

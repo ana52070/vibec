@@ -196,6 +196,30 @@ enum Cmd {
         #[command(subcommand)]
         action: Option<OwnerCmd>,
     },
+    /// V2 协作 loop：issue / 小 PR / UAT（状态在 .vibec/ 里，代码在 git 分支上）
+    Flow {
+        #[command(subcommand)]
+        action: FlowCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum FlowCmd {
+    /// 打印当前 loop 状态（issue / 小 PR / UAT / Git 树）
+    State {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 执行一个动作：动作 JSON 从 stdin 读（{"type":"create_issue",...}），打印动作后的新状态
+    Act {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 生成一轮提示词：stdin 读 {"issueIds":[],"commentPrIds":[],"extra":""}，打印 {"prompt":"..."}
+    Prompt {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -287,6 +311,27 @@ fn tag(s: Status) -> &'static str {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Flow { action } => match action {
+            FlowCmd::State { json: _ } => {
+                println!("{}", serde_json::to_string_pretty(&vibec_core::flow::state(&cli.dir)?)?);
+            }
+            FlowCmd::Act { json: _ } => {
+                let mut input = String::new();
+                std::io::stdin().read_to_string(&mut input)?;
+                let action: serde_json::Value = serde_json::from_str(input.trim_start_matches('\u{feff}')).context("动作 JSON 格式不对")?;
+                println!("{}", serde_json::to_string_pretty(&vibec_core::flow::act(&cli.dir, action)?)?);
+            }
+            FlowCmd::Prompt { json: _ } => {
+                let mut input = String::new();
+                std::io::stdin().read_to_string(&mut input)?;
+                let v: serde_json::Value = serde_json::from_str(input.trim_start_matches('\u{feff}')).context("提示词参数 JSON 格式不对")?;
+                let ids = |key: &str| v.get(key).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect()).unwrap_or_default();
+                let pr_ids = v.get("commentPrIds").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                let extra = v.get("extra").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let prompt = vibec_core::flow::build_prompt(&cli.dir, ids("issueIds"), pr_ids, extra)?;
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "prompt": prompt }))?);
+            }
+        },
         Cmd::Requests { json, all, done, note, merge, help: _ } => {
             let data = if merge {
                 let mut input = String::new();

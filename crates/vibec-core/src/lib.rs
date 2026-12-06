@@ -9,6 +9,7 @@ pub mod blocks;
 pub mod checks;
 pub mod cpp;
 pub mod git;
+pub mod flow;
 pub mod model;
 pub mod ownership;
 pub mod search;

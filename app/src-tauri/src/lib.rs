@@ -19,6 +19,29 @@ const LAUNCHER: &str = "launcher";
 static LAYOUT_WRITE: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
+async fn flow_state(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::flow::FlowState> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::flow::state(&root)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn flow_act(window: WebviewWindow, st: State<'_, AppState>, action: serde_json::Value) -> R<vibec_core::flow::FlowState> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::flow::act(&root, action)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn flow_prompt(window: WebviewWindow, st: State<'_, AppState>, input: serde_json::Value) -> R<serde_json::Value> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let issues = input.get("issueIds").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect()).unwrap_or_default();
+        let prs = input.get("commentPrIds").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let extra = input.get("extra").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        vibec_core::flow::build_prompt(&root, issues, prs, extra).map(|p| serde_json::json!({ "prompt": p }))
+    }).await.map_err(err)?
+}
+
+#[tauri::command]
 async fn read_requests(window: WebviewWindow, st: State<'_, AppState>) -> R<Vec<vibec_core::requests::Request>> {
     Ok(vibec_core::requests::load(&root_of(&st, &window)?).map_err(err)?.requests)
 }
@@ -588,6 +611,9 @@ pub fn run() {
             term::term_resize,
             term::term_kill,
             read_project_notes,
+            flow_state,
+            flow_act,
+            flow_prompt,
             read_requests,
             save_requests,
             write_project_notes,
