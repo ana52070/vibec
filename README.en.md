@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows-0078D4?style=flat-square" alt="Platform Windows" />
 </p>
 <p align="center"><a href="README.md">简体中文</a> · English</p>
-<p align="center"><strong>Understand AI-written C/C++: thread canvas ⇄ source code, with plain-language explanations that become stale when code changes.</strong></p>
+<p align="center"><strong>Understand, review and take responsibility for AI-written code: read it on a thread canvas, drive the next round with change requests.</strong></p>
 <p align="center">
   <a href="https://github.com/ana52070/vibec/releases/latest">Download</a> ·
   <a href="examples/stm32-freertos-demo">Example project</a>
@@ -23,7 +23,9 @@
   </picture>
 </p>
 
-vibec is a Windows desktop client for vibecoding. Let AI write code in a harness such as Claude Code or Codex, then open the same project in vibec: explore thread relationships, drill into function logic, and inspect or edit the source. Copy a prompt back to your harness when explanations need updating or questions need resolving. The canvas refreshes as files change.
+vibec is a Windows desktop client for vibecoding. When AI writes the code, you may not be able to explain it, read it, or vouch for it — vibec is built for that anxiety.
+
+Let AI write code in a harness such as Claude Code or Codex, then open the same project in vibec: explore thread relationships, drill into function logic, and inspect or edit the source. Sketch the next round directly on the canvas — modifications, new functions, questions — and collect them into a **change list** that you copy to your harness. After AI finishes, **review** the round function by function, while deterministic **checks** and an **ownership checklist** show what you can already vouch for and what still needs verification.
 
 <table>
   <tr>
@@ -32,7 +34,11 @@ vibec is a Windows desktop client for vibecoding. Let AI write code in a harness
   </tr>
   <tr>
     <td>⌨️ <strong>Read and edit in one workspace</strong><br />Tabbed editing, project-wide completion, definition navigation, GBK support and quick search.</td>
-    <td>🔍 <strong>Focus on your own changes</strong><br />Keep libraries indexed and application code on the canvas; review Git changes by function, then stage and commit.</td>
+    <td>🔍 <strong>Focus on your own changes</strong><br />Keep libraries indexed and application code on the canvas; see only what AI changed since your last review.</td>
+  </tr>
+  <tr>
+    <td>🔁 <strong>Requirements on the canvas</strong><br />Modify functions, add draft cards, draw links, rewrite specs or ask questions — one change list, one prompt.</td>
+    <td>🛡️ <strong>Facts vs. AI claims</strong><br />Parsed facts and AI interpretations are shown apart; deterministic checks, intent verification and ownership make “I can vouch for this” checkable.</td>
   </tr>
 </table>
 
@@ -73,18 +79,31 @@ vibec is a Windows desktop client for vibecoding. Let AI write code in a harness
   </tr>
 </table>
 
+### The loop and trust
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><h3>🔁 Change list: the canvas is the spec</h3><p>Right-click a card to modify it, add a called function, or ask a question; right-click empty space to add draft functions or threads (dashed purple cards); drag from one card to another for a new call or notification; rewrite a card's explanation as a spec.</p><p>The change list is the single prompt exit: answers, changes, explanation refreshes and notes are all selectable, with visual and raw previews. AI marks each item with <code>vibec requests --done</code>, and vibec verifies intent deterministically — is the new function really called, does the drawn link really exist.</p></td>
+    <td width="50%" valign="top"><h3>👀 Review only this round</h3><p>Changes are measured against a snapshot taken when you last clicked “Review complete” — independent of feature branches and without touching the index. Each changed function shows its explanation, AI-written <b>review points</b> (what changed, what to confirm, how to test) and a diff.</p><p>The commits panel draws a Git graph of all local branches; mouse side buttons / Alt+← → navigate back and forward.</p></td>
+  </tr>
+  <tr>
+    <td valign="top"><h3>🛡️ Facts vs. AI claims</h3><p>Calls, thread creation and global-variable access are parsed <b>facts</b>; explanations, steps, notes, review points and AI-registered data flows are <b>AI claims</b>, marked with a muted purple AI badge and dotted edges. The inspector separates “Code facts” from “AI interpretation”.</p><p>When a callee or shared variable changes, the caller's explanation becomes <b>possibly stale</b>; calls through function pointers, callbacks or dispatch tables are flagged as <b>indirect calls</b> that the graph cannot show.</p></td>
+    <td valign="top"><h3>✅ Deterministic checks and ownership</h3><p><code>vibec check</code> runs pluggable rule packs (currently FreeRTOS / embedded and generic concurrency): non-FromISR or blocking APIs in interrupts, unprotected variables shared between ISRs and tasks, and more — one click sends a fix request to the change list.</p><p>Mark each function as understood / reviewed / verified on hardware (with a verification record). Levels are bound to the function-body hash and expire when code changes; the Ownership panel shows coverage of thread and interrupt entry points.</p></td>
+  </tr>
+</table>
+
 Currently supports C/C++, including pthread, RTOS tasks, interrupt entry points and global-variable access. Call analysis is heuristic: member calls are connected when object types can be inferred, and virtual-call candidates use dashed edges. Inspect the source to resolve complex dynamic calls.
 
 ## Workflow
 
 ```mermaid
 flowchart LR
-    A[AI writes C/C++ in a harness] --> B[Open the same project in vibec]
-    B --> C[Read canvas, logic and source\nAnswer questions]
-    C --> D[Copy a prompt to AI]
-    D --> E[AI reads .vibec/SKILL.md]
-    E --> F[vibec stale / annotate\nanswers / scope]
-    F --> G[Files change, canvas refreshes]
+    A[AI writes code in a harness] --> B[Open the same project in vibec]
+    B --> C[Read canvas, logic and source\nReview this round · see checks]
+    C --> D[Sketch requirements on the canvas\nanswer · ask]
+    D --> E[Preview and copy the change list]
+    E --> F[AI reads .vibec/SKILL.md\nimplements · requests --done · check]
+    F --> G[Files change, canvas refreshes\nintent verified · staleness updated]
     G --> C
 ```
 
@@ -97,6 +116,8 @@ vibec writes or updates the project's `.vibec/SKILL.md` during initialization an
 | Structure | Functions, calls, thread creation, members and line numbers | Automatically parsed from source with tree-sitter | Recomputed when opening a project or when files change |
 | Semantics | Function summary / steps / note / choices, block labels and AI-inferred data flows | Written by AI via `vibec annotate` to `.vibec/annotations.json` | Function-body hashes ignore whitespace and comments; changed bodies mark explanations stale |
 | User | Card positions, notes, sticky notes, answers and review records | User actions, stored in `.vibec/layout.json` | Maintained by the user; CLI exposes notes and pending answers to AI |
+| Loop | Change requests (modify / new / link / spec / question) and notes | Canvas actions, stored in `.vibec/requests.json` and `.vibec/notes.md` | AI reads and completes them via `vibec requests`; vibec verifies by type |
+| Ownership | Per-function understood / reviewed / verified levels and records | User confirmation, stored in `.vibec/ownership.json` | Bound to function-body hashes and expire when code changes; read-only for AI |
 
 Structure is generated, semantics are refreshed as needed, and personal reading records persist. There is no second copy of the code to maintain by hand. Commit `.vibec/` to Git so explanations and reading records evolve with the source.
 
@@ -106,7 +127,7 @@ Structure is generated, semantics are refreshed as needed, and personal reading 
 2. Download or clone this repository, choose “Open project folder…” in the launcher, and open [examples/stm32-freertos-demo](examples/stm32-freertos-demo). Explore four tasks, a UART interrupt, explanations and answerable questions.
 3. For your own project, select directories to scan and confirm library badges during initialization. The launcher keeps recent projects; each project opens in its own window.
 4. Choose “vibec CLI → Add to PATH” in the launcher, then reopen your terminal or harness so AI can call `vibec`.
-5. Copy the AI prompt into Claude Code, Codex or another harness. Return to vibec after AI updates the explanations.
+5. Open “Change list” in the status bar, preview and copy the prompt into Claude Code, Codex or another harness. When AI is done, confirm each change in the Review panel, then sketch the next round on the canvas.
 
 ## Command line
 
@@ -134,6 +155,10 @@ Commands use the current directory by default; set a project with the global `-C
 | `vibec stage <relative-path>...` | Stage selected files. |
 | `vibec unstage <relative-path>...` | Unstage selected files. |
 | `vibec commit -m "message"` | Commit the staging area. |
+| `vibec review [--mark]` | List functions changed since the last review with AI review points; `--mark` sets a new baseline (a user action). |
+| `vibec requests [--json] [--all]` | Show the change list; `--done <id> --note "what was done"` completes an item. |
+| `vibec check [--json]` | Deterministic checks (rule packs: FreeRTOS / embedded, generic concurrency), grouped by severity. |
+| `vibec owner [--json]` | Show the ownership checklist and score; `owner set` is for users only — AI must not set levels. |
 
 ## Build from source
 
@@ -179,8 +204,8 @@ examples/
 
 ## Roadmap
 
+- Long-term goal: mainstream programming languages (parsers and check rule packs are pluggable per language / domain).
 - Planned: macOS / Linux desktop support.
-- Planned: more programming languages and thread models.
 - Planned: improved analysis of complex C++ calls and project navigation.
 
 ## License

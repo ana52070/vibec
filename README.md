@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/平台-Windows-0078D4?style=flat-square" alt="平台 Windows" />
 </p>
 <p align="center">简体中文 · <a href="README.en.md">English</a></p>
-<p align="center"><strong>读懂 AI 写的 C/C++ 代码：线程画布 ⇄ 源码，白话说明随代码自动过期。</strong></p>
+<p align="center"><strong>读懂、审阅、敢负责：AI 写的代码，用线程画布看懂，用变更单驱动下一轮。</strong></p>
 <p align="center">
   <a href="https://github.com/ana52070/vibec/releases/latest">下载</a> ·
   <a href="examples/stm32-freertos-demo">示例工程</a>
@@ -23,7 +23,9 @@
   </picture>
 </p>
 
-vibec 是给 vibecoding 用的 Windows 桌面客户端。你在 Claude Code、Codex 等 harness 里让 AI 写代码，再用 vibec 打开同一个工程：从线程关系读到函数逻辑，再回到源码核对和编辑。需要 AI 补说明或处理疑问时，复制提示词回到 harness，画布随文件变化自动刷新。
+vibec 是给 vibecoding 用的 Windows 桌面客户端。代码是 AI 写的，你可能解释不清、看不懂、不敢负责——vibec 就是为这种焦虑做的。
+
+你在 Claude Code、Codex 等 harness 里让 AI 写代码，再用 vibec 打开同一个工程：从线程关系读到函数逻辑，再回到源码核对和编辑；在画布上直接提出下一轮修改、新增或疑问，汇总成**变更单**复制给 harness；AI 改完后按函数**审阅**，确定性**检查**和**负责清单**告诉你哪些已经可以放心、哪些还需要你验证。
 
 <table>
   <tr>
@@ -31,8 +33,12 @@ vibec 是给 vibecoding 用的 Windows 桌面客户端。你在 Claude Code、Co
     <td width="50%">💬 <strong>说明有时效，问题有回路</strong><br />代码变化后说明标红；直接回答 AI 的提醒，下轮提示词自动带上答案。</td>
   </tr>
   <tr>
-    <td>⌨️ <strong>读写在同一个工作区</strong><br />标签页编辑器、全工程补全、跳转定义、GBK 编码与快速搜索。</td>
-    <td>🔍 <strong>聚焦自己的改动</strong><br />库代码保留索引，业务代码进入画布；按函数审阅 Git 改动，再暂存和提交。</td>
+    <td>⌨️ <strong>读写在同一个工作区</strong><br />标签页编辑器、全工程补全、跳转定义、GBK 编码、快速搜索与内置终端。</td>
+    <td>🔍 <strong>聚焦自己的改动</strong><br />库代码保留索引，业务代码进入画布；只看“上次审阅以来” AI 改了什么。</td>
+  </tr>
+  <tr>
+    <td>🔁 <strong>在画布上提需求</strong><br />改函数、加草稿卡片、拖线、改规格、提问，汇总成变更单，一个出口复制给 harness。</td>
+    <td>🛡️ <strong>分清事实与 AI 说法</strong><br />解析出的事实和 AI 的解读分开显示；确定性检查、意图核对和负责清单让“敢负责”可检查。</td>
   </tr>
 </table>
 
@@ -73,18 +79,31 @@ vibec 是给 vibecoding 用的 Windows 桌面客户端。你在 Claude Code、Co
   </tr>
 </table>
 
+### 循环与可信度
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><h3>🔁 变更单：画布即需求</h3><p>右键卡片「改这个函数」「在下面新增调用的函数」「提问」；右键空白新增函数 / 线程草稿（紫色虚线卡片）；从一张卡片拖线到另一张表示新的调用或通知；在详情里「改说明」把白话说明当规格改。</p><p>变更单面板是唯一的提示词出口：⚠ 回答、各类变更、补写说明、笔记都在这里逐项勾选，支持可视化 / 原文预览。AI 每完成一条执行 <code>vibec requests --done</code>，vibec 再按类型做<b>确定性意图核对</b>：新函数是否真的被调用、拖的线是否真的出现。</p></td>
+    <td width="50%" valign="top"><h3>👀 审阅：只看本轮改了什么</h3><p>以你上次点「审阅完成」时的快照为基准，不依赖 feat 分支、不动暂存区。每个改动的函数列出白话说明、AI 写的<b>审阅要点</b>（改了什么、要确认什么、怎么测）和新旧对比，逐个勾“已审”。</p><p>提交面板显示全部本地分支的 Git 树；鼠标侧键 / Alt+← → 在画布、逻辑和源码之间后退前进。</p></td>
+  </tr>
+  <tr>
+    <td valign="top"><h3>🛡️ 事实 vs AI 说法</h3><p>调用、开线程、读写全局变量是解析出的<b>事实</b>；白话说明、步骤、提醒、审阅要点、AI 登记的数据流是<b>AI 的说法</b>，统一带紫灰色 AI 标记，数据流画成点线。详情分为「代码事实」与「AI 的解读」两区。</p><p>被调用函数或共享变量变了，调用方说明标成<b>可能过期</b>；函数指针、回调、函数表这类无法静态确定目标的调用标成<b>间接调用</b>，提醒你图上没画出来。</p></td>
+    <td valign="top"><h3>✅ 确定性检查与负责清单</h3><p><code>vibec check</code> 用可插拔规则包做静态检查（当前：FreeRTOS / 嵌入式、通用并发）：中断里调用非 FromISR 接口或阻塞函数、中断与任务共写变量却没保护等，一键「让 AI 修复」进变更单。</p><p>每个函数可标「读懂 / 审过 / 实机验证（附验证记录）」，与函数体哈希绑定，代码一变自动失效；「负责」面板显示负责度和线程 / 中断入口的验证覆盖。</p></td>
+  </tr>
+</table>
+
 当前支持 C/C++，包含 pthread、RTOS 任务、中断入口和全局变量读写。调用关系采用启发式解析：能推断对象类型时连接成员调用，虚函数候选以虚线表示；复杂动态调用仍需结合源码判断。
 
 ## 工作流
 
 ```mermaid
 flowchart LR
-    A[在 harness 中让 AI 写 C/C++] --> B[vibec 打开同一工程]
-    B --> C[读画布、逻辑和源码\n回答提醒]
-    C --> D[复制提示词给 AI]
-    D --> E[AI 阅读 .vibec/SKILL.md]
-    E --> F[vibec stale / annotate\nanswers / scope]
-    F --> G[文件变化，画布自动刷新]
+    A[在 harness 中让 AI 写代码] --> B[vibec 打开同一工程]
+    B --> C[读画布、逻辑和源码\n审阅本轮改动 · 看检查结果]
+    C --> D[在画布上提需求\n回答提醒 · 提问]
+    D --> E[变更单预览并复制提示词]
+    E --> F[AI 读 .vibec/SKILL.md\n实现 · requests --done · check]
+    F --> G[文件变化，画布自动刷新\n意图核对 · 说明过期]
     G --> C
 ```
 
@@ -97,6 +116,8 @@ flowchart LR
 | 结构层 | 函数、调用、线程启动、成员变量、行号 | tree-sitter 自动解析源码 | 打开工程或文件变化时重算 |
 | 语义层 | 函数的 summary / steps / note / choices、逻辑块标签、AI 推断的数据流 | AI 用 `vibec annotate` 写入 `.vibec/annotations.json` | 以忽略空白和注释的函数体哈希判断过期，变化后标红 |
 | 用户层 | 卡片位置、备注、便签、问题回答、审阅记录 | 用户操作，保存在 `.vibec/layout.json` | 用户维护，AI 通过 CLI 读取备注和待处理回答 |
+| 循环层 | 变更单（修改 / 新增 / 关系 / 规格 / 提问）、笔记 | 画布操作，保存在 `.vibec/requests.json`、`.vibec/notes.md` | AI 用 `vibec requests` 读取并标记完成，vibec 按类型核对 |
+| 负责层 | 每个函数的读懂 / 审过 / 实机验证与验证记录 | 用户确认，保存在 `.vibec/ownership.json` | 与函数体哈希绑定，代码变化后自动失效；AI 只读 |
 
 结构自动生成，语义按需更新，自己的阅读记录保留下来，不用人工维护两份代码。建议将 `.vibec/` 提交进 Git，让说明和阅读记录随代码一起演进。
 
@@ -106,7 +127,7 @@ flowchart LR
 2. 下载本仓库源码或克隆仓库，在启动器选择“打开工程文件夹…”，打开 [examples/stm32-freertos-demo](examples/stm32-freertos-demo)。可以看到四个任务、串口中断、白话说明和可回答的问题。
 3. 打开自己的工程时，勾选需要扫描的目录并确认库代码标记，完成初始化。启动器保留最近工程；每个工程在独立窗口打开。
 4. 在启动器点击“vibec 命令行 → 加入 PATH”，重新打开终端或 harness，让 AI 能调用 `vibec`。
-5. 点击“复制给 AI 的提示词”，交给 Claude Code、Codex 等 harness。AI 更新说明后回到 vibec 继续阅读。
+5. 点状态栏「变更单」，预览并复制提示词，交给 Claude Code、Codex 等 harness。AI 改完后在「审阅」面板逐个确认，再在画布上提下一轮需求。
 
 ## 命令行
 
@@ -134,6 +155,10 @@ flowchart LR
 | `vibec stage <相对路径>...` | 暂存指定文件。 |
 | `vibec unstage <相对路径>...` | 取消指定文件的暂存。 |
 | `vibec commit -m "提交说明"` | 提交暂存区。 |
+| `vibec review [--mark]` | 列出上次审阅以来改动的函数及 AI 审阅要点；`--mark` 设为新的审阅基准（由用户操作）。 |
+| `vibec requests [--json] [--all]` | 查看变更单；`--done <id> --note "做了什么"` 标记完成。 |
+| `vibec check [--json]` | 确定性检查（规则包：FreeRTOS / 嵌入式、通用并发），按严重度输出。 |
+| `vibec owner [--json]` | 查看函数负责清单与负责度；`owner set` 仅供用户使用，AI 不得设置。 |
 
 ## 从源码构建
 
@@ -179,8 +204,8 @@ examples/
 
 ## 路线图
 
+- 长期目标：支持主流编程语言（解析、检查规则包均按语言 / 领域可插拔）。
 - 计划中：macOS / Linux 桌面支持。
-- 计划中：更多编程语言与线程模型。
 - 计划中：完善复杂 C++ 调用关系和工程导航。
 
 ## 许可证
