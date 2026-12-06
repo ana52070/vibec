@@ -371,11 +371,16 @@
 
 /* ---------- 共用右键菜单 cm- ---------- */
 .ctxm { position: fixed; z-index: 1000; min-width: 190px; padding: 4px; background: var(--paper); border: 1px solid var(--rule); border-radius: 7px; box-shadow: 0 8px 28px rgba(0,0,0,.14); font-size: 12.5px; }
-.ctxm-item { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 18px; padding: 5px 10px; border: 0; border-radius: 4px; background: none; color: var(--ink); text-align: left; cursor: default; font: inherit; }
+.ctxm-item { display: flex; width: 100%; align-items: center; gap: 10px; padding: 6px 10px; border: 0; border-radius: 4px; background: none; color: var(--ink); text-align: left; cursor: default; font: inherit; }
 .ctxm-item:hover:not(:disabled) { background: var(--hover); }
 .ctxm-item:disabled { color: var(--mute); opacity: .55; }
 .ctxm-item kbd { font: 11px var(--mono); color: var(--mute); background: none; border: 0; }
 .ctxm-danger { color: var(--red); }
+.ctxm-ic { width: 16px; height: 16px; flex: none; display: inline-flex; color: var(--ink); opacity: .8; }
+.ctxm-danger .ctxm-ic { color: var(--red); }
+.ctxm-l { flex: 1; }
+.ctxm-item kbd { margin-left: 18px; }
+.ctxm-sub { color: var(--mute); }
 .ctxm-sep { height: 1px; margin: 4px 6px; background: var(--rule); }
 
 /* enc-：源码编码状态 */

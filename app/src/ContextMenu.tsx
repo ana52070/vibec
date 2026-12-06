@@ -1,9 +1,9 @@
 // 共用右键菜单（仿 VS Code）：资源管理器、标签页、画布卡片都用它
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export type MenuItem =
-  | { label: string; onClick: () => void; hint?: string; disabled?: boolean; danger?: boolean }
+  | { label: string; onClick: () => void; hint?: string; disabled?: boolean; danger?: boolean; /** 左侧图标，用 menuIcons.tsx 的 MI.xxx */ icon?: ReactNode; /** 有子菜单时显示 › */ submenu?: boolean }
   | "-";
 
 export interface MenuState {
@@ -50,8 +50,10 @@ export default function ContextMenu({ x, y, items, onClose }: MenuState & { onCl
             disabled={it.disabled}
             onClick={() => { onClose(); it.onClick(); }}
           >
-            <span>{it.label}</span>
+            <span className="ctxm-ic">{it.icon}</span>
+            <span className="ctxm-l">{it.label}</span>
             {it.hint && <kbd>{it.hint}</kbd>}
+            {it.submenu && <span className="ctxm-sub">›</span>}
           </button>
         ),
       )}
