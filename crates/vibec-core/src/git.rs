@@ -222,6 +222,9 @@ pub struct Commit {
     pub subject: String,
     pub author: String,
     pub time: i64,
+    pub parents: Vec<String>,
+    /// 本地分支名、HEAD 和带「tag: 」前缀的标签名。
+    pub refs: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Default)]
@@ -233,7 +236,7 @@ pub struct GitInfo {
     pub base: Option<String>,
     /// 未提交的文件数
     pub dirty: usize,
-    /// 正在查看的分支（log_ref）的提交，最新在前
+    /// 正在查看的历史，默认全部本地分支和 HEAD，按拓扑顺序由新到旧。
     pub commits: Vec<Commit>,
     /// 本地分支
     pub branches: Vec<String>,
@@ -243,7 +246,7 @@ pub struct GitInfo {
     pub ahead: usize,
 }
 
-/// log_ref：查看哪个分支的提交（默认 HEAD，只看不 checkout）；author：只看这个作者
+/// log_ref：查看哪个分支的提交（默认全部本地分支及 HEAD）；author：只看这个作者。
 pub fn info(root: &Path, log_ref: Option<&str>, author: Option<&str>) -> GitInfo {
     if git(root, &["rev-parse", "--is-inside-work-tree"]).is_err() {
         return GitInfo::default();
@@ -256,19 +259,35 @@ pub fn info(root: &Path, log_ref: Option<&str>, author: Option<&str>) -> GitInfo
         .filter(|_| !matches!(branch.as_deref(), Some("main" | "master")))
         .filter(|_| git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok());
     let dirty = status(root).map(|s| s.staged.iter().chain(&s.unstaged).map(|f| &f.path).collect::<std::collections::HashSet<_>>().len()).unwrap_or(0);
-    let rf = log_ref.filter(|r| !r.is_empty()).unwrap_or("HEAD").to_string();
+    let mut refs: HashMap<String, Vec<String>> = HashMap::new();
+    // 独立读取引用，避免用逗号分隔 decoration 时误拆合法分支名；带注释标签取剥离后的对象。
+    for line in git_s(root, &["for-each-ref", "--format=%(objectname)%00%(*objectname)%00%(refname)", "refs/heads", "refs/tags"]).unwrap_or_default().lines() {
+        let fields: Vec<_> = line.split('\0').collect();
+        if fields.len() != 3 { continue; }
+        let sha = if fields[1].is_empty() { fields[0] } else { fields[1] };
+        let name = if let Some(name) = fields[2].strip_prefix("refs/heads/") { name.to_string() }
+            else if let Some(name) = fields[2].strip_prefix("refs/tags/") { format!("tag: {name}") }
+            else { continue; };
+        refs.entry(sha.to_string()).or_default().push(name);
+    }
+    let head = git_s(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok();
+    if let Some(sha) = &head { refs.entry(sha.clone()).or_default().insert(0, "HEAD".into()); }
     let au = author.filter(|a| !a.is_empty()).map(|a| format!("--author={a}"));
-    let mut args = vec!["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct", "-n", "100", rf.as_str()];
+    let mut args = vec!["log", "--topo-order", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct%x1f%P", "-n", "300"];
+    if let Some(rf) = log_ref.filter(|r| !r.is_empty()) { args.push(rf); }
+    else {
+        args.push("--branches");
+        if head.is_some() { args.push("HEAD"); }
+    }
     if let Some(a) = &au {
         args.push(a);
     }
     args.push("--");
-    let commits = git_s(root, &args)
-        .unwrap_or_default()
+    let commits = String::from_utf8_lossy(&git(root, &args).unwrap_or_default())
         .lines()
         .filter_map(|l| {
             let p: Vec<&str> = l.split('\x1f').collect();
-            (p.len() == 5).then(|| Commit { sha: p[0].into(), short: p[1].into(), subject: p[2].into(), author: p[3].into(), time: p[4].parse().unwrap_or(0) })
+            (p.len() == 6).then(|| Commit { sha: p[0].into(), short: p[1].into(), subject: p[2].into(), author: p[3].into(), time: p[4].parse().unwrap_or(0), parents: p[5].split_whitespace().map(String::from).collect(), refs: refs.remove(p[0]).unwrap_or_default() })
         })
         .collect();
     let branches = git_s(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads"]).unwrap_or_default().lines().map(String::from).collect();
@@ -496,6 +515,47 @@ pub fn changes(root: &Path, cfg: &Config, target: &str) -> Result<Changes> {
 #[cfg(test)]
 mod editor_tests {
     use super::*;
+    #[test]
+    fn 全部分支日志包含合并未合并分支和游离头() {
+        let root = std::env::temp_dir().join(format!("vibec-graph-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-b", "master"]).unwrap();
+        git(&root, &["config", "user.name", "图测试"]).unwrap();
+        git(&root, &["config", "user.email", "graph@example.com"]).unwrap();
+        let commit = |message: &str| {
+            git(&root, &["commit", "--allow-empty", "-m", message]).unwrap();
+            git_s(&root, &["rev-parse", "HEAD"]).unwrap()
+        };
+        assert!(info(&root, None, None).commits.is_empty());
+        let base = commit("起点");
+        git(&root, &["checkout", "-b", "feat/merged"]).unwrap();
+        let feature = commit("功能");
+        git(&root, &["checkout", "master"]).unwrap();
+        commit("主线");
+        git(&root, &["merge", "--no-ff", "feat/merged", "-m", "合并"]).unwrap();
+        let merge = git_s(&root, &["rev-parse", "HEAD"]).unwrap();
+        git(&root, &["tag", "-a", "release/一", "-m", "版本"]).unwrap();
+        git(&root, &["checkout", "-b", "feat/pending", &base]).unwrap();
+        let pending = commit("未合并");
+        git(&root, &["checkout", "master"]).unwrap();
+        let all = info(&root, None, None);
+        assert!(all.commits.iter().any(|c| c.sha == pending), "默认日志遗漏未合并分支");
+        let m = all.commits.iter().find(|c| c.sha == merge).unwrap();
+        let json = serde_json::to_value(m).unwrap();
+        assert_eq!(json["parents"].as_array().unwrap().len(), 2);
+        assert!(json["refs"].as_array().unwrap().contains(&serde_json::json!("tag: release/一")));
+        assert!(json["refs"].as_array().unwrap().contains(&serde_json::json!("HEAD")));
+        assert!(json["refs"].as_array().unwrap().contains(&serde_json::json!("master")));
+        assert!(all.commits.iter().position(|c| c.sha == merge).unwrap() < all.commits.iter().position(|c| c.sha == feature).unwrap());
+        assert!(!info(&root, Some("master"), None).commits.iter().any(|c| c.sha == pending));
+        assert!(info(&root, None, Some("不存在的作者")).commits.is_empty());
+        git(&root, &["checkout", "--detach", &base]).unwrap();
+        let detached = commit("游离提交");
+        let all = info(&root, None, None);
+        assert!(all.commits.iter().any(|c| c.sha == pending));
+        assert!(all.commits.iter().any(|c| c.sha == detached));
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn 文件行改动区分替换新增删除及未跟踪() {
         let root = std::env::temp_dir().join(format!("vibec-lines-{}", std::process::id()));

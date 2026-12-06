@@ -128,6 +128,8 @@ export interface Commit {
   subject: string;
   author: string;
   time: number;
+  parents: string[];
+  refs: string[];
 }
 export interface ReviewInfo { sha: string | null; time: number | null }
 export interface GitInfo {

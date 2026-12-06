@@ -1,7 +1,22 @@
 // 右栏 Git：提交列表（像 codeg：分支 / 作者筛选，悬停预览、单击锁定、› 展开改动的函数）和未提交改动
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { api, reviewToken, type ChangedFn, type Changes, type FileStatus, type GitInfo, type GitStatus } from "./api";
 import { Icon } from "./TitleBar";
+import { layoutGitGraph, type GraphRow } from "./GitGraph";
+
+const GRAPH_COLORS = ["#b85b45", "#517fa8", "#588c72", "#9270a3", "#b28b45", "#4c9299", "#a76c86"];
+const graphX = (lane: number) => 12 + lane * 14;
+const graphColor = (color: number) => GRAPH_COLORS[color % GRAPH_COLORS.length];
+
+function CommitGraph({ row, width, head }: { row: GraphRow; width: number; head: boolean }) {
+  return <svg className="cm-graph" width={width} height={52} aria-hidden="true">
+    {row.segments.map((s, i) => <path key={i} d={s.half === "top"
+      ? `M ${graphX(s.from)} 0 L ${graphX(s.to)} 26`
+      : `M ${graphX(s.from)} 26 L ${graphX(s.to)} 52`}
+      fill="none" stroke={graphColor(s.color)} strokeWidth={1.6} />)}
+    <circle cx={graphX(row.lane)} cy={26} r={head ? 4.6 : 3.5} fill={head ? "var(--paper)" : graphColor(row.color)} stroke={graphColor(row.color)} strokeWidth={head ? 2.5 : 1.5} />
+  </svg>;
+}
 
 function ago(sec: number) {
   const d = Date.now() / 1000 - sec;
@@ -73,6 +88,8 @@ interface CommitsProps extends ReviewProps {
 export function CommitsPanel(p: CommitsProps) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const { info } = p;
+  const graph = useMemo(() => layoutGitGraph(info?.commits ?? []), [info?.commits]);
+  const graphWidth = graph.width * 14 + 10;
   if (!info) return <div className="gp-empty">读取 git 信息…</div>;
   if (!info.isRepo)
     return (
@@ -91,28 +108,34 @@ export function CommitsPanel(p: CommitsProps) {
       return n;
     });
   };
-  const viewing = p.logRef || info.branch || "HEAD";
-  const row = (t: string, title: string, meta: React.ReactNode, short?: string, pseudo?: boolean) => (
-    <div key={t}>
+  const viewing = p.logRef;
+  const row = (t: string, title: string, meta: React.ReactNode, short?: string, pseudo?: boolean, layout?: GraphRow, refs: string[] = []) => (
+    <div key={t} className={layout ? "cm-tree-row" : undefined}>
       <div
         className={`cm ${p.locked === t ? "on" : ""} ${pseudo ? "pseudo" : ""}`}
+        style={layout ? { paddingLeft: graphWidth + 6 } : undefined}
         onMouseEnter={() => (p.onLoad(t), p.onHover(t))}
         onMouseLeave={() => p.onHover(null)}
         onClick={() => p.onLock(p.locked === t ? null : t)}
       >
-        <span className="cm-ic">{pseudo ? "Σ" : <i />}</span>
+        {layout ? <CommitGraph row={layout} width={graphWidth} head={refs.includes("HEAD")} /> : <span className="cm-ic">Σ</span>}
         <div className="cm-m">
-          <div className="cm-s">{title}</div>
+          <div className="cm-s" title={title}>{refs.map(ref => <span key={ref} title={ref} className={`cm-ref ${ref.startsWith("tag: ") ? "tag" : ""} ${refs.includes("HEAD") && (ref === "HEAD" || ref === info.branch) ? "head" : ""}`}>{ref.startsWith("tag: ") ? ref.slice(5) : ref}</span>)}{title}</div>
           <div className="cm-meta">
             {meta}
             {short && <span className="cm-sha">#{short}</span>}
           </div>
         </div>
-        <button className={`cm-x ${open.has(t) ? "open" : ""}`} title="展开改动的函数" onClick={(e) => (e.stopPropagation(), toggle(t))}>
+        <button className={`cm-x ${open.has(t) ? "open" : ""}`} title="展开改动的函数" aria-expanded={open.has(t)} onClick={(e) => (e.stopPropagation(), toggle(t))}>
           ›
         </button>
       </div>
-      {open.has(t) && <FnList changes={p.cache[t]} {...p} />}
+      {open.has(t) && <div className={layout ? "cm-expanded" : undefined} style={layout ? { paddingLeft: graphWidth + 6 } : undefined}>
+        {layout && <svg className="cm-graph-continuation" width={graphWidth} height="100%" viewBox={`0 0 ${graphWidth} 1`} preserveAspectRatio="none" aria-hidden="true">
+          {layout.bottom.map(l => <line key={l.lane} x1={graphX(l.lane)} x2={graphX(l.lane)} y1={0} y2={1} stroke={graphColor(l.color)} strokeWidth={1.6} vectorEffect="non-scaling-stroke" />)}
+        </svg>}
+        <FnList changes={p.cache[t]} {...p} />
+      </div>}
     </div>
   );
   return (
@@ -120,7 +143,9 @@ export function CommitsPanel(p: CommitsProps) {
       <div className="gf">
         <label className="gf-b" title="查看哪个分支的提交（只是查看，不会切换分支）">
           {Icon.branch}
-          <select value={viewing} onChange={(e) => p.onFilter(e.target.value === info.branch ? "" : e.target.value, p.author)}>
+          <select aria-label="提交分支" value={viewing} onChange={(e) => p.onFilter(e.target.value, p.author)}>
+            <option value="">全部分支</option>
+            {!info.branch && <option value="HEAD">HEAD（游离）</option>}
             {info.branches.map((b) => (
               <option key={b} value={b}>
                 {b === info.branch ? `HEAD ${b}` : b}
@@ -129,7 +154,7 @@ export function CommitsPanel(p: CommitsProps) {
           </select>
         </label>
         <label className="gf-a">
-          <select value={p.author} onChange={(e) => p.onFilter(p.logRef, e.target.value)}>
+          <select aria-label="提交作者" value={p.author} onChange={(e) => p.onFilter(p.logRef, e.target.value)}>
             <option value="">全部作者</option>
             {info.authors.map((a) => (
               <option key={a} value={a}>
@@ -144,8 +169,8 @@ export function CommitsPanel(p: CommitsProps) {
       </div>
       <div className="gp-hint">悬停预览 · 单击在画布上锁定高亮 · › 展开改动的函数</div>
       {!info.base && <div className="gc-note">{info.commits.length ? "当前无可比较的主线，本分支全部改动不可用" : "尚无提交，首次提交后可按提交审阅"}</div>}
-      {!p.logRef && info.base && info.ahead > 0 && row("branch", `本分支全部改动（相对 ${info.base}）`, <>{info.ahead} 个提交 + 未提交</>, undefined, true)}
-      {info.commits.map((c) =>
+      {(!p.logRef || p.logRef === info.branch || p.logRef === "HEAD") && info.base && info.ahead > 0 && row("branch", `本分支全部改动（相对 ${info.base}）`, <>{info.ahead} 个提交 + 未提交</>, undefined, true)}
+      {info.commits.map((c, i) =>
         row(
           c.sha,
           c.subject,
@@ -153,6 +178,9 @@ export function CommitsPanel(p: CommitsProps) {
             {c.author} · {ago(c.time)}
           </>,
           c.short,
+          false,
+          graph.rows[i],
+          c.refs,
         ),
       )}
       {info.commits.length === 0 && <div className="gp-empty">没有提交</div>}
