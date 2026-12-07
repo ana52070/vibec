@@ -10,6 +10,7 @@ import { findingCounts, findingsForFunction, findingsForVar } from "./findingsMo
 import TerminalPanel from "./Terminal";
 import NotesPanel, { useProjectNotes } from "./NotesPanel";
 import EditorWorkspace from "./EditorWorkspace";
+import LoopHome from "./loop/LoopHome";
 import EditorStatusBar from "./EditorStatusBar";
 import { useEditorGroups } from "./useEditorGroups";
 import { NavHistory, type Location as NavLocation } from "./navHistory";
@@ -78,7 +79,12 @@ export default function App() {
   const checkCounts = useMemo(() => findingCounts(project?.findings), [project?.findings]);
   const editorGroups = useEditorGroups();
   const { openFile } = editorGroups;
-  const activeTab = editorGroups.currentTab?.rel ?? "canvas";
+  useEffect(() => {
+    const openLoop = () => editorGroups.dispatch({ type: "activate", group: 0, id: "loop" });
+    window.addEventListener("vibec:new-issue", openLoop);
+    return () => window.removeEventListener("vibec:new-issue", openLoop);
+  }, [editorGroups.dispatch]);
+  const activeTab = editorGroups.currentTab?.rel ?? editorGroups.state.active[editorGroups.state.current] ?? "loop";
   const setActiveTab = (_key: string) => editorGroups.showCanvas();
   const [reveal, setReveal] = useState<{ rel: string; key: number }>();
   const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); };
@@ -143,7 +149,7 @@ export default function App() {
   };
 
   // 面板
-  const [leftOpen, setLeftOpen] = useState(() => window.innerWidth > 1100);
+  const [leftOpen, setLeftOpen] = useState(false);
   const [rail, setRail] = useState<Rail>("info");
   const [rightOpen, setRightOpen] = useState(false);
   const [infoTab, setInfoTab] = useState<"info" | "diff">("info");
@@ -238,6 +244,7 @@ export default function App() {
         // 深链接：#fn=<函数 ID 或限定名> 直接打开函数逻辑
         const want = decodeURIComponent(location.hash.match(/^#fn=(.+)$/)?.[1] ?? "");
         const hit = want ? p.functions.find((f) => f.id === want || f.qual === want) : undefined;
+        if (hit) editorGroups.showCanvas();
         setMode(hit ? { mode: "blocks", id: hit.id } : { mode: "zones" });
         setSelected(hit?.id ?? null);
         navigation.current = new NavHistory(hit ? { kind: "blocks", id: hit.id } : { kind: "canvas", selected: null });
@@ -544,7 +551,7 @@ export default function App() {
           <button className="crumb-p et-project-menu" title={`${project?.root ?? 'vibec'} · 点击切换工程`} aria-haspopup="menu" aria-expanded={!!projectMenu} onClick={e => void openProjectMenu(e.currentTarget)}>
             {name ?? "vibec"}
           </button>
-          {project && activeTab !== "canvas" && <span className="crumb on et-crumb-file" title={activeTab}>{activeTab}</span>}
+          {project && activeTab !== "canvas" && <span className="crumb on et-crumb-file" title={activeTab}>{activeTab === "loop" ? "循环" : activeTab}</span>}
           {project && activeTab === "canvas" && (
             <>
               <span className="sep">›</span>
@@ -602,7 +609,7 @@ export default function App() {
                 project={{ ...project, functions: project.functions.filter(f => !isExcluded(f.file, settings['files.exclude'])) }}
                 version={version}
                 reveal={reveal}
-                currentFile={activeTab !== "canvas" ? activeTab : sel?.file ?? cur?.file ?? null}
+                currentFile={activeTab !== "canvas" && activeTab !== "loop" ? activeTab : sel?.file ?? cur?.file ?? null}
                 selectedFn={selected}
                 onOpenFile={openFile}
                 onLocate={locate}
@@ -620,7 +627,7 @@ export default function App() {
           </section>
           <Resizer {...resize.props("left")} />
           <section className="center">
-            <EditorWorkspace groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
+            <EditorWorkspace loop={<LoopHome key={project.root} project={project} onLocateFunction={locate} onOpenFile={openFile} />} groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
               editorProps={{ project, ix, version, onCursor: (rel, line) => {
                 if (editorGroups.currentTab?.rel === rel) recordLocation({ kind: "editor", rel, line });
               }, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote }}

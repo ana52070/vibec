@@ -11,7 +11,7 @@ export type GroupsAction =
   | { type: "move"; id: string; group: GroupId; index: number }
   /** 资源管理器改名：from 是文件或文件夹，前缀匹配的标签都换成新路径 */
   | { type: "rename"; from: string; to: string };
-export const initialGroups = (): GroupsState => ({ tabs: [], active: ["canvas", null], current: 0 });
+export const initialGroups = (): GroupsState => ({ tabs: [], active: ["loop", null], current: 0 });
 
 export function closeCandidates(s: GroupsState, group: GroupId, id: string, kind: CloseKind): string[] {
   const tabs = s.tabs.filter(t => t.group === group);
@@ -21,8 +21,8 @@ export function closeCandidates(s: GroupsState, group: GroupId, id: string, kind
 function reconcile(s: GroupsState): GroupsState {
   const active: GroupsState["active"] = [...s.active];
   for (const g of [0, 1] as const) {
-    if (!(g === 0 && active[g] === "canvas") && !s.tabs.some(t => t.group === g && t.id === active[g])) {
-      if (g === 0) active[0] = s.tabs.filter(t => t.group === 0).at(-1)?.id ?? "canvas";
+    if (!(g === 0 && (active[g] === "canvas" || active[g] === "loop")) && !s.tabs.some(t => t.group === g && t.id === active[g])) {
+      if (g === 0) active[0] = s.tabs.filter(t => t.group === 0).at(-1)?.id ?? "loop";
       else active[1] = s.tabs.filter(t => t.group === 1).at(-1)?.id ?? null;
     }
   }

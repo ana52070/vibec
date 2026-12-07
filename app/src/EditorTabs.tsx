@@ -66,6 +66,7 @@ export default function EditorTabs({ tabs, group, active, current, canvasLabel, 
     if (destination) onMove(d.id, destination.group, destination.index);
   };
   return <><div className={`ed-tabs et-tabs ${current ? "et-current" : ""}`} role="tablist" data-group={group} aria-label={group === 0 ? "第一编辑组" : "第二编辑组"}>
+    {group === 0 && <div role="tab" tabIndex={0} aria-selected={active === "loop"} className={`ed-tab et-loop ${active === "loop" ? "ed-active" : ""}`} onClick={() => onActivate("loop")} onContextMenu={e => { e.preventDefault(); onMenu("loop", e.clientX, e.clientY); }} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onActivate("loop"); } }}>循环</div>}
     {group === 0 && <div role="tab" tabIndex={0} aria-selected={active === "canvas"} className={`ed-tab et-canvas ${active === "canvas" ? "ed-active" : ""}`}
       onClick={() => onActivate("canvas")} onContextMenu={e => { e.preventDefault(); onMenu("canvas", e.clientX, e.clientY); }}
       onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onActivate("canvas"); } }}>{canvasLabel}</div>}
