@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { LoopIssue, LoopState, ProjectView, SmallPr } from '../api';
 import { useLoop } from './useLoop';
 import type { LoopRoute } from './route';
-import type { TreeSelection } from './treeLayout';
+import type { TreeSelection } from './treeModel';
 import { AiSaying, BranchTag, Empty, issueStatus, prStatus, StatusPill } from './ui';
 import GitTree from './GitTree';
 import NewIssue from './NewIssue';
