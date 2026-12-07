@@ -913,6 +913,12 @@ fn build_state(root: &Path) -> Result<FlowState> {
                 "open".into()
             };
         }
+        // 同步主干 / 写教程只在“小 PR 全部合完、准备最终 PR”这一步才有意义；
+        // 其余阶段置否，避免界面和提示词把还在开发中的 issue 误标成“待同步主干”
+        if issue.status != "awaiting_sync" && issue.status != "awaiting_uat" {
+            issue.needs_sync = false;
+            issue.needs_tutorial = false;
+        }
         if uat_path(root, issue.id).exists() {
             let data = load_uat(root, issue.id)?;
             let report_head = if issue.status == "closed" {
@@ -1637,7 +1643,7 @@ pub fn build_prompt(
         &issues,
         &comments,
         &extra,
-        &root.canonicalize()?.display().to_string(),
+        &crate::dunce(root.canonicalize()?).display().to_string(),
         &data_dir(root)?.display().to_string(),
     ))
 }
@@ -1696,7 +1702,9 @@ pub fn render_prompt(
             ));
         }
     }
-    out.push_str("\n## 用户积累的验收步骤（写教程时参考）\n");
+    if !st.user_steps.is_empty() {
+        out.push_str("\n## 用户积累的验收步骤（写教程时参考）\n");
+    }
     for s in &st.user_steps {
         out.push_str(&format!(
             "- 做：{}；应看到：{}；失败：{}\n",

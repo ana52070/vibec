@@ -502,7 +502,7 @@ impl Project {
 }
 
 /// Windows 上 canonicalize 会带 `\\?\` 前缀，去掉
-fn dunce(p: PathBuf) -> PathBuf {
+pub(crate) fn dunce(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\") {
         if !rest.starts_with("UNC") {

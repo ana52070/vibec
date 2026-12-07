@@ -20,7 +20,7 @@ export function layoutTree(state: LoopState): TreeLayout {
   }
   const main = new Set<string>(); let cursor = state.mainHead ?? state.graph.branches.find(b => b.kind === 'main')?.head;
   while (cursor && !main.has(cursor)) { main.add(cursor); cursor = bySha.get(cursor)?.parents[0]; }
-  const mainY = 112, nodes: TreeNode[] = [], branches: TreeBranch[] = [], pending: TreeLayout['pending'] = [];
+  const LANE = 44, mainY = 112, nodes: TreeNode[] = [], branches: TreeBranch[] = [], pending: TreeLayout['pending'] = [];
   const node = (sha: string, x: number, y: number, kind: TreeNode['kind'], extra: Partial<TreeNode> = {}) => {
     const c = bySha.get(sha); nodes.push({ id: `${kind}:${extra.prId ?? `${extra.issueId ?? 'main'}:${sha}`}`, x, y, kind, sha, subject: c?.subject ?? '', time: c?.time ?? 0, ...extra });
   };
@@ -35,9 +35,9 @@ export function layoutTree(state: LoopState): TreeLayout {
     const endX = closed ? Math.max(startX + 128, xs.get(issue.mergedSha!) ?? startX + 192) : Math.max(startX + 224, xs.get(branchHead ?? '') ?? 0, ...prs.map(p => xs.get(p.mergedSha ?? '') ?? 0)) + prs.filter(p => p.status !== 'merged').length * 36;
     let lane = ends.findIndex(end => end + 24 < startX); if (lane < 0) lane = ends.length;
     ends[lane] = closed || issue.status === 'cancelled' ? endX : Infinity;
-    const y = mainY + (lane + 1) * 32, bend = Math.min(48, (endX - startX) / 3);
+    const y = mainY + (lane + 1) * LANE, bend = Math.min(48, (endX - startX) / 3);
     const path = `M ${startX} ${mainY} C ${startX + bend} ${mainY} ${startX} ${y} ${startX + bend} ${y} L ${endX - (closed ? bend : 0)} ${y}` + (closed ? ` C ${endX} ${y} ${endX - bend} ${mainY} ${endX} ${mainY}` : '');
-    branches.push({ issueId: issue.id, lane, y, startX, endX, path, closed, cancelled: issue.status === 'cancelled', label: { x: startX + bend, y: y - 10, text: `#${issue.id} ${issue.title}` } });
+    branches.push({ issueId: issue.id, lane, y, startX, endX, path, closed, cancelled: issue.status === 'cancelled', label: { x: startX + bend + 8, y: y - 9, text: `#${issue.id} ${issue.title}` } });
     const owned = new Set<string>();
     const walk = (sha: string) => { if (owned.has(sha) || main.has(sha) || sha === issue.forkCommit) return; owned.add(sha); bySha.get(sha)?.parents.forEach(walk); };
     if (branchHead) walk(branchHead);
@@ -57,5 +57,5 @@ export function layoutTree(state: LoopState): TreeLayout {
     if (closed) node(issue.mergedSha!, endX, mainY, 'final', { issueId: issue.id, uat: state.uats.some(u => u.issueId === issue.id && u.valid && u.report?.verdict === 'pass') });
   }
   const width = Math.max(480, ...nodes.map(n => n.x + 64), ...branches.map(b => b.endX + 80));
-  return { width, height: Math.max(280, mainY + (ends.length + 2) * 32), mainY, mainPath: `M 32 ${mainY} H ${width - 32}`, nodes, branches, pending };
+  return { width, height: Math.max(280, mainY + (ends.length + 2) * LANE), mainY, mainPath: `M 32 ${mainY} H ${width - 32}`, nodes, branches, pending };
 }

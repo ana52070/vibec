@@ -44,7 +44,7 @@ export function useLoop(): { state: LoopState | null; error: string | null; refr
   useEffect(() => {
     mounted.current = true; void refresh();
     const visibleRefresh = () => { if (document.visibilityState === 'visible') void refresh(); };
-    const timer = window.setInterval(visibleRefresh, 4000);
+    const timer = window.setInterval(visibleRefresh, 12000);
     window.addEventListener('focus', visibleRefresh); document.addEventListener('visibilitychange', visibleRefresh);
     return () => { mounted.current = false; ++revision.current; clearInterval(timer); window.removeEventListener('focus', visibleRefresh); document.removeEventListener('visibilitychange', visibleRefresh); };
   }, [refresh]);

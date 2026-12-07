@@ -7,7 +7,8 @@ import './pages.css';
 type Props = { state: LoopState; open: boolean; onClose: () => void; preselectIssueIds?: number[] };
 export default function PromptDrawer(p: Props) { return p.open ? <Drawer {...p} /> : null; }
 function Drawer({ state, onClose, preselectIssueIds }: Props) {
-  const [issues, setIssues] = useState(() => preselectIssueIds ? [...preselectIssueIds] : defaultPromptIssues(state.issues, state.uats));
+  // 默认勾选“需要 AI 动手”的 issue，再加上用户当前选中且仍未关闭的 issue
+  const [issues, setIssues] = useState(() => { const open = new Set(state.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').map(i => i.id)); return [...new Set([...defaultPromptIssues(state.issues, state.uats), ...(preselectIssueIds ?? []).filter(id => open.has(id))])]; });
   const [comments, setComments] = useState(() => state.prs.filter(pr => pr.comments.some(c => !c.resolved)).map(pr => pr.id));
   const [extra, setExtra] = useState(''), [view, setView] = useState<'visual' | 'raw'>('visual');
   const [preview, setPreview] = useState<{ key: string; text: string } | null>(null);
@@ -42,7 +43,7 @@ function Drawer({ state, onClose, preselectIssueIds }: Props) {
   }
   return <dialog ref={dialog} className="lp-prompt" aria-label="提示词生成器" onCancel={e => { e.preventDefault(); onClose(); }}>
     <header className="lp-drawer-head"><div className="lp-section-head"><h1>提示词生成器</h1><button onClick={onClose}>关闭</button></div><p className="lp-muted">把这轮要做的事一起交给 AI</p></header>
-    <div className="lp-drawer-body"><section className="lp-prompt-section"><h2><span className="lp-index">01</span> 未解决的 issue</h2>{!openIssues.length && <Empty>没有未解决的 issue</Empty>}{openIssues.map(i => <label className="lp-check-row" key={i.id}><input type="checkbox" checked={chosenIssues.includes(i.id)} onChange={() => toggleIssue(i.id)}/><span>#{i.id} {i.title}<small>{i.needsSync ? '待同步主干' : i.needsTutorial ? '待写教程' : i.status === 'in_progress' ? '等 AI 交活 / 有打回' : '待验收'}</small></span></label>)}</section>
+    <div className="lp-drawer-body"><section className="lp-prompt-section"><h2><span className="lp-index">01</span> 未解决的 issue</h2>{!openIssues.length && <Empty>没有未解决的 issue</Empty>}{openIssues.map(i => <label className="lp-check-row" key={i.id}><input type="checkbox" checked={chosenIssues.includes(i.id)} onChange={() => toggleIssue(i.id)}/><span>#{i.id} {i.title}<small>{i.status === 'awaiting_sync' ? '待同步主干' : i.status === 'awaiting_uat' ? (i.needsTutorial ? '待写教程' : '待验收') : '等 AI 交活 / 有打回'}</small></span></label>)}</section>
       <section className="lp-prompt-section"><h2><span className="lp-index">02</span> 未处理评论</h2>{!commentPrs.length && <Empty>没有未处理评论</Empty>}{commentPrs.map(pr => <div key={pr.id}><label className="lp-check-row"><input type="checkbox" checked={chosenComments.includes(pr.id)} onChange={() => toggleComment(pr.id)}/><span>PR {pr.id} · {pr.title}<small>{pr.comments.filter(c => !c.resolved).length} 条未处理</small></span></label></div>)}</section>
       <section className="lp-prompt-section"><h2><span className="lp-index">03</span> UAT 不过的报告</h2><p className="lp-muted">随所选 issue 自动带入</p>{!failures.length ? <Empty>所选 issue 没有验收不过的报告</Empty> : failures.map(u => <label className="lp-check-row" key={u.issueId}><input type="checkbox" checked disabled/><span>#{u.issueId} 验收不过<small>{u.report?.steps.filter(s => s.ok === false).length} 步不对 · 含实际现象与图片</small></span></label>)}</section>
       <label className="lp-extra">附加话<textarea value={extra} onChange={e => setExtra(e.target.value)} placeholder="这轮还想让 AI 注意什么…"/></label>

@@ -7,7 +7,17 @@ export default function GitTree({ state, selected, onSelect }: { state: LoopStat
   const tree = useMemo(() => layoutTree(state), [state]);
   const svg = useRef<SVGSVGElement>(null), drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const [camera, setCamera] = useState({ x: 24, y: 24, scale: 1 }), [legend, setLegend] = useState(true);
-  const fit = () => { const r = svg.current?.getBoundingClientRect(); if (!r || !r.width) return; const scale = Math.min(1.3, Math.max(.15, Math.min((r.width - 48) / tree.width, (r.height - 80) / tree.height))); setCamera({ x: (r.width - tree.width * scale) / 2, y: Math.max(32, (r.height - tree.height * scale) / 2 - 32), scale }); };
+  // 适应视图：不缩到看不清（最小 0.7）；树比视口宽时贴右对齐，优先露出最新的提交
+  const fit = () => {
+    const box = svg.current?.getBoundingClientRect(); if (!box || !box.width) return;
+    // 窄窗口下详情面板叠在树右侧，适应视图时把它让出来
+    const cover = svg.current?.closest('.loop-columns')?.querySelector('.loop-detail');
+    const overlay = cover && getComputedStyle(cover).position === 'absolute' ? cover.getBoundingClientRect().width : 0;
+    const r = { width: box.width - overlay, height: box.height };
+    const scale = Math.min(1.15, Math.max(.7, Math.min((r.width - 48) / tree.width, (r.height - 96) / tree.height)));
+    const w = tree.width * scale, h = tree.height * scale;
+    setCamera({ x: w <= r.width - 48 ? (r.width - w) / 2 : r.width - w - 24, y: Math.max(24, Math.min(r.height * .3, (r.height - h) / 2 - 24)), scale });
+  };
   const fitRef = useRef(fit); fitRef.current = fit;
   useEffect(() => { const observer = new ResizeObserver(() => fitRef.current()); if (svg.current) observer.observe(svg.current); return () => observer.disconnect(); }, [state.isRepo]);
   useEffect(() => { fitRef.current(); }, [state.isRepo, state.issues.length]);
