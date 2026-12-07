@@ -103,7 +103,8 @@ export default function App() {
   useEffect(() => {
     const openLoop = () => editorGroups.dispatch({ type: "activate", group: 0, id: "loop" });
     window.addEventListener("vibec:new-issue", openLoop);
-    return () => window.removeEventListener("vibec:new-issue", openLoop);
+    window.addEventListener("vibec:open-loop", openLoop);
+    return () => { window.removeEventListener("vibec:new-issue", openLoop); window.removeEventListener("vibec:open-loop", openLoop); };
   }, [editorGroups.dispatch]);
   const activeTab = editorGroups.currentTab?.rel ?? editorGroups.state.active[editorGroups.state.current] ?? "loop";
   const setActiveTab = (_key: string) => editorGroups.showCanvas();
