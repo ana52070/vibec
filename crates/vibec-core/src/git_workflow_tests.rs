@@ -12,7 +12,6 @@ impl Repo {
         git(&root, &["config", "user.email", "test@example.com"]).unwrap();
         Self(root)
     }
-    fn git(&self, args: &[&str]) -> String { git_s(&self.0, args).unwrap() }
     fn write(&self, p: &str, text: &str) { std::fs::write(self.0.join(p), text).unwrap(); }
 }
 impl Drop for Repo { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
@@ -120,56 +119,6 @@ fn 子目录工程只返回工程内相对路径() {
     git(&r.0, &["mv", "outside.cpp", "sub/new.cpp"]).unwrap();
     let s = status(&sub).unwrap();
     assert!(s.staged.iter().any(|f| f.path == "new.cpp" && f.status == "A" && f.original_path.is_none()));
-}
-
-#[test]
-fn review_snapshot_preserves_index_and_head() {
-    let r = Repo::new();
-    r.write("main.c", "int run(void) { return 1; }\n");
-    r.git(&["add", "."]);
-    r.git(&["commit", "-m", "initial"]);
-    r.write("main.c", "int run(void) { return 2; }\n");
-    r.git(&["add", "."]);
-    r.write("main.c", "int run(void) { return 3; }\n");
-    let before = r.git(&["status", "--porcelain=v1"]);
-    let head = r.git(&["rev-parse", "HEAD"]);
-    let index = r.git(&["write-tree"]);
-    let index_bytes = std::fs::read(r.0.join(".git/index")).unwrap();
-    super::review_mark(&r.0).unwrap();
-    assert!(super::changes(&r.0, &Config::default(), "review").unwrap().functions.is_empty());
-    assert_eq!(before, r.git(&["status", "--porcelain=v1"]));
-    r.write("main.c", "int run(void) { return 4; }\n");
-    r.write("new.c", "int fresh(void) { return 5; }\n");
-    let c = super::changes(&r.0, &Config::default(), "review").unwrap();
-    assert!(c.functions.iter().any(|f| f.name == "run" && f.kind == ChangeKind::Modified));
-    assert!(c.functions.iter().any(|f| f.name == "fresh" && f.kind == ChangeKind::Added));
-    assert_eq!(index_bytes, std::fs::read(r.0.join(".git/index")).unwrap());
-    assert_eq!(index, r.git(&["write-tree"]));
-    assert_eq!(head, r.git(&["rev-parse", "HEAD"]));
-    assert!(before.contains("MM main.c"));
-    assert!(r.git(&["status", "--porcelain=v1"]).contains("MM main.c"));
-    assert!(super::review_info(&r.0).unwrap().sha.is_some());
-}
-
-#[test]
-fn review_initial_ignored_deleted_and_subdirectory() {
-    let r = Repo::new();
-    assert!(review_info(&r.0).unwrap().sha.is_none());
-    r.write(".gitignore", "ignored.c\n");
-    r.write("ignored.c", "int ignored(void) { return 0; }\n");
-    std::fs::create_dir(r.0.join("src")).unwrap();
-    r.write("src/a.c", "int first(void) { return 1; }\n");
-    r.write("outside.c", "int outside(void) { return 9; }\n");
-    let c = changes(&r.0.join("src"), &Config::default(), "review").unwrap();
-    assert_eq!(c.functions.len(), 1);
-    assert_eq!(c.functions[0].file, "a.c");
-    assert_eq!(c.functions[0].name, "first");
-    review_mark(&r.0).unwrap();
-    assert!(git(&r.0, &["rev-parse", "--verify", "HEAD"]).is_err());
-    std::fs::remove_file(r.0.join("src/a.c")).unwrap();
-    let c = changes(&r.0.join("src"), &Config::default(), "review").unwrap();
-    assert_eq!(c.functions.len(), 1);
-    assert_eq!(c.functions[0].kind, ChangeKind::Deleted);
 }
 
 #[test]

@@ -1,19 +1,15 @@
-import { shortName, type Answer, type Finding, type Fn, type GEdge, type OwnershipEntry, type ProjectView, type SetOwnershipInput } from "./api";
+import { shortName, type Answer, type Finding, type Fn, type GEdge, type ProjectView } from "./api";
 import { FindingsSection } from "./Findings";
-import { OwnershipSection } from "./Ownership";
 import QuestionBox from "./QuestionBox";
 import CodePane from "./CodePane";
 import type { Index } from "./graph";
 import NoteBox from "./NoteBox";
-import type { Request } from './requests';
 import { AI_DISCLAIMER, AiBadge, AiReviewList, InspectorFactMeta } from "./SourceBadge";
 import { IndirectSection, SuspectSection } from "./StaleHints";
 
 interface Props {
   findings?: Finding[];
   onFix?: (f: Finding) => void;
-  specRequest?: Request;
-  onEditSpec?: () => void;
   answer?: Answer;
   onAnswer: (answer: Answer | null) => void;
   onOpenFile?: (rel: string, line: number) => void;
@@ -25,8 +21,6 @@ interface Props {
   onFocus: (id: string) => void;
   note: string;
   onNote: (text: string) => void;
-  ownership?: OwnershipEntry;
-  onOwnership?: (input: SetOwnershipInput) => Promise<void>;
 }
 
 const STATUS = {
@@ -60,7 +54,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
   );
 }
 
-export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, specRequest, onEditSpec, findings, onFix, ownership, onOwnership }: Props) {
+export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, findings, onFix }: Props) {
   const a = fn.annotation;
   const [label, cls] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
@@ -83,14 +77,12 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
           </span>
         </div>
         <div className="ins-actions">
-          {onEditSpec && <button onClick={onEditSpec}>改说明</button>}
           {onOpenFile && <button onClick={() => onOpenFile(fn.file, fn.line)}>在编辑器中打开</button>}
           <button onClick={() => onFocus(fn.id)}>看逻辑</button>
           <button onClick={() => copy(fn.id)} title="复制函数 ID，可在 harness 里用 vibec show <ID>">
             复制 ID
           </button>
         </div>
-        {onOwnership && <OwnershipSection fn={fn} entry={ownership} onSave={onOwnership} />}
         <section className="ins-sec ins-sec-fact" aria-label="代码事实">
           <div className="ins-sec-h">代码事实</div>
           <InspectorFactMeta fn={fn} ix={ix} onSelect={onSelect} />
@@ -129,7 +121,6 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
             </div>
           )}
           <SuspectSection fn={fn} />
-          {specRequest?.new && <div className="request-spec-compare"><span className="request-tag">规格已改</span><div className="request-old">原说明：{specRequest.old?.summary}<ol>{specRequest.old?.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div><div>新规格：{specRequest.new.summary}<ol>{specRequest.new.steps.map((s, i) => <li key={i}>{s}</li>)}</ol></div></div>}
           {a?.note ? <div className="src-ai-block"><QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} /></div> : <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />}
           {(aiInc.length > 0 || aiOut.length > 0) && (
             <div className="ins-grid">

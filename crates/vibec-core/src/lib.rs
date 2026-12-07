@@ -10,11 +10,10 @@ pub mod checks;
 pub mod cpp;
 pub mod git;
 pub mod model;
-pub mod ownership;
+pub mod flow;
 pub mod search;
 pub mod scope;
 pub mod store;
-pub mod requests;
 pub mod threads;
 pub mod text;
 
@@ -496,7 +495,6 @@ impl Project {
             thread_map,
             stats,
             layout: load_layout(&self.root).unwrap_or_default(),
-            ownership: ownership::load(&self.root).unwrap_or_default(),
             skill: String::new(),
             findings,
         }
@@ -575,8 +573,6 @@ pub struct ProjectView {
     pub thread_map: threads::ThreadMap,
     pub stats: Stats,
     pub layout: Layout,
-    #[serde(default)]
-    pub ownership: ownership::OwnershipStore,
     /// 本次打开时 .vibec/SKILL.md 的同步结果（created / updated / same），由客户端填
     #[serde(default)]
     pub skill: String,

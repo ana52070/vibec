@@ -22,23 +22,37 @@ function vibecWeb(): Plugin {
           return res.end("浏览器预览需要设置环境变量 VIBEC_ROOT");
         }
         const url = new URL(req.url, "http://x");
-        if (url.pathname === '/__vibec/requests') {
-          const run = (body?: string) => {
-            const child = execFile(exe, ['-C', root, 'requests', '--all', '--json', ...(body === undefined ? [] : ['--merge'])], { windowsHide: true, maxBuffer: 64 << 20, encoding: 'utf8' }, (error, out, stderr) => {
+        if (url.pathname.startsWith('/__vibec/loop/')) {
+          const op = url.pathname.slice('/__vibec/loop/'.length);
+          const run = (args: string[], body?: string) => {
+            const child = execFile(exe, ['-C', root, 'loop', ...args], { windowsHide: true, maxBuffer: 64 << 20, encoding: 'utf8' }, (error, stdout, stderr) => {
               res.statusCode = error ? 400 : 200;
               res.setHeader('content-type', 'application/json; charset=utf-8');
-              res.end(error ? stderr || String(error) : out);
+              res.end(error ? stderr || String(error) : stdout);
             });
-            child.stdin?.on('error', () => {});
-            child.stdin?.end(body ?? '');
+            child.stdin?.on('error', () => {}); child.stdin?.end(body ?? '');
           };
-          if (req.method === 'GET') return void run();
-          if (req.method !== 'POST') { res.statusCode = 405; return res.end('需要 GET 或 POST'); }
-          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end('禁止跨站写入变更单'); }
+          if (req.method === 'GET') {
+            const q = (k: string) => url.searchParams.get(k) ?? '';
+            if (op === 'state') return void run(['state', '--json']);
+            if (op === 'changes') return void run(['changes', '--', q('prId')]);
+            if (op === 'file') return void run(['file', '--', q('prId'), q('rel')]);
+            if (op === 'image') return void run(['image', '--', q('issueId'), q('name')]);
+          }
+          if (req.method !== 'POST' || !['act', 'prompt', 'save-image'].includes(op)) { res.statusCode = 405; return res.end('无效方法或循环接口'); }
+          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end('禁止跨站循环操作'); }
           if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') { res.statusCode = 415; return res.end('需要 application/json'); }
-          let body = ''; req.setEncoding('utf8');
-          req.on('data', c => { body += c; });
-          req.on('end', () => run(body));
+          let body = ''; let size = 0; let oversized = false; req.setEncoding('utf8');
+          req.on('data', c => { size += Buffer.byteLength(c); if (size > 20 * 1024 * 1024) { oversized = true; } else { body += c; } });
+          req.on('end', () => {
+            if (oversized) { res.statusCode = 413; return res.end('请求超过 20 MiB'); }
+            try {
+              const v = JSON.parse(body);
+              if (op === 'act') run(['act', '--json'], body);
+              else if (op === 'prompt') run(['prompt', '--json', ...(v.issues?.length ? ['--issues', v.issues.join(',')] : []), ...(v.comments?.length ? ['--comments', v.comments.join(',')] : []), `--extra=${v.extra ?? ''}`]);
+              else run(['save-image', String(v.issueId)], JSON.stringify({ name: v.name, dataBase64: v.dataBase64 }));
+            } catch (e) { res.statusCode = 400; res.end(String(e)); }
+          });
           return;
         }
         if (url.pathname === "/__vibec/project-notes") {
@@ -262,15 +276,6 @@ function vibecWeb(): Plugin {
               } catch (e) { res.statusCode = 400; res.end(String(e)); }
             });
           }
-        } else if (url.pathname === "/__vibec/review-info" || url.pathname === "/__vibec/review-mark") {
-          const mark = url.pathname.endsWith("mark");
-          if (mark && req.method !== "POST") { res.statusCode = 405; return res.end("需要 POST"); }
-          if (mark && req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end("禁止跨站审阅操作"); }
-          execFile(exe, ["-C", root, "review", mark ? "--mark" : "--info", "--json"], { maxBuffer: 64 << 20 }, (err, out, errOut) => {
-            res.statusCode = err ? 500 : 200;
-            res.setHeader("content-type", "application/json; charset=utf-8");
-            res.end(err ? errOut || String(err) : out);
-          });
         } else if (url.pathname === "/__vibec/git-info" || url.pathname === "/__vibec/git-changes") {
           const q = (k: string) => url.searchParams.get(k);
           const args = url.pathname.endsWith("info") ? ["git-info", ...(q("ref") ? ["--ref", q("ref")!] : []), ...(q("author") ? ["--author", q("author")!] : [])] : ["changes", url.searchParams.get("target") ?? "worktree", "--json"];
@@ -278,36 +283,6 @@ function vibecWeb(): Plugin {
             res.statusCode = err ? 500 : 200;
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
-          });
-        } else if (url.pathname === "/__vibec/ownership") {
-          res.setHeader("content-type", "application/json; charset=utf-8");
-          if (req.method === "GET") {
-            execFile(exe, ["-C", root, "owner", "--store", "--json"], { maxBuffer: 64 << 20, windowsHide: true }, (err, out, errOut) => {
-              res.statusCode = err ? 500 : 200;
-              res.end(err ? errOut || String(err) : out);
-            });
-            return;
-          }
-          if (req.method !== "POST") { res.statusCode = 405; return res.end("需要 GET 或 POST"); }
-          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end("禁止跨站写入负责清单"); }
-          if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") { res.statusCode = 415; return res.end("需要 application/json"); }
-          let body = "";
-          req.setEncoding("utf8");
-          req.on("data", (c) => { body += c; });
-          req.on("end", () => {
-            try {
-              const { fnId, level, hash, note, command } = JSON.parse(body);
-              if (typeof fnId !== "string" || !fnId.trim() || !Number.isSafeInteger(level) || level < 0 || level > 3 || typeof hash !== "string" || !hash.trim()) {
-                throw new Error("负责状态参数无效");
-              }
-              if (note != null && typeof note !== "string") throw new Error("验证记录格式无效");
-              if (command != null && typeof command !== "string") throw new Error("关联命令格式无效");
-              const args = ["-C", root, "owner", "--json", "set", `--hash=${hash}`, `--note=${note ?? ""}`, ...(command ? [`--command=${command}`] : []), "--", fnId, String(level)];
-              execFile(exe, args, { maxBuffer: 64 << 20, windowsHide: true }, (err, out, errOut) => {
-                res.statusCode = err ? 400 : 200;
-                res.end(err ? errOut || String(err) : out);
-              });
-            } catch (e) { res.statusCode = 400; res.end(String(e)); }
           });
         } else if (url.pathname === "/__vibec/answers") {
           if (req.method !== "POST") { res.statusCode = 405; return res.end("需要 POST"); }

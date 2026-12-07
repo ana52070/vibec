@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { shortName, type Fn } from "./api";
 import { sharedVarsOfFn, threadsOfFn } from "./factsModel";
 import type { Index } from "./graph";
-import { doneMismatchText, type Request, type VerifyResult } from "./requests";
 
 export const AI_FLOW_TOOLTIP = "这条线是 AI 根据代码推断登记的，不是解析出来的";
 export const AI_DISCLAIMER = "由 AI 生成，仅供参考；以代码事实和你的验证为准";
@@ -185,30 +184,6 @@ export function AiReviewList({ review }: { review?: string[] }) {
           <li key={i}>{item}</li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-const VERIFY_LABEL: Record<VerifyResult["state"], string> = {
-  verified: "✓ 已核实",
-  mismatch: "✗ 未核实",
-  unknown: "? 需人工确认",
-};
-
-/** 变更单确定性核对徽标与“AI 标 done 但未核实”醒目提示 */
-export function RequestVerifyBadge({ request, result }: { request: Request; result: VerifyResult | null }) {
-  if (!result) return null;
-  return (
-    <div className="rv-wrap">
-      <div className="rv-row">
-        <span className={`rv-badge rv-${result.state}`}>{VERIFY_LABEL[result.state]}</span>
-        <span className="rv-reason">{result.reason}</span>
-      </div>
-      {request.status === "done" && result.state === "mismatch" && (
-        <div className="rv-done-mismatch" role="alert">
-          {doneMismatchText(request, result)}
-        </div>
-      )}
     </div>
   );
 }

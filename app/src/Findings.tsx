@@ -79,7 +79,7 @@ export function ChecksPanel({
   onLocate: (id: string) => void;
   onLocateVar?: (varKey: string) => void;
   onOpenFile: (rel: string, line: number) => void;
-  onFix: (f: Finding) => void;
+  onFix?: (f: Finding) => void;
 }) {
   const [filter, setFilter] = useState<FindingSeverity | "all">("all");
   const counts = findingCounts(findings);
@@ -155,9 +155,7 @@ export function ChecksPanel({
                       <button type="button" onClick={() => onOpenFile(f.file, f.line)}>
                         打开源码
                       </button>
-                      <button type="button" className="chk-fix" onClick={() => onFix(f)}>
-                        让 AI 修复
-                      </button>
+                      {onFix && <button type="button" className="chk-fix" onClick={() => onFix(f)}>让 AI 修复</button>}
                     </div>
                   </article>
                 );
