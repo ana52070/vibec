@@ -5,6 +5,7 @@ import type { LoopRoute } from './route';
 import type { TreeSelection } from './treeModel';
 import { AiSaying, BranchTag, Empty, issueStatus, prStatus, StatusPill } from './ui';
 import GitTree from './GitTree';
+import InitGit from './InitGit';
 import NewIssue from './NewIssue';
 import PrReview from './PrReview';
 import FinalPr from './FinalPr';
@@ -12,7 +13,7 @@ import PromptDrawer from './PromptDrawer';
 import './loop.css';
 
 export default function LoopHome({ project, onLocateFunction, onOpenFile }: { project: ProjectView | null; onLocateFunction?: (fnId: string) => void; onOpenFile?: (rel: string, line?: number) => void }) {
-  const { state, error, refresh, act } = useLoop();
+  const { state, error, refresh, act, initialize } = useLoop();
   const [route, navigate] = useState<LoopRoute>({ page: 'home' }), [selected, select] = useState<TreeSelection | null>(null);
   const [create, setCreate] = useState<{ title?: string; body?: string } | null>(null), [prompt, setPrompt] = useState(false), [notice, setNotice] = useState('');
   useEffect(() => {
@@ -42,8 +43,8 @@ export default function LoopHome({ project, onLocateFunction, onOpenFile }: { pr
   };
   return <div className="loop-root">{error && <div className="loop-error" role="alert">{error}<button onClick={() => void refresh()}>重试</button></div>}{notice && <div className="loop-notice" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}
     {!state ? <Empty>{error ? '循环数据加载失败，请重试。' : '正在读取循环…'}</Empty> : route.page === 'pr' ? <PrReview state={state} prId={route.prId} project={project} act={act} navigate={navigate} onLocateFunction={onLocateFunction} onOpenFile={onOpenFile} /> : route.page === 'final' ? <FinalPr state={state} issueId={route.issueId} act={act} navigate={navigate} onOpenPrompt={() => setPrompt(true)} /> : <div className="loop-columns">
-      <aside className="loop-inbox"><header><h1>循环</h1><button className="loop-primary" disabled={!state.isRepo || !state.mainHead} onClick={() => setCreate({})}>+ 新建 issue</button></header><div className="loop-inbox-scroll"><div className="loop-inbox-caption">收件箱</div>{state.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').map(issueRow)}{!state.issues.some(i => i.status !== 'closed' && i.status !== 'cancelled') && <Empty>还没有待处理的 issue。</Empty>}<details className="loop-archive"><summary>归档 <span>{state.issues.filter(i => i.status === 'closed' || i.status === 'cancelled').length}</span></summary>{state.issues.filter(i => i.status === 'closed' || i.status === 'cancelled').map(issueRow)}</details></div><footer><p>{state.prs.reduce((n, p) => n + p.comments.filter(c => !c.resolved).length, 0)} 条评论未处理 · {state.issues.filter(i => i.status === 'awaiting_uat').length} 个待验收</p><button className="loop-primary" disabled={!state.isRepo} onClick={() => setPrompt(true)}>生成提示词</button></footer></aside>
-      <GitTree state={state} selected={current} onSelect={select} /><aside className="loop-detail"><header>详情</header><div className="loop-detail-scroll">{details()}</div></aside>
+      <aside className="loop-inbox"><header><h1>循环</h1><button className="loop-primary" disabled={!state.isRepo || !state.mainHead} title={!state.isRepo || !state.mainHead ? '请先创建初始提交，再新建 issue' : undefined} onClick={() => setCreate({})}>+ 新建 issue</button></header><div className="loop-inbox-scroll"><div className="loop-inbox-caption">收件箱</div>{state.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').map(issueRow)}{!state.issues.some(i => i.status !== 'closed' && i.status !== 'cancelled') && <Empty>还没有待处理的 issue。</Empty>}<details className="loop-archive"><summary>归档 <span>{state.issues.filter(i => i.status === 'closed' || i.status === 'cancelled').length}</span></summary>{state.issues.filter(i => i.status === 'closed' || i.status === 'cancelled').map(issueRow)}</details></div><footer><p>{state.prs.reduce((n, p) => n + p.comments.filter(c => !c.resolved).length, 0)} 条评论未处理 · {state.issues.filter(i => i.status === 'awaiting_uat').length} 个待验收</p><button className="loop-primary" disabled={!state.isRepo} title={!state.isRepo ? '请先一键初始化 Git，再生成提示词' : undefined} onClick={() => setPrompt(true)}>生成提示词</button></footer></aside>
+      {!state.isRepo || !state.mainHead ? <InitGit isRepo={state.isRepo} hasCommits={state.graph.commits.length > 0} initialize={initialize} /> : <><GitTree state={state} selected={current} onSelect={select} /><aside className="loop-detail"><header>详情</header><div className="loop-detail-scroll">{details()}</div></aside></>}
     </div>}
     {state && <PromptDrawer state={state} open={prompt} onClose={() => setPrompt(false)} preselectIssueIds={current && current.kind !== 'pr' ? [current.issueId] : undefined} />}{state && create && <NewIssue error={error} initial={create} nextId={Math.max(0, ...state.issues.map(i => i.id)) + 1} act={act} onClose={() => setCreate(null)} onCreated={id => select({ kind: 'issue', issueId: id })} />}
   </div>;

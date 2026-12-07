@@ -164,6 +164,8 @@ git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短
 
 vibec 会在该提交的临时 detached worktree 上运行确定性 checks，结果作为自动证据保存。检查失败仍可登记，应在验证说明中解释。
 
+**Markdown 表达格式**：PR 五段说明（`sections` 的 `what` / `why` / `principle` / `impact` / `verify`）、评论回复（`replies[].text`）、功能汇总（`summary`）和 UAT 条目均应使用 **Markdown**（标题、列表、表格、`` `行内代码` ``、代码块均可，可少量 HTML）。段落必须分行分点，不要把多件事挤成一整段。
+
 循环查询与动作命令默认输出简洁中文摘要。`issue new`、`pr submit` 等动作成功后只返回结果与告警；无需再次读取完整状态来确认成功。需要机器处理完整字段时追加 `--json`：
 
 ```bash
@@ -180,14 +182,26 @@ vibec -C <主工程根目录> loop file <prId> <相对路径> --json # 文件完
 
 ### 最终 PR 与 UAT
 
-全部小 PR 由用户合并后，先把主干最新提交同步进 feat，解完冲突并确认编译、测试通过。运行 `vibec -C <主工程根目录> loop summary <issueId> --file summary.json` 写功能汇总，JSON 为 `{ "summary": "目标、实际完成情况及后续事项" }`。
+全部小 PR 由用户合并后，先把主干最新提交同步进 feat，解完冲突并确认编译、测试通过。运行 `vibec -C <主工程根目录> loop summary <issueId> --file summary.json` 写功能汇总，JSON 为 `{ "summary": "使用 Markdown 分点写明目标、实际完成情况及后续事项" }`。
 
-用 `vibec -C <主工程根目录> uat tutorial <issueId> --file steps.json` 写教程，输入步骤数组或 `{ "steps": [...] }`。每步必须包含 do、expect、fail 三项与 source（ai/user），写具体动作、可观察的数值/现象及失败标准。参考小 PR 第⑤段和 state.userSteps 中的用户补充步骤。
+用 `vibec -C <主工程根目录> uat tutorial <issueId> --file steps.json` 写开发期轻量验收教程，输入步骤数组或 `{ "steps": [...] }`：
+- **条数**：写成 **2–4 条“行为清单”**（上限 **6** 条，超出命令会报错要求精简）。
+- **写法**：每条一句「操作 → 应看到」，必填 `do` 和 `expect`；`fail` 可选（一般不填，仅必要时补充），`source` 默认 `"ai"`（可省略）。内容支持 Markdown 分点/行内代码。
+- **只写用户能直接观察的行为**（上板现象、串口输出、界面表现等），**禁止**让用户核对 git 历史、提交号、代码行号或源码内容。可参考小 PR 第⑤段和 `state.userSteps` 中的用户积累步骤。
+
+```json
+[
+  {
+    "do": "串口发送 `T?`",
+    "expect": "回复 `temp=xx.x,alarm=0/1`"
+  }
+]
+```
 
 UAT 不过时阅读报告、逐步结果和提示词中的图片绝对路径，在同一 feat 下另开修复 PR。报告绑定 feat HEAD，任何新提交都会使旧报告失效。
 
 **AI 不得执行 PR 合并、整摞合并、评论打回、UAT 报告提交、最终合并，也不得绕过界面直接 git merge 到主干。以上动作由用户执行。** AI 只能正常提交真实 PR 分支、登记/更新、回应评论、同步主干进 feat、写汇总与教程。
 
-循环数据位于 `git rev-parse --git-common-dir` 指向的公共目录下的 `vibec/`，全部 worktree 共享，与分支切换无关；不要手工写这些 JSON。白话说明仍存 `.vibec/annotations.json` 并跟代码提交，用户备注与回答继续保留。
+循环数据与自动同步的 `SKILL.md` 位于 `git rev-parse --git-common-dir` 指向的公共目录下的 `vibec/`（非 git 仓库的 `SKILL.md` 退回 `.vibec/SKILL.md`），全部 worktree 共享，与分支切换无关且不弄脏工作区；不要手工写这些 JSON。白话说明仍存 `.vibec/annotations.json` 并跟代码提交，用户备注与回答继续保留。
 
 一轮完成后汇报 PR 标识、所属 issue、分支和提交、每条评论的回应、自动验证与需用户执行的教程步骤、剩余工作。

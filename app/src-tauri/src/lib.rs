@@ -19,9 +19,36 @@ const LAUNCHER: &str = "launcher";
 static LAYOUT_WRITE: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
+async fn ai_config() -> R<vibec_core::ai::PublicConfig> {
+    tauri::async_runtime::spawn_blocking(|| vibec_core::ai::load_public().map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn ai_save(config: vibec_core::ai::SaveConfig) -> R<vibec_core::ai::PublicConfig> {
+    tauri::async_runtime::spawn_blocking(move || vibec_core::ai::save(config).map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn ai_test() -> R<()> {
+    tauri::async_runtime::spawn_blocking(|| vibec_core::ai::test().map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn ai_slugs(title: String, body: String) -> R<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || vibec_core::ai::suggest_slugs(&title, &body).map_err(err)).await.map_err(err)?
+}
+
+#[tauri::command]
 async fn loop_state(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::flow::FlowState> {
     let root=root_of(&st,&window)?;
     tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::state(&root).map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn loop_init_preview(window: WebviewWindow, st: State<'_, AppState>, gitignore_text: Option<String>) -> R<vibec_core::flow::InitPreview> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::flow::init_preview(&root, gitignore_text.as_deref()).map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn loop_init_repo(window: WebviewWindow, st: State<'_, AppState>, gitignore_text: String, message: String, preview_fingerprint: String) -> R<vibec_core::flow::FlowState> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::flow::init_repo_checked(&root, &gitignore_text, &message, &preview_fingerprint).map_err(err)).await.map_err(err)?
 }
 #[tauri::command]
 async fn loop_act(window: WebviewWindow, st: State<'_, AppState>, action: serde_json::Value) -> R<vibec_core::flow::FlowState> {
@@ -357,7 +384,7 @@ fn watch(app: AppHandle, label: String, root: PathBuf, exclude: Vec<String>) -> 
 async fn open_project(app: AppHandle, window: WebviewWindow, st: State<'_, AppState>, path: String) -> R<ProjectView> {
     let p = Project::open(canon(&path)?).map_err(err)?;
     let mut view = p.view();
-    // 工程里的 skill 跟着软件版本走：缺了补上，旧了覆盖
+    // 工程的 skill 跟着软件版本走（git 仓库写入公共目录 vibec/SKILL.md，不弄脏工作区）：缺了补上，旧了覆盖
     view.skill = store::ensure_skill(&p.root).unwrap_or("same").to_string();
     let label = window.label().to_string();
     let w = watch(app.clone(), label.clone(), p.root.clone(), p.config.exclude.clone());
@@ -575,6 +602,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            ai_config, ai_save, ai_test, ai_slugs,
             term::term_spawn,
             term::term_write,
             term::term_resize,
@@ -586,7 +614,7 @@ pub fn run() {
             settings::open_settings,
             settings::settings_info,
             settings::open_settings_directory,
-            loop_state, loop_act, loop_prompt, loop_changes, loop_file, loop_save_image, loop_image,
+            loop_state, loop_act, loop_prompt, loop_changes, loop_file, loop_save_image, loop_image, loop_init_preview, loop_init_repo,
             search_text,
             complete,
             recent_list,

@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, inTauri, launcher, type Tools } from './api';
 import TitleBar, { Icon } from './TitleBar';
+import AiSettings from './AiSettings';
 import { ZOOM_LEVELS, resetSettings, updateSetting, useSettings, type Settings as Values } from './settings';
 
 const groups = [
   ['appearance', '外观', Icon.palette], ['editor', '编辑器', Icon.code], ['files', '文件', Icon.folder],
-  ['canvas', '画布', Icon.grid], ['prompt', '提示词', Icon.chat], ['terminal', '终端', Icon.terminal], ['general', '常规', Icon.sliders], ['about', '关于', Icon.info],
+  ['canvas', '画布', Icon.grid], ['prompt', '提示词', Icon.chat], ['ai', 'AI 模型', Icon.chat], ['terminal', '终端', Icon.terminal], ['general', '常规', Icon.sliders], ['about', '关于', Icon.info],
 ] as const;
 type Item = { key: keyof Values; title: string; desc: string; icon: ReactNode; segmented?: boolean; options?: [string | number, string][]; min?: number; max?: number; multiline?: boolean; hint?: string };
 const items: Item[] = [
@@ -27,7 +28,7 @@ const items: Item[] = [
   { key: 'canvas.detail', icon: Icon.detail, title: '默认展开卡片细节', desc: '显示白话步骤与完整备注。' },
   { key: 'terminal.shell', icon: Icon.code, title: '终端 shell', desc: '留空自动选择：Windows 使用 PowerShell，其他平台使用 $SHELL 或 bash。填写可执行文件名称或完整路径，新建终端时生效。' },
   { key: 'prompt.extra', icon: Icon.pen, title: '附加要求', desc: '追加到复制给 harness 的提示词末尾。', multiline:true },
-  { key: 'prompt.includeSkillPath', icon: Icon.link, title: '包含 SKILL.md 路径', desc: '在提示词开头附上工程内的 vibec 工作规则路径。' },
+  { key: 'prompt.includeSkillPath', icon: Icon.link, title: '包含 SKILL.md 路径', desc: '在提示词开头附上 vibec 工作规则（SKILL.md）路径。' },
   { key: 'general.showLauncherOnClose', icon: Icon.window, title: '关闭最后一个工程窗口时显示启动器', desc: '便于继续选择其他工程。' },
   { key: 'general.restoreTabs', icon: Icon.tabs, title: '重新打开工程时恢复文件标签', desc: '保存标签恢复偏好，供工程标签恢复功能使用。' },
 ];
@@ -59,7 +60,8 @@ export default function Settings() {
   return <div className="set-window">
     <TitleBar noMax><strong className="set-title" data-tauri-drag-region>设置</strong></TitleBar>
     <div className="set-layout"><nav className="set-nav" aria-label="设置分类"><small>偏好设置</small>{groups.map(([id,name,icon]) => <button key={id} className={group === id ? 'set-selected' : ''} aria-current={group === id ? 'page' : undefined} onClick={() => setGroup(id)}><span className="set-icon">{icon}</span>{name}</button>)}</nav>
-    <main className="set-content" key={group}><div className="set-heading"><h1>{groups.find(g => g[0] === group)![1]}</h1><span>即时生效 · 自动保存</span></div>
+    <main className="set-content" key={group}><div className="set-heading"><h1>{groups.find(g => g[0] === group)![1]}</h1><span>{group === 'ai' ? '保存配置后生效' : '即时生效 · 自动保存'}</span></div>
+      {group === 'ai' && <AiSettings />}
       {error && <div className="set-error" role="alert">{error}</div>}
       {items.filter(item => item.key.startsWith(group + '.')).map(item => {
         const value = settings[item.key];

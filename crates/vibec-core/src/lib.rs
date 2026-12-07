@@ -6,6 +6,7 @@
 //! - 布局层：用户拖拽的位置（`store::Layout`）
 
 pub mod blocks;
+pub mod ai;
 pub mod checks;
 pub mod cpp;
 pub mod git;
@@ -573,7 +574,7 @@ pub struct ProjectView {
     pub thread_map: threads::ThreadMap,
     pub stats: Stats,
     pub layout: Layout,
-    /// 本次打开时 .vibec/SKILL.md 的同步结果（created / updated / same），由客户端填
+    /// 本次打开时 SKILL.md（git 仓库在 <git-common-dir>/vibec/SKILL.md，非 git 仓库在 .vibec/SKILL.md）的同步结果（created / updated / same），由客户端填
     #[serde(default)]
     pub skill: String,
     /// 确定性代码检查发现的问题

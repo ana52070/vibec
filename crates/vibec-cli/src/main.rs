@@ -2,6 +2,7 @@
 //! 典型循环：`vibec stale` 列出待写说明的函数 → `vibec show <id>` 读代码 → `vibec annotate` 写回白话。
 
 mod loop_cli;
+mod ai_cli;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -21,6 +22,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// OpenAI 兼容模型配置与轻量辅助
+    Ai { #[command(subcommand)] action: ai_cli::AiCmd },
     /// 协作循环总览、动作、提示词与最终合并
     Loop { #[command(subcommand)] action: loop_cli::LoopCmd },
     /// 功能需求与 feat 分支
@@ -156,7 +159,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// 生成 .vibec/config.json（include/exclude）
+    /// 生成 .vibec/config.json（include/exclude）并写入 SKILL.md
     Init {
         /// 只扫描这些目录，可多次指定
         #[arg(long)]
@@ -183,6 +186,7 @@ fn tag(s: Status) -> &'static str {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Ai { action } => ai_cli::run(action)?,
         Cmd::Loop {action} => loop_cli::run_loop(&cli.dir,action)?,
         Cmd::Issue {action} => loop_cli::run_issue(&cli.dir,action)?,
         Cmd::Pr {action} => loop_cli::run_pr(&cli.dir,action)?,
@@ -286,7 +290,11 @@ fn run() -> Result<()> {
             }
             vibec_core::store::save_config(&p.root, &c)?;
             vibec_core::store::ensure_skill(&p.root)?;
-            println!("已写入 {} 和 .vibec/SKILL.md", p.root.join(".vibec/config.json").display());
+            println!(
+                "已写入 {} 和 {}",
+                p.root.join(".vibec/config.json").display(),
+                vibec_core::store::skill_path(&p.root).display()
+            );
         }
         Cmd::Map { json } => {
             let p = Project::open(&cli.dir)?;

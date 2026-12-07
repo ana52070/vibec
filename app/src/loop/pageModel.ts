@@ -62,6 +62,21 @@ export function finalMergeReason(issue: Pick<LoopIssue, 'status' | 'needsSync' |
   if (uat.report.verdict !== 'pass') return '验收不过，需修复后复测';
   return '';
 }
+export function diffStats(lines: DiffLine[]): { added: number; deleted: number } {
+  let added = 0;
+  let deleted = 0;
+  for (const l of lines) {
+    if (l.type === '+') added++;
+    else if (l.type === '-') deleted++;
+  }
+  return { added, deleted };
+}
+
+export function isVibecDataPath(path: string): boolean {
+  const normalized = path.replace(/\\/g, '/').replace(/^\.\//, '');
+  return normalized === '.vibec' || normalized.startsWith('.vibec/');
+}
+
 export function defaultPromptIssues(issues: Pick<LoopIssue, 'id' | 'status' | 'needsTutorial'>[], uats: Pick<UatEntry, 'issueId' | 'report'>[]): number[] {
   return issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled' && (i.status === 'in_progress' || i.status === 'awaiting_sync' || i.needsTutorial || uats.some(u => u.issueId === i.id && u.report?.verdict === 'fail'))).map(i => i.id);
 }

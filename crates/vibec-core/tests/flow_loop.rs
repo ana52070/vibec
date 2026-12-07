@@ -77,6 +77,17 @@ fn issue(p: &Path) -> String {
         .branch
         .clone()
 }
+
+#[test]
+fn chinese_issue_with_empty_or_missing_slug_uses_backend_fallback() {
+    let p = repo();
+    let first = act(&p, json!({"type":"create_issue","title":"报警回差调整","slug":""}));
+    assert_eq!(first.issues[0].branch, "feat/1-feature");
+    let second = act(&p, json!({"type":"create_issue","title":"传感器校准"}));
+    assert_eq!(second.issues[1].branch, "feat/2-feature");
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    std::fs::remove_dir_all(p).unwrap();
+}
 fn commit(p: &Path, branch: &str, base: &str, n: u32) -> PathBuf {
     let wt = p.with_file_name(format!(
         "{}-{}",
@@ -441,5 +452,211 @@ fn final_cleanup_preserves_new_commits_and_archived_uat_is_frozen() {
         .is_err()
     );
     git(&p, &["worktree", "remove", fw.to_str().unwrap()]);
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn ensure_skill_uses_git_common_dir_preserves_legacy_and_falls_back_non_git() {
+    let p = repo();
+    std::fs::create_dir_all(p.join(".vibec")).unwrap();
+    std::fs::write(p.join(".vibec/SKILL.md"), "旧版工作区 SKILL").unwrap();
+    git(&p, &["add", ".vibec/SKILL.md"]);
+    git(&p, &["commit", "-m", "提交旧版工程内 SKILL"]);
+
+    let common_skill = flow::data_dir(&p).unwrap().join("SKILL.md");
+    assert_eq!(
+        vibec_core::store::skill_path(&p).canonicalize().ok(),
+        None // 尚未写入磁盘
+    );
+    assert_eq!(vibec_core::store::ensure_skill(&p).unwrap(), "created");
+    assert!(common_skill.is_file());
+    assert_eq!(
+        vibec_core::store::skill_path(&p).canonicalize().unwrap(),
+        common_skill.canonicalize().unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&common_skill)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        vibec_core::store::SKILL_MD.replace("\r\n", "\n")
+    );
+    // 已跟踪的旧 .vibec/SKILL.md 不被覆盖或删除，工作区保持干净
+    assert_eq!(
+        std::fs::read_to_string(p.join(".vibec/SKILL.md")).unwrap(),
+        "旧版工作区 SKILL"
+    );
+    assert!(git(&p, &["status", "--porcelain"]).is_empty());
+
+    assert_eq!(vibec_core::store::ensure_skill(&p).unwrap(), "same");
+    std::fs::write(&common_skill, "过期规则").unwrap();
+    assert_eq!(vibec_core::store::ensure_skill(&p).unwrap(), "updated");
+    assert_eq!(
+        std::fs::read_to_string(&common_skill)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        vibec_core::store::SKILL_MD.replace("\r\n", "\n")
+    );
+
+    let wt = p.with_file_name(format!("{}-wt", p.file_name().unwrap().to_string_lossy()));
+    git(
+        &p,
+        &["worktree", "add", "-b", "feat/skill-wt", wt.to_str().unwrap()],
+    );
+    assert_eq!(vibec_core::store::ensure_skill(&wt).unwrap(), "same");
+    assert_eq!(
+        vibec_core::store::skill_path(&wt).canonicalize().unwrap(),
+        common_skill.canonicalize().unwrap()
+    );
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+    std::fs::remove_dir_all(&p).unwrap();
+
+    // 非 git 仓库回退到 .vibec/SKILL.md
+    let non_git = std::env::temp_dir().join(format!(
+        "vibec-non-git-skill-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&non_git).unwrap();
+    assert_eq!(vibec_core::store::ensure_skill(&non_git).unwrap(), "created");
+    let local_skill = non_git.join(".vibec/SKILL.md");
+    assert!(local_skill.is_file());
+    assert_eq!(vibec_core::store::skill_path(&non_git), local_skill);
+    assert_eq!(vibec_core::store::ensure_skill(&non_git).unwrap(), "same");
+    std::fs::remove_dir_all(non_git).unwrap();
+}
+
+#[test]
+fn merge_ignores_untracked_vibec_files_but_blocks_tracked_and_other_dirty() {
+    let p = repo();
+    std::fs::create_dir_all(p.join(".vibec")).unwrap();
+    std::fs::write(p.join(".vibec/SKILL.md"), "旧规则").unwrap();
+    git(&p, &["add", ".vibec/SKILL.md"]);
+    git(&p, &["commit", "-m", "提交工程级 SKILL"]);
+
+    assert_eq!(vibec_core::store::ensure_skill(&p).unwrap(), "created");
+    let feat = issue(&p);
+    let wt = commit(&p, "pr/1-a", &feat, 2);
+    let st = submit(&p, "pr/1-a", None);
+    act(&p, json!({"type":"merge_pr","prId":st.prs[0].id}));
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+    act(
+        &p,
+        json!({"type":"set_tutorial","issueId":1,"steps":[{"do":"上电观察指示灯","expect":"LED 常亮"}]}),
+    );
+    act(
+        &p,
+        json!({"type":"submit_uat","issueId":1,"commit":git(&p,&["rev-parse",&feat]),"verdict":"pass","steps":[{"ok":true,"note":"亮","images":[]}]}),
+    );
+
+    // 写入 .vibec 未跟踪文件（如 layout.json、symbols-cache）
+    std::fs::write(p.join(".vibec/layout.json"), "{}").unwrap();
+    std::fs::write(p.join(".vibec/symbols-cache-v1.json"), "{}").unwrap();
+
+    // 脏了已跟踪的 .vibec/SKILL.md 与其他未跟踪文件，必须拦截并列出路径
+    std::fs::write(p.join(".vibec/SKILL.md"), "人为修改").unwrap();
+    std::fs::write(p.join("scratch.txt"), "临时文件").unwrap();
+    let err = flow::act(&p, json!({"type":"merge_final","issueId":1}))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("工作区有未提交的改动"), "{err}");
+    assert!(err.contains(".vibec/SKILL.md"), "{err}");
+    assert!(err.contains("scratch.txt"), "{err}");
+
+    // 恢复已跟踪文件并移除非 .vibec 未跟踪文件后，只剩 .vibec 下未跟踪文件，应能合并到 main
+    git(&p, &["checkout", "--", ".vibec/SKILL.md"]);
+    std::fs::remove_file(p.join("scratch.txt")).unwrap();
+    let st = act(&p, json!({"type":"merge_final","issueId":1}));
+    assert_eq!(st.issues[0].status, "closed");
+    assert!(p.join(".vibec/layout.json").is_file());
+    assert!(p.join(".vibec/symbols-cache-v1.json").is_file());
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn uat_tutorial_optional_fail_limit_and_prompt_rules() {
+    let p = repo();
+    let feat = issue(&p);
+    let wt = commit(&p, "pr/1-a", &feat, 2);
+    let st = submit(&p, "pr/1-a", None);
+    act(&p, json!({"type":"merge_pr","prId":st.prs[0].id}));
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+
+    // 省略 fail 应成功，且默认空串、source="ai"
+    let st = act(
+        &p,
+        json!({"type":"set_tutorial","issueId":1,"steps":[{"do":"串口发送 T?","expect":"回复 temp=xx.x,alarm=0/1"}]}),
+    );
+    assert_eq!(st.uats[0].tutorial[0].fail, "");
+    assert_eq!(st.uats[0].tutorial[0].source, "ai");
+    let hash_omitted = st.uats[0].tutorial_hash.clone();
+
+    // fail 为 null 与显式 "" 计算出的 tutorialHash 保持一致
+    let st = act(
+        &p,
+        json!({"type":"set_tutorial","issueId":1,"steps":[{"do":"串口发送 T?","expect":"回复 temp=xx.x,alarm=0/1","fail":null}]}),
+    );
+    assert_eq!(st.uats[0].tutorial_hash, hash_omitted);
+
+    // 兼容旧数据含非空 fail
+    let _ = act(
+        &p,
+        json!({"type":"set_tutorial","issueId":1,"steps":[{"do":"串口发送 T?","expect":"回复 temp=xx.x,alarm=0/1","fail":"超时无回复"}]}),
+    );
+
+    // 必填 do/expect 与空数组、上限 6 条校验
+    assert!(
+        flow::act(
+            &p,
+            json!({"type":"set_tutorial","issueId":1,"steps":[{"do":"  ","expect":"ok"}]})
+        )
+        .is_err()
+    );
+    assert!(
+        flow::act(
+            &p,
+            json!({"type":"set_tutorial","issueId":1,"steps":[{"do":"ok","expect":" "}]})
+        )
+        .is_err()
+    );
+    assert!(flow::act(&p, json!({"type":"set_tutorial","issueId":1,"steps":[]})).is_err());
+    let seven: Vec<_> = (1..=7)
+        .map(|i| json!({"do": format!("步骤{i}"), "expect": "正常"}))
+        .collect();
+    let err = flow::act(&p, json!({"type":"set_tutorial","issueId":1,"steps": seven}))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("最多 6"), "{err}");
+
+    let six: Vec<_> = (1..=6)
+        .map(|i| json!({"do": format!("步骤{i}"), "expect": "正常"}))
+        .collect();
+    act(&p, json!({"type":"set_tutorial","issueId":1,"steps": six}));
+    assert!(
+        flow::act(
+            &p,
+            json!({"type":"add_tutorial_step","issueId":1,"step":{"do":"第7步","expect":"正常"}})
+        )
+        .is_err()
+    );
+
+    // 保存一个无 fail 的用户步骤并提交 UAT 通过，再验证提示词规则
+    act(
+        &p,
+        json!({"type":"set_tutorial","issueId":1,"steps":[{"do":"串口发送 T?","expect":"回复 temp=xx.x,alarm=0/1","source":"user"}]}),
+    );
+    act(
+        &p,
+        json!({"type":"submit_uat","issueId":1,"commit":git(&p,&["rev-parse",&feat]),"verdict":"pass","steps":[{"ok":true,"note":"ok","images":[]}]}),
+    );
+    let prompt = flow::build_prompt(&p, vec![1], vec![], String::new()).unwrap();
+    assert!(prompt.contains(&vibec_core::store::skill_path(&p).display().to_string()));
+    assert!(prompt.contains("2–4 条"));
+    assert!(prompt.contains("禁止让用户核对 git 历史"));
+    assert!(prompt.contains("Markdown"));
+    assert!(prompt.contains("串口发送 T?"));
+    assert!(prompt.contains("- 操作：串口发送 T? → 应看到：回复 temp=xx.x,alarm=0/1\n"));
     std::fs::remove_dir_all(p).unwrap();
 }

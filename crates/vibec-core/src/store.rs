@@ -192,23 +192,29 @@ pub fn save_layout(root: &Path, l: &Layout) -> Result<()> {
     write_json(&dir(root).join("layout.json"), l)
 }
 
-/// 随 vibec 发布的 skill：初始化 / 打开工程时放进 .vibec/SKILL.md，harness 按提示词里的路径读取
+/// 随 vibec 发布的 skill：git 仓库放进 `<git-common-dir>/vibec/SKILL.md`，非 git 仓库退回 `.vibec/SKILL.md`
 pub const SKILL_MD: &str = include_str!("../../../skills/vibec/SKILL.md");
 
-/// 确保工程里的 .vibec/SKILL.md 是当前版本。返回 "created" / "updated" / "same"
+/// SKILL.md 存放路径：git 仓库放在 `<git-common-dir>/vibec/SKILL.md`（与循环数据同目录，不污染工作区）；
+/// 非 git 仓库退回 `.vibec/SKILL.md`。
+pub fn skill_path(root: &Path) -> PathBuf {
+    crate::flow::data_dir(root)
+        .map(|d| d.join("SKILL.md"))
+        .unwrap_or_else(|_| dir(root).join("SKILL.md"))
+}
+
+/// 确保 SKILL.md 是当前版本。返回 "created" / "updated" / "same"
 pub fn ensure_skill(root: &Path) -> Result<&'static str> {
-    let p = dir(root).join("SKILL.md");
-    let want = SKILL_MD.replace("
-", "
-");
+    let p = skill_path(root);
+    let want = SKILL_MD.replace("\r\n", "\n");
     let status = match std::fs::read_to_string(&p) {
-        Ok(cur) if cur.replace("
-", "
-") == want => return Ok("same"),
+        Ok(cur) if cur.replace("\r\n", "\n") == want => return Ok("same"),
         Ok(_) => "updated",
         Err(_) => "created",
     };
-    std::fs::create_dir_all(dir(root))?;
+    if let Some(parent) = p.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     std::fs::write(&p, want)?;
     Ok(status)
 }

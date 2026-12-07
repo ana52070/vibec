@@ -7,6 +7,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "flow_init.rs"]
+mod init;
+pub use init::{InitFile, InitPreview, init_preview, init_repo, init_repo_checked};
+
 // ---------- git 基础（与 git.rs 同款写法） ----------
 
 fn git_command(root: &Path, args: &[&str]) -> Command {
@@ -236,6 +240,12 @@ pub struct SmallPr {
     pub blocked: bool,
 }
 
+const MAX_TUTORIAL_STEPS: usize = 6;
+
+fn de_opt_string<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UatStep {
@@ -243,7 +253,7 @@ pub struct UatStep {
     pub do_text: String,
     #[serde(default)]
     pub expect: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_string")]
     pub fail: String,
     /// ai | user
     #[serde(default = "ai_source")]
@@ -571,6 +581,42 @@ fn remove_worktree(root: &Path, wt: &Path) {
     }
 }
 
+fn is_vibec_rel(p: &str) -> bool {
+    p.split('/')
+        .next()
+        .is_some_and(|first| first.eq_ignore_ascii_case(".vibec"))
+}
+
+fn is_vibec_untracked(path: &str, prefix: &str) -> bool {
+    is_vibec_rel(path)
+        || (!prefix.is_empty() && path.strip_prefix(prefix).is_some_and(is_vibec_rel))
+}
+
+fn dirty_worktree_paths(root: &Path, top: &Path) -> Result<Vec<String>> {
+    let prefix = git_s(root, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    let raw = git(
+        top,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    )?;
+    let mut records = raw.split(|&b| b == 0).filter(|r| !r.is_empty());
+    let mut dirty = vec![];
+    while let Some(rec) = records.next() {
+        if rec.len() < 4 {
+            continue;
+        }
+        let (x, y) = (rec[0] as char, rec[1] as char);
+        let path = String::from_utf8_lossy(&rec[3..]).into_owned();
+        if matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C') {
+            let _ = records.next();
+        }
+        if x == '?' && y == '?' && is_vibec_untracked(&path, &prefix) {
+            continue;
+        }
+        dirty.push(path);
+    }
+    Ok(dirty)
+}
+
 /// 把 source 分支以 --no-ff 合进 target 分支，返回 target 的新 HEAD。
 /// 全程不碰用户工作区：目标分支正被主工作区检出时除外（要求工作区干净，直接在本工作区合）。
 fn merge_branch(
@@ -597,8 +643,18 @@ fn merge_branch(
             if PathBuf::from(owner).canonicalize()? != top.canonicalize()? {
                 bail!("目标分支 {target} 已被其他 worktree 检出：{owner}，请先释放该分支");
             }
-            if !git_s(root, &["status", "--porcelain", "--untracked-files=all"])?.is_empty() {
-                bail!("工作区有未提交的改动，无法合并到当前分支 {target}");
+            let dirty = dirty_worktree_paths(root, &top)?;
+            if !dirty.is_empty() {
+                let shown: Vec<&str> = dirty.iter().take(5).map(String::as_str).collect();
+                let more = if dirty.len() > 5 {
+                    format!(" 等共 {} 个文件", dirty.len())
+                } else {
+                    String::new()
+                };
+                bail!(
+                    "工作区有未提交的改动，无法合并到当前分支 {target}：{}{more}",
+                    shown.join("、")
+                );
             }
             return Ok(true);
         }
@@ -1168,6 +1224,15 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
             let mut steps: Vec<UatStep> =
                 serde_json::from_value(action.get("steps").cloned().unwrap_or(Value::Null))
                     .context("教程步骤格式不对")?;
+            if steps.is_empty() {
+                bail!("教程至少需要 1 条验收步骤");
+            }
+            if steps.len() > MAX_TUTORIAL_STEPS {
+                bail!(
+                    "UAT 教程最多 {MAX_TUTORIAL_STEPS} 条（推荐 2–4 条行为清单），当前 {} 条，请精简后再保存",
+                    steps.len()
+                );
+            }
             let mut users: Vec<UatStep> = read_json(&vibec_dir(root).join("uat/user-steps.json"))?;
             for s in &mut steps {
                 validate_step(s)?;
@@ -1192,6 +1257,9 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
                     .context("教程步骤格式不对")?;
             step.source = "user".into();
             let mut data = load_uat(root, issue_id)?;
+            if data.tutorial.len() >= MAX_TUTORIAL_STEPS {
+                bail!("UAT 教程最多 {MAX_TUTORIAL_STEPS} 条，当前已达上限，请先精简再添加");
+            }
             validate_step(&step)?;
             let mut users: Vec<UatStep> = read_json(&vibec_dir(root).join("uat/user-steps.json"))?;
             users.push(step.clone());
@@ -1296,8 +1364,8 @@ fn act_create_issue(root: &Path, action: &Value) -> Result<()> {
 }
 
 fn validate_step(s: &UatStep) -> Result<()> {
-    if s.do_text.trim().is_empty() || s.expect.trim().is_empty() || s.fail.trim().is_empty() {
-        bail!("教程每步必须填写 do/expect/fail");
+    if s.do_text.trim().is_empty() || s.expect.trim().is_empty() {
+        bail!("教程每步必须填写 do（操作）和 expect（应看到）");
     }
     if s.source != "ai" && s.source != "user" {
         bail!("步骤来源只能是 ai/user");
@@ -1638,6 +1706,8 @@ pub fn build_prompt(
     comments: Vec<String>,
     extra: String,
 ) -> Result<String> {
+    // 提示词指向的 SKILL.md 必须真实存在：工程可能是先打开、后初始化 git 的（当时写在 .vibec/）
+    crate::store::ensure_skill(root)?;
     Ok(render_prompt(
         &state(root)?,
         &issues,
@@ -1655,8 +1725,10 @@ pub fn render_prompt(
     project_root: &str,
     storage_dir: &str,
 ) -> String {
+    let skill_path = Path::new(storage_dir).join("SKILL.md");
     let mut out = format!(
-        "请根据以下 issue、评论和 UAT 证据完成本轮协作，提交可供用户审阅的小 PR。\n\n## 固定规矩\n1. 先逐条回应评论，再做新需求。一个 PR 只装一个意图；每个 issue 一轮最多 3 个待审 PR。\n2. 真分支与独立 worktree：`git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短述> feat/<issue>-<短述>`，叠栈基于被依赖 PR 分支。正常修改、编译、测试、git commit。\n3. 用 `vibec -C \"{project_root}\" pr submit --issue <id> --branch <pr分支> --title <标题> --file desc.json` 登记。五段 sections{{what,why,principle,impact,verify}}：改什么、真实取舍、原理锚定代码行并给数值例子、线程/中断/共享数据影响、自动证据与手动验证方法。\n4. 打回后在同一分支继续提交并重新 submit，用 replies:[{{commentId,text}}] 逐条回应未处理评论。\n5. AI 不得执行合并、打回、UAT 提交、最终合并；这些由用户操作。不得直接改 main/master。\n6. 全部小 PR 合完后先同步主干最新提交进 feat，解冲突并编译；写功能汇总和 UAT 教程，每步 do/expect/fail，参考 PR verify 与用户积累步骤。\n7. 所有 vibec 命令带 `-C \"{project_root}\"`。完成后汇报 PR、issue、评论回应和剩余工作。\n\n## 本轮 issue\n"
+        "请先阅读工作规则 `{}`，再根据以下 issue、评论和 UAT 证据完成本轮协作，提交可供用户审阅的小 PR。\n\n## 固定规矩\n1. 先逐条回应评论，再做新需求。一个 PR 只装一个意图；每个 issue 一轮最多 3 个待审 PR。\n2. 真分支与独立 worktree：`git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短述> feat/<issue>-<短述>`，叠栈基于被依赖 PR 分支。正常修改、编译、测试、git commit。\n3. 用 `vibec -C \"{project_root}\" pr submit --issue <id> --branch <pr分支> --title <标题> --file desc.json` 登记。五段 sections{{what,why,principle,impact,verify}}：改什么、真实取舍、原理锚定代码行并给数值例子、线程/中断/共享数据影响、自动证据与手动验证方法。\n4. 打回后在同一分支继续提交并重新 submit，用 replies:[{{commentId,text}}] 逐条回应未处理评论。\n5. AI 不得执行合并、打回、UAT 提交、最终合并；这些由用户操作。不得直接改 main/master。\n6. 全部小 PR 合完后先同步主干最新提交进 feat，解冲突并编译；写功能汇总和 UAT 教程。UAT 教程写成 2–4 条轻量行为清单（上限 6 条，超出将报错要求精简），每条必填 do/expect（fail 可选，一般留空），用一句「操作 → 应看到」只写用户可直接观察的现象（上板现象、串口输出、界面表现），禁止让用户核对 git 历史、提交号、代码行号或源码内容。示例：{{\"do\":\"串口发送 T?\",\"expect\":\"回复 temp=xx.x,alarm=0/1\"}}。可参考 PR verify 与用户积累步骤。\n7. 表达格式：PR 五段说明（sections 的 what/why/principle/impact/verify）、功能汇总、评论回复、UAT 条目均使用 Markdown（标题、列表、表格、`行内代码`、代码块均可，可少量 HTML），段落要分行分点，不要写成一整段。\n8. 所有 vibec 命令带 `-C \"{project_root}\"`。完成后汇报 PR、issue、评论回应和剩余工作。\n\n## 本轮 issue\n",
+        skill_path.display()
     );
     for i in st.issues.iter().filter(|i| issues.contains(&i.id)) {
         out.push_str(&format!(
@@ -1706,10 +1778,14 @@ pub fn render_prompt(
         out.push_str("\n## 用户积累的验收步骤（写教程时参考）\n");
     }
     for s in &st.user_steps {
-        out.push_str(&format!(
-            "- 做：{}；应看到：{}；失败：{}\n",
-            s.do_text, s.expect, s.fail
-        ));
+        if s.fail.trim().is_empty() {
+            out.push_str(&format!("- 操作：{} → 应看到：{}\n", s.do_text, s.expect));
+        } else {
+            out.push_str(&format!(
+                "- 操作：{} → 应看到：{}（算失败：{}）\n",
+                s.do_text, s.expect, s.fail
+            ));
+        }
     }
     if !extra.trim().is_empty() {
         out.push_str(&format!("\n## 附加要求\n{}\n", extra.trim()));

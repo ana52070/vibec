@@ -60,7 +60,8 @@ export default function App() {
     const timer = window.setInterval(refresh, 4000);
     window.addEventListener('focus', refresh);
     window.addEventListener('visibilitychange', refresh);
-    return () => { disposed = true; clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('visibilitychange', refresh); };
+    window.addEventListener('vibec:git-initialized', refresh);
+    return () => { disposed = true; clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('visibilitychange', refresh); window.removeEventListener('vibec:git-initialized', refresh); };
   }, [project?.root]);
   const loopSummary = loopCounts(loopState);
 
@@ -249,7 +250,7 @@ export default function App() {
         setAnswers(p.layout.answers ?? {});
         setStickies(p.layout.stickies ?? []);
         if (p.skill === "created" || p.skill === "updated") {
-          setFlash(p.skill === "created" ? "已在 .vibec/SKILL.md 放好 AI 规则" : "已把 .vibec/SKILL.md 更新到最新版");
+          setFlash(p.skill === "created" ? "已放好 AI 规则（SKILL.md）" : "已把 AI 规则（SKILL.md）更新到最新版");
           window.setTimeout(() => setFlash(null), 4000);
         }
         void refreshLive();
@@ -303,6 +304,12 @@ export default function App() {
     return () => {
       un.then((f) => f());
     };
+  }, [refreshLive]);
+
+  useEffect(() => {
+    const initialized = () => { void refreshLive(); };
+    window.addEventListener("vibec:git-initialized", initialized);
+    return () => window.removeEventListener("vibec:git-initialized", initialized);
   }, [refreshLive]);
 
   // 浏览器预览保存后也刷新工程，使画布说明状态与源码保持一致。

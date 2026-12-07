@@ -65,6 +65,11 @@
 .loop-dialog input, .loop-dialog textarea { display: block; width: 100%; margin-top: 8px; padding: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; font: 12.5px var(--sans); }
 .loop-dialog textarea { resize: vertical; }
 .loop-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+.loop-slug-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.loop-slug-heading label { margin:0; }
+.loop-slug-candidates { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+.loop-slug-candidates button { border-radius:20px; font-size:11px; overflow-wrap:anywhere; }
+.loop-slug-candidates button[aria-pressed=true] { border-color:var(--ink); background:var(--hover); }
 .loop-placeholder { padding: 24px; overflow: auto; }
 .loop-drawer { position: absolute; z-index: 20; inset: 0 0 0 auto; width: min(520px, 100%); padding: 24px; border-left: 1px solid var(--rule); background: var(--paper); }
 @media (max-width: 1200px) { .loop-tree > header .loop-muted { display: none; } .loop-tree > header button { margin-left: auto; } .loop-columns { grid-template-columns: 230px minmax(320px, 1fr) 290px; } }
@@ -102,3 +107,23 @@
 .gt-legend i { width: 14px; height: 2px; border-radius: 1px; }
 .gt-legend .gt-ring { width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--accent); box-sizing: border-box; }
 .gt-legend .gt-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
+
+/* 初始化引导：网格、文字层级和细分隔线。 */
+.loop-init-area { grid-column: 2 / -1; display: grid; place-items: start center; padding: 48px 24px 24px; overflow: auto; }
+.loop-init-card { width: min(100%, 440px); border: 1px solid var(--rule); border-top: 3px solid var(--ink); padding: 28px; }
+.loop-init-card .loop-primary { margin-top: 16px; }
+.loop-init-dialog { max-height: 75vh; overflow: auto; }
+.loop-init-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; margin: 20px 0; }
+.loop-init-dialog label { display: block; font-size: 12px; }
+.loop-init-dialog input, .loop-init-dialog textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 8px; padding: 10px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 2px; font: 12px/1.6 var(--mono); }
+.loop-init-dialog textarea { resize: vertical; }
+.loop-init-files { min-width: 0; }
+.loop-init-stats { display: grid; grid-template-columns: 1fr 1fr; border-block: 1px solid var(--rule); padding: 12px 0; }
+.loop-init-stats strong { font-size: 22px; font-weight: 500; }
+.loop-init-stats small { display: block; font: 11px var(--sans); color: var(--mute); margin-top: 4px; }
+.loop-init-files ol { list-style: none; padding: 0; margin: 0; font: 11px/1.5 var(--mono); }
+.loop-init-files li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.loop-init-files li > span:first-child { overflow-wrap: anywhere; }
+.loop-init-files li > span:last-child { text-align: right; }
+.loop-init-files li small { display: block; }
+@media (max-width: 700px) { .loop-init-grid { grid-template-columns: minmax(0, 1fr); } }

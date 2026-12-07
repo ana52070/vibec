@@ -9,6 +9,10 @@ use std::{
 use vibec_core::flow;
 #[derive(Subcommand)]
 pub enum LoopCmd {
+    /// 只读预览初始化，stdin JSON 为 {gitignoreText?:string}
+    InitPreview { #[arg(long)] json: bool },
+    /// 确认初始提交，stdin JSON 为 {gitignoreText,message,previewFingerprint}
+    InitRepo { #[arg(long)] json: bool },
     /// 读取 issue、PR、UAT 与 Git 树总览
     State {
         #[arg(long)]
@@ -33,7 +37,7 @@ pub enum LoopCmd {
         #[arg(long)]
         json: bool,
     },
-    /// 写入最终 PR 功能汇总，输入 JSON 字符串或 {summary}
+    /// 写入最终 PR 功能汇总，输入 JSON 字符串或 {summary}（支持 Markdown 分点排版）
     Summary {
         issue_id: u32,
         #[arg(long)]
@@ -106,7 +110,7 @@ pub enum IssueCmd {
 }
 #[derive(Subcommand)]
 pub enum PrCmd {
-    /// 登记真实 PR 分支；同一分支更新原 PR，stdin 或 --file 读取五段说明和 replies
+    /// 登记真实 PR 分支；同一分支更新原 PR，stdin 或 --file 读取五段 Markdown 说明和 replies
     Submit {
         #[arg(long)]
         issue: u32,
@@ -176,7 +180,7 @@ pub enum PrCmd {
 }
 #[derive(Subcommand)]
 pub enum UatCmd {
-    /// 写入教程：stdin 或 --file JSON 数组，或 {steps:[...]}
+    /// 写入轻量验收行为清单（建议 2–4 条、上限 6 条）：stdin 或 --file JSON 数组或 {steps:[{do,expect,fail?,source?}]}，支持 Markdown
     Tutorial {
         issue_id: u32,
         #[arg(long)]
@@ -440,6 +444,15 @@ fn show_pr(p: &flow::SmallPr, st: &flow::FlowState) {
 }
 pub fn run_loop(root: &Path, cmd: LoopCmd) -> Result<()> {
     match cmd {
+        LoopCmd::InitPreview { json: _ } => {
+            let v = input(None)?;
+            let text = v.get("gitignoreText").filter(|s| !s.is_null()).map(|s| s.as_str().context("gitignoreText 必须是字符串")).transpose()?;
+            print(flow::init_preview(root, text)?)
+        }
+        LoopCmd::InitRepo { json: _ } => {
+            let v = input(None)?;
+            print(flow::init_repo_checked(root, v["gitignoreText"].as_str().context("需要 gitignoreText")?, v["message"].as_str().context("需要 message")?, v["previewFingerprint"].as_str().context("需要先预览并传入 previewFingerprint")?)?)
+        }
         LoopCmd::State { json, no_graph } => {
             let st = flow::state(root)?;
             if json {

@@ -85,7 +85,9 @@ export function CommitsPanel(p: CommitsProps) {
       <div className="gp-empty">
         这个工程还不是 git 仓库。
         <br />
-        让 harness 执行 <code>git init</code> 并提交一次，之后就能在这里按提交审阅 AI 的改动。
+        准备初始提交后，就能在这里按提交审阅 AI 的改动。
+        <br />
+        <button onClick={() => window.dispatchEvent(new Event('vibec:open-loop'))}>前往一键初始化 Git</button>
       </div>
     );
   const toggle = (t: string) => {

@@ -22,6 +22,30 @@ function vibecWeb(): Plugin {
           return res.end("浏览器预览需要设置环境变量 VIBEC_ROOT");
         }
         const url = new URL(req.url, "http://x");
+        if (url.pathname.startsWith('/__vibec/ai/')) {
+          const op = url.pathname.slice('/__vibec/ai/'.length);
+          if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end('禁止跨站 AI 操作'); }
+          const run = (body = '') => {
+            const child = execFile(exe, ['ai', op], { windowsHide: true, maxBuffer: 2 << 20, encoding: 'utf8' }, (error, stdout, stderr) => {
+              res.statusCode = error ? 400 : 200;
+              res.setHeader('content-type', 'application/json; charset=utf-8');
+              res.end(error ? stderr || 'AI 命令执行失败' : stdout);
+            });
+            child.stdin?.on('error', () => {}); child.stdin?.end(body);
+          };
+          if (req.method === 'GET' && op === 'config') return void run();
+          if (req.method !== 'POST' || !['set', 'test', 'slug'].includes(op)) { res.statusCode = 405; return res.end('无效 AI 接口或方法'); }
+          if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') { res.statusCode = 415; return res.end('需要 application/json'); }
+          let body = ''; let size = 0; req.setEncoding('utf8');
+          req.on('data', c => { size += Buffer.byteLength(c); if (size <= 1024 * 1024) body += c; });
+          req.on('end', () => {
+            if (size > 1024 * 1024) { res.statusCode = 413; return res.end('AI 参数超过 1 MiB'); }
+            // 解析错误不回显输入，避免暴露 API Key。
+            try { JSON.parse(body); } catch { res.statusCode = 400; return res.end('AI 参数 JSON 格式无效'); }
+            run(body);
+          });
+          return;
+        }
         if (url.pathname.startsWith('/__vibec/loop/')) {
           const op = url.pathname.slice('/__vibec/loop/'.length);
           const run = (args: string[], body?: string) => {
@@ -39,7 +63,7 @@ function vibecWeb(): Plugin {
             if (op === 'file') return void run(['file', '--json', '--', q('prId'), q('rel')]);
             if (op === 'image') return void run(['image', '--json', '--', q('issueId'), q('name')]);
           }
-          if (req.method !== 'POST' || !['act', 'prompt', 'save-image'].includes(op)) { res.statusCode = 405; return res.end('无效方法或循环接口'); }
+          if (req.method !== 'POST' || !['act', 'prompt', 'save-image', 'init-preview', 'init-repo'].includes(op)) { res.statusCode = 405; return res.end('无效方法或循环接口'); }
           if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end('禁止跨站循环操作'); }
           if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') { res.statusCode = 415; return res.end('需要 application/json'); }
           let body = ''; let size = 0; let oversized = false; req.setEncoding('utf8');
@@ -49,6 +73,7 @@ function vibecWeb(): Plugin {
             try {
               const v = JSON.parse(body);
               if (op === 'act') run(['act', '--json'], body);
+              else if (op === 'init-preview' || op === 'init-repo') run([op, '--json'], body);
               else if (op === 'prompt') run(['prompt', '--json', ...(v.issues?.length ? ['--issues', v.issues.join(',')] : []), ...(v.comments?.length ? ['--comments', v.comments.join(',')] : []), `--extra=${v.extra ?? ''}`]);
               else run(['save-image', '--json', String(v.issueId)], JSON.stringify({ name: v.name, dataBase64: v.dataBase64 }));
             } catch (e) { res.statusCode = 400; res.end(String(e)); }

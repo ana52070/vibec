@@ -14,3 +14,6 @@ walkdir = "2.5.1"
 regex = "1"
 encoding_rs = "0.8"
 base64 = "0.23"
+ignore = "0.4"
+ureq = { version = "2.12", features = ["json"] }
+url = "2"

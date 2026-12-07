@@ -511,6 +511,10 @@ body { font-size: var(--set-ui-font-size); }
 .set-switch[aria-checked=true] i { transform:translateX(16px); }
 .set-card textarea { border-radius:10px; min-height:88px; }
 .set-card .set-text { border-radius:9px; }
+.set-ai-fields { border:0; margin:0; padding:0; min-width:0; }
+.set-ai-fields:disabled { opacity:.65; }
+.set-ai-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+.set-ai-fields .set-current + button { margin-top:10px; }
 .set-card button:focus-visible,.set-nav button:focus-visible { outline:2px solid var(--mute); outline-offset:2px; }
 
 /* et-：指针拖动反馈和工程名菜单 */

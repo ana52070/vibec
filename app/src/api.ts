@@ -221,6 +221,14 @@ const getJson = async (u: string) => {
   return r.json();
 };
 
+export interface AiConfig { baseUrl: string; model: string; hasKey: boolean }
+export interface AiSave { baseUrl: string; model: string; key?: string | null }
+const aiPost = async <T,>(op: string, data: object): Promise<T> => {
+  const r = await fetch(`/__vibec/ai/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+};
+
 const gitPost = async <T,>(op: string, data: object): Promise<T> => {
   const r = await fetch(`/__vibec/git-${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   if (!r.ok) throw new Error(await r.text());
@@ -237,7 +245,13 @@ const loopPost = async <T,>(op: string, data: object): Promise<T> => {
   if (!r.ok) throw new Error(await r.text()); return r.json();
 };
 const web = {
+  aiConfig: (): Promise<AiConfig> => getJson('/__vibec/ai/config'),
+  aiSave: (config: AiSave): Promise<AiConfig> => aiPost('set', config),
+  aiTest: async (): Promise<void> => { await aiPost('test', {}); },
+  aiSlugs: (title: string, body: string): Promise<string[]> => aiPost('slug', { title, body }),
   loopState: (): Promise<LoopState> => getJson('/__vibec/loop/state'),
+  loopInitPreview: (gitignoreText?: string): Promise<InitPreview> => loopPost('init-preview', { gitignoreText }),
+  loopInitRepo: (gitignoreText: string, message: string, previewFingerprint: string): Promise<LoopState> => loopPost('init-repo', { gitignoreText, message, previewFingerprint }),
   loopAct: (action: LoopAction): Promise<LoopState> => loopPost('act', action),
   loopPrompt: (options: PromptOptions): Promise<string> => loopPost('prompt', options),
   loopChanges: (prId: string): Promise<Changes> => getJson(`/__vibec/loop/changes?prId=${encodeURIComponent(prId)}`),
@@ -315,6 +329,12 @@ const web = {
 export const api = inTauri
   ? {
       loopState: () => invoke<LoopState>('loop_state'),
+      aiConfig: () => invoke<AiConfig>('ai_config'),
+      aiSave: (config: AiSave) => invoke<AiConfig>('ai_save', { config }),
+      aiTest: () => invoke<void>('ai_test'),
+      aiSlugs: (title: string, body: string) => invoke<string[]>('ai_slugs', { title, body }),
+      loopInitPreview: (gitignoreText?: string) => invoke<InitPreview>('loop_init_preview', { gitignoreText: gitignoreText ?? null }),
+      loopInitRepo: (gitignoreText: string, message: string, previewFingerprint: string) => invoke<LoopState>('loop_init_repo', { gitignoreText, message, previewFingerprint }),
       loopAct: (action: LoopAction) => invoke<LoopState>('loop_act', { action }),
       loopPrompt: (options: PromptOptions) => invoke<string>('loop_prompt', { issues: options.issues ?? [], comments: options.comments ?? [], extra: options.extra ?? '' }),
       loopChanges: (prId: string) => invoke<Changes>('loop_changes', { prId }),
@@ -454,7 +474,7 @@ export interface SmallPr {
   created: number; mergedSha: string | null; comments: PrComment[]; diff: PrFileDiff[];
   checkFindings: number | null; checkDetails: string[]; head: string; baseCommit: string; blocked: boolean;
 }
-export interface UatStep { do: string; expect: string; fail: string; source: 'ai' | 'user' }
+export interface UatStep { do: string; expect: string; fail?: string; source: 'ai' | 'user' }
 export interface UatStepResult { ok: boolean | null; note: string; images: string[] }
 export interface UatReport { commit: string; verdict: 'pass' | 'fail'; submittedAt: number; tutorialHash: string; steps: UatStepResult[] }
 export interface UatEntry { tutorialHash: string; issueId: number; tutorial: UatStep[]; report: UatReport | null; valid: boolean }
@@ -465,6 +485,11 @@ export interface LoopState {
   isRepo: boolean; currentBranch: string | null; mainHead: string | null;
   issues: LoopIssue[]; prs: SmallPr[]; uats: UatEntry[]; graph: GraphData;
   warnings: string[]; userSteps: UatStep[];
+}
+export interface InitPreview {
+  fingerprint: string; warnings: string[];
+  gitignore: string; appended: boolean; files: number; bytes: number;
+  largest: { path: string; size: number }[];
 }
 export interface PrFile { file: string; old: string | null; new: string | null; baseCommit: string; head: string }
 export interface PromptOptions { issues?: number[]; comments?: string[]; extra?: string }
