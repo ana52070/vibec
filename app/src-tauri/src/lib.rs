@@ -19,14 +19,36 @@ const LAUNCHER: &str = "launcher";
 static LAYOUT_WRITE: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
-async fn read_requests(window: WebviewWindow, st: State<'_, AppState>) -> R<Vec<vibec_core::requests::Request>> {
-    Ok(vibec_core::requests::load(&root_of(&st, &window)?).map_err(err)?.requests)
+async fn loop_state(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::flow::FlowState> {
+    let root=root_of(&st,&window)?;
+    tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::state(&root).map_err(err)).await.map_err(err)?
 }
-
 #[tauri::command]
-async fn save_requests(window: WebviewWindow, st: State<'_, AppState>, patches: Vec<serde_json::Value>) -> R<Vec<vibec_core::requests::Request>> {
-    let root = root_of(&st, &window)?;
-    tauri::async_runtime::spawn_blocking(move || vibec_core::requests::merge(&root, patches).map(|d| d.requests).map_err(err)).await.map_err(err)?
+async fn loop_act(window: WebviewWindow, st: State<'_, AppState>, action: serde_json::Value) -> R<vibec_core::flow::FlowState> {
+    let root=root_of(&st,&window)?;
+    tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::act(&root,action).map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn loop_prompt(window: WebviewWindow, st: State<'_, AppState>, issues: Vec<u32>, comments: Vec<String>, extra: String) -> R<String> {
+    let root=root_of(&st,&window)?;
+    tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::build_prompt(&root,issues,comments,extra).map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn loop_changes(window: WebviewWindow, st: State<'_, AppState>, pr_id: String) -> R<vibec_core::git::Changes> {
+    let root=root_of(&st,&window)?;
+    tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::pr_changes(&root,&pr_id).map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn loop_file(window: WebviewWindow, st: State<'_, AppState>, pr_id: String, rel: String) -> R<vibec_core::flow::PrFile> {
+    vibec_core::flow::pr_file(&root_of(&st,&window)?,&pr_id,&rel).map_err(err)
+}
+#[tauri::command]
+async fn loop_save_image(window: WebviewWindow, st: State<'_, AppState>, issue_id: u32, name: String, data_base64: String) -> R<String> {
+    vibec_core::flow::save_image(&root_of(&st,&window)?,issue_id,&name,&data_base64).map_err(err)
+}
+#[tauri::command]
+async fn loop_image(window: WebviewWindow, st: State<'_, AppState>, issue_id: u32, name: String) -> R<String> {
+    vibec_core::flow::read_image(&root_of(&st,&window)?,issue_id,&name).map_err(err)
 }
 
 #[tauri::command]
@@ -441,16 +463,6 @@ async fn git_changes(window: WebviewWindow, st: State<'_, AppState>, target: Str
 }
 
 #[tauri::command]
-async fn review_info(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::git::ReviewInfo> {
-    vibec_core::git::review_info(&root_of(&st, &window)?).map_err(err)
-}
-
-#[tauri::command]
-async fn review_mark(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::git::ReviewInfo> {
-    vibec_core::git::review_mark(&root_of(&st, &window)?).map_err(err)
-}
-
-#[tauri::command]
 async fn save_reviewed(window: WebviewWindow, st: State<'_, AppState>, reviewed: BTreeMap<String, String>) -> R<()> {
     let root = root_of(&st, &window)?;
     let _write = LAYOUT_WRITE.lock().map_err(err)?;
@@ -465,17 +477,6 @@ async fn save_answers(window: WebviewWindow, st: State<'_, AppState>, answers: B
     let mut l = store::load_layout(&root).map_err(err)?;
     l.answers = answers;
     store::save_layout(&root, &l).map_err(err)
-}
-
-#[tauri::command]
-async fn read_ownership(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::ownership::OwnershipStore> {
-    vibec_core::ownership::load(&root_of(&st, &window)?).map_err(err)
-}
-
-#[tauri::command]
-async fn set_ownership(window: WebviewWindow, st: State<'_, AppState>, input: vibec_core::ownership::SetOwnershipInput) -> R<vibec_core::ownership::OwnershipStore> {
-    let root = root_of(&st, &window)?;
-    tauri::async_runtime::spawn_blocking(move || vibec_core::ownership::set_entry(&root, input).map_err(err)).await.map_err(err)?
 }
 
 // ---------- 安装 CLI ----------
@@ -588,14 +589,13 @@ pub fn run() {
             term::term_resize,
             term::term_kill,
             read_project_notes,
-            read_requests,
-            save_requests,
             write_project_notes,
             settings::get_settings,
             settings::save_settings,
             settings::open_settings,
             settings::settings_info,
             settings::open_settings_directory,
+            loop_state, loop_act, loop_prompt, loop_changes, loop_file, loop_save_image, loop_image,
             search_text,
             complete,
             recent_list,
@@ -629,12 +629,8 @@ pub fn run() {
             git_unstage,
             git_commit,
             git_changes,
-            review_info,
-            review_mark,
             save_reviewed,
             save_answers,
-            read_ownership,
-            set_ownership,
             tools_status,
             install_cli
         ])

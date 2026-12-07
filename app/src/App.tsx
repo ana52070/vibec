@@ -1,16 +1,12 @@
 import { MI } from "./menuIcons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type Finding, type OwnershipStore, type ReviewInfo, type GitInfo, type GitStatus, type ProjectView, type SetOwnershipInput, type Sticky } from "./api";
-import { pendingAnswers } from "./answers";
+import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type Finding, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
 import { createAnswerSaver } from "./answerSaver";
-import { OwnerRailIcon } from "./Ownership";
-import OwnershipPanel from "./OwnershipPanel";
-import { buildVerifyRequestSeed, effectiveLevel, summarizeOwnership } from "./ownershipModel";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
 import { ChecksPanel } from "./Findings";
-import { buildFixRequestText, findingCounts, findingsForFunction, findingsForVar } from "./findingsModel";
+import { findingCounts, findingsForFunction, findingsForVar } from "./findingsModel";
 import TerminalPanel from "./Terminal";
 import NotesPanel, { useProjectNotes } from "./NotesPanel";
 import EditorWorkspace from "./EditorWorkspace";
@@ -21,10 +17,6 @@ import DiffView from "./DiffView";
 import { CommitsPanel, WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
 import LaneCanvas from "./LaneCanvas";
-import ReviewPanel from "./ReviewPanel";
-import { buildLoopPrompt, copyLoopPrompt, copyPreparedPrompt, loopItems, type LoopInput } from './loopPrompt';
-import RequestsPanel, { RequestEditor } from './RequestsPanel';
-import { activeRequest, type Request, type RequestPatch } from './requests';
 import Explorer from "./Explorer";
 import { QuickOpen, useQuickOpenHotkey } from "./QuickOpen";
 import { SearchPanel } from "./SearchPanel";
@@ -41,7 +33,7 @@ const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
 /** 右侧图标栏：检查 / 变更单 / 审阅 / 负责 / 笔记 / 详情 / 提交 / 未提交改动 */
-type Rail = "checks" | "requests" | "review" | "owner" | "notes" | "info" | "commits" | "worktree";
+type Rail = "checks" | "notes" | "info" | "commits" | "worktree";
 
 export default function App() {
   const settings = useSettings();
@@ -81,58 +73,16 @@ export default function App() {
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [requests, setRequests] = useState<Request[]>([]);
-  const [requestEditor, setRequestEditor] = useState<Request | null>(null);
-  const [excluded, setExcluded] = useState<string[]>([]);
-  const [requestsCopied, setRequestsCopied] = useState(false);
-  const requestQueue = useRef<Promise<void>>(Promise.resolve());
-  const requestSequence = useRef(0);
-  const patchRequests = (patches: RequestPatch[]): Promise<void> => {
-    const sequence = ++requestSequence.current;
-    const task = requestQueue.current.catch(() => {}).then(async () => {
-      const items = await api.saveRequests(patches);
-      if (sequence === requestSequence.current) setRequests(old => JSON.stringify(old) === JSON.stringify(items) ? old : items);
-    });
-    requestQueue.current = task;
-    void task.catch(e => setError(String(e)));
-    return task;
-  };
-  useEffect(() => {
-    if (!project) return;
-    let alive = true;
-    const refresh = () => {
-      const seq = requestSequence.current;
-      requestQueue.current.catch(() => {}).then(() => api.requests()).then(items => {
-        if (alive && seq === requestSequence.current) setRequests(old => JSON.stringify(old) === JSON.stringify(items) ? old : items);
-      }).catch(e => { if (alive) setError(String(e)); });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 2000);
-    window.addEventListener('focus', refresh);
-    return () => { alive = false; clearInterval(timer); window.removeEventListener('focus', refresh); };
-  }, [project?.root]);
-  const draftCount = requests.filter(r => r.status === 'draft').length;
-  const editRequest = (seed: Partial<Request> & Pick<Request, 'kind'>) => {
-    const f = project?.functions.find(f => f.id === seed.target);
-    const existing = seed.id ? requests.find(r => r.id === seed.id) : seed.kind === 'spec' ? requests.find(r => r.kind === 'spec' && r.target === seed.target && activeRequest(r)) : undefined;
-    const spec = { summary: f?.annotation?.summary ?? '', steps: f?.annotation?.steps ?? [] };
-    setRequestEditor(existing ?? { id: crypto.randomUUID(), text: seed.kind === 'spec' ? '按新说明修改实现并更新注释' : '', status: 'draft', created: Math.floor(Date.now() / 1000), hash: f?.hash, ...(seed.kind === 'spec' ? { old: spec, new: spec } : {}), ...seed });
-  };
   const [flash, setFlash] = useState<string | null>(null);
   const ix = useMemo(() => (project ? buildIndex(project) : null), [project]);
   const checkCounts = useMemo(() => findingCounts(project?.findings), [project?.findings]);
-  const fixFinding = (f: Finding) => {
-    const fallback = f.related?.find(id => ix?.byId.has(id)) ?? project?.functions.find(fn => !fn.library && fn.file === f.file)?.id ?? project?.functions.find(fn => !fn.library)?.id ?? null;
-    const target = (f.function && ix?.byId.has(f.function) ? f.function : fallback);
-    editRequest({ kind: "modify", target, file: f.file, line: [f.line, f.line], text: buildFixRequestText(f) });
-  };
   const editorGroups = useEditorGroups();
   const { openFile } = editorGroups;
   const activeTab = editorGroups.currentTab?.rel ?? "canvas";
   const setActiveTab = (_key: string) => editorGroups.showCanvas();
   const [reveal, setReveal] = useState<{ rel: string; key: number }>();
   const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); };
-  const refreshExplorer = () => { api.reload().then(p => { setProject(p); if (p.ownership) { ownershipRef.current = p.ownership; setOwnership(p.ownership); } setVersion(v => v + 1); }).catch(e => setError(String(e))); };
+  const refreshExplorer = () => { api.reload().then(p => { setProject(p); setVersion(v => v + 1); }).catch(e => setError(String(e))); };
   const pathMatches = (rel: string, prefix: string) => rel === prefix || rel.startsWith(prefix + "/");
   const explorerRenamed = (from: string, to: string) => {
     editorGroups.dispatch({ type: "rename", from, to }); refreshExplorer();
@@ -166,38 +116,10 @@ export default function App() {
 
   // 用户层：备注和便签（只由用户写，存在 .vibec/layout.json）
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const [ownership, setOwnership] = useState<OwnershipStore>({ version: 1, entries: {} });
-  const ownershipRef = useRef(ownership);
-  ownershipRef.current = ownership;
-  const ownershipQueue = useRef<Promise<void>>(Promise.resolve());
-  const saveOwnership = useCallback((input: SetOwnershipInput): Promise<void> => {
-    const task = ownershipQueue.current.catch(() => {}).then(async () => {
-      const store = await api.setOwnership(input);
-      ownershipRef.current = store;
-      setOwnership(store);
-    });
-    ownershipQueue.current = task;
-    return task;
-  }, []);
-  const refreshOwnership = useCallback(() => {
-    void ownershipQueue.current.catch(() => {}).then(() => api.ownership()).then(store => {
-      ownershipRef.current = store;
-      setOwnership(store);
-    }).catch(() => {});
-  }, []);
-  const promoteOwnership = useCallback((c: ChangedFn) => {
-    const fn = project?.functions.find(f => f.id === c.id);
-    if (!fn || fn.library || fn.hash !== c.hash) return;
-    if (effectiveLevel(ownershipRef.current.entries[fn.id], fn.hash) < 2) {
-      void saveOwnership({ fnId: fn.id, level: 2, hash: fn.hash }).catch(e => setError(`负责状态联动失败：${String(e)}`));
-    }
-  }, [project, saveOwnership]);
-  const ownerSummary = useMemo(() => (project ? summarizeOwnership(project, ownership.entries) : null), [project, ownership]);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const answersRef = useRef(answers);
   answersRef.current = answers;
   const saveAnswers = useMemo(() => createAnswerSaver(api.saveAnswers), []);
-  const pending = useMemo(() => pendingAnswers(project?.functions ?? [], answers), [project, answers]);
   const setAnswer = (id: string, answer: Answer | null) => {
     const next = { ...answersRef.current };
     if (answer) next[id] = answer;
@@ -227,7 +149,6 @@ export default function App() {
   const [infoTab, setInfoTab] = useState<"info" | "diff">("info");
 
   // ---------- git ----------
-  const [reviewInfo, setReviewInfo] = useState<ReviewInfo | null>(null);
   const [git, setGit] = useState<GitInfo | null>(null);
   const gitRef = useRef<GitInfo | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
@@ -279,8 +200,6 @@ export default function App() {
       const status = await api.gitStatus();
       if (refreshSequence.current !== seq) return;
       setGitStatus(status);
-      setReviewInfo(await api.reviewInfo());
-      await load("review", true);
       const worktree = load("worktree", true);
       if (info.base) await Promise.all([worktree, load("branch", true)]);
       else {
@@ -307,9 +226,6 @@ export default function App() {
       try {
         const p = await api.open(path);
         setProject(p);
-        const own = p.ownership ?? { version: 1, entries: {} };
-        ownershipRef.current = own;
-        setOwnership(own);
         setNotes(p.layout.notes ?? {});
         setAnswers(p.layout.answers ?? {});
         setStickies(p.layout.stickies ?? []);
@@ -348,7 +264,7 @@ export default function App() {
       timer.current = window.setTimeout(async () => {
         try {
           const p = await api.reload();
-          if (p.ownership) { ownershipRef.current = p.ownership; setOwnership(p.ownership); }
+
           setProject((old) => {
             if (old) {
               const before = new Map(old.functions.map((f) => [f.id, f.status]));
@@ -373,7 +289,7 @@ export default function App() {
   // 浏览器预览保存后也刷新工程，使画布说明状态与源码保持一致。
   useEffect(() => {
     if (inTauri) return;
-    const saved = () => { api.reload().then(p => { setProject(p); if (p.ownership) { ownershipRef.current = p.ownership; setOwnership(p.ownership); } setVersion(v => v + 1); refreshLive(); }).catch(e => setError(String(e))); };
+    const saved = () => { api.reload().then(p => { setProject(p); setVersion(v => v + 1); refreshLive(); }).catch(e => setError(String(e))); };
     const poll = window.setInterval(saved, 5000);
     window.addEventListener("vibec:editor-saved", saved);
     return () => { window.clearInterval(poll); window.removeEventListener("vibec:editor-saved", saved); };
@@ -382,10 +298,10 @@ export default function App() {
   // harness 在外面提交了：回到窗口时刷新
   useEffect(() => {
     if (!project) return;
-    const onFocus = () => { void refreshLive(); refreshOwnership(); };
+    const onFocus = () => { void refreshLive(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [project, refreshLive, refreshOwnership]);
+  }, [project, refreshLive]);
 
   useEffect(() => {
     if (project) void refreshLive();
@@ -398,22 +314,6 @@ export default function App() {
   }, [ix, mode]);
 
   const pick = () => (inTauri ? launcher.show().catch((e) => setError(String(e))) : openPath("web"));
-  const loopInput: LoopInput | null = project ? { project, requests, answers: pending, notes: projectNotes.text, attachNotes, extra: settings['prompt.extra'], excluded } : null;
-  const pendingCount = loopInput ? loopItems(loopInput).length : 0;
-  const preparePrompt = async () => {
-    await requestQueue.current;
-    const current = await api.requests();
-    setRequests(current);
-    return buildLoopPrompt({ ...loopInput!, requests: current });
-  };
-  const copyPrompt = async (preview?: ReturnType<typeof buildLoopPrompt>) => {
-    if (!loopInput) return;
-    if (preview) await copyPreparedPrompt(preview, text => navigator.clipboard.writeText(text), patchRequests);
-    else await copyLoopPrompt(requestQueue.current, api.requests, loopInput, text => navigator.clipboard.writeText(text), patchRequests);
-    setRequestsCopied(true);
-    window.setTimeout(() => setRequestsCopied(false), 2000);
-  };
-
   const openBlocks = (id: string) => {
     setActiveTab("canvas");
     setMode({ mode: "blocks", id });
@@ -502,8 +402,7 @@ export default function App() {
       void refreshLive();
       setLocked("worktree");
     }
-    if (r === "commits" || r === "review") void refreshLive();
-    if (r === "owner") refreshOwnership();
+    if (r === "commits") void refreshLive();
   };
   const lock = (t: string | null) => {
     setLocked(t);
@@ -512,10 +411,8 @@ export default function App() {
   };
 
   // ---------- 高亮 ----------
-  const reviewChanges = cache.review;
-  const unreviewed = reviewChanges?.functions.filter(c => reviewed[c.id] !== reviewToken(c)).length ?? 0;
   // 悬停提交优先预览；其次审阅面板；再次锁定的提交；都没有时有未审改动就显示审阅高亮
-  const active = hover ?? (rail === "review" && rightOpen ? "review" : locked ?? (unreviewed > 0 ? "review" : null));
+  const active = hover ?? locked;
   const changes = active ? cache[active] : undefined;
   const lanes = useMemo(() => (project && ix ? buildLanes(project, ix, new Set(), new Set()) : null), [project, ix]);
   const changedMap = useMemo(() => {
@@ -539,7 +436,7 @@ export default function App() {
     return c.kind === "deleted" ? "已删除" : "不属于任何线程";
   };
   const pickChange = (c: ChangedFn) => {
-    pickedTarget.current = rail === "review" ? "review" : hover ?? locked;
+    pickedTarget.current = hover ?? locked;
     setPicked(c);
     setActiveTab("canvas");
     setMode({ mode: "zones" });
@@ -574,15 +471,14 @@ export default function App() {
           )}
         </div>
       );
-    if (sel && ix) return <Inspector findings={findingsForFunction(project?.findings, sel.id)} onFix={fixFinding} specRequest={requests.find(r => r.kind === 'spec' && r.target === sel.id && activeRequest(r))} onEditSpec={() => editRequest({ kind: 'spec', target: sel.id })} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} ownership={ownership.entries[sel.id]} onOwnership={saveOwnership} onSelect={setSelected} onFocus={openBlocks} />;
-    if (selVar && project && ix) return <VarInspector findings={findingsForVar(project.findings, selVar)} onFix={fixFinding} onOpenFile={openFile} project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
+    if (sel && ix) return <Inspector findings={findingsForFunction(project?.findings, sel.id)} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
+    if (selVar && project && ix) return <VarInspector findings={findingsForVar(project.findings, selVar)} onOpenFile={openFile} project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
   };
 
   const appendProjectNote = (text: string) => { projectNotes.append(text); setRail('notes'); setRightOpen(true); };
   const rightPane = () => {
-    if (rail === 'checks' && project && ix) return <ChecksPanel findings={project.findings} ix={ix} onLocate={id => { locate(id); }} onLocateVar={varKey => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(varKey); setRail('info'); setRightOpen(true); }} onOpenFile={openFile} onFix={fixFinding} />;
-    if (rail === 'requests' && project) return <RequestsPanel requests={requests} project={project} copied={requestsCopied} input={loopInput!} onExcluded={setExcluded} onPrepare={preparePrompt} onCopy={copyPrompt} onSelect={id => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(id); }} onEdit={editRequest} onPatch={patches => patchRequests(patches).catch(e => setError(String(e)))} />;
+    if (rail === 'checks' && project && ix) return <ChecksPanel findings={project.findings} ix={ix} onLocate={id => { locate(id); }} onLocateVar={varKey => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(varKey); setRail('info'); setRightOpen(true); }} onOpenFile={openFile} />;
     if (rail === 'notes') return <NotesPanel notes={projectNotes} attach={attachNotes} onAttach={setAttachNotes} />;
     if (rail === "commits")
       return (
@@ -600,16 +496,6 @@ export default function App() {
           {...review_}
         />
       );
-    if (rail === "review") return <ReviewPanel isRepo={!!git?.isRepo} changes={reviewChanges} baseline={reviewInfo}
-      annotationOf={id => project?.functions.find(f => f.id === id)?.annotation}
-      onSelect={locate} onOpenCode={c => openFile(c.file, c.line ?? undefined)}
-      onPromoteOwnership={promoteOwnership}
-      onComplete={async () => {
-        setReviewInfo(await api.reviewMark());
-        setPicked(null);
-        await refreshLive();
-      }} {...review_} />;
-    if (rail === "owner" && project) return <OwnershipPanel project={project} ownership={ownership} onLocate={locate} onInspect={id => { locate(id); setRail("info"); setInfoTab("info"); setRightOpen(true); }} onRequestVerify={fns => editRequest(buildVerifyRequestSeed(fns))} />;
     if (rail === "worktree") return <WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setPicked(null); setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...review_} />;
     return (
       <>
@@ -737,21 +623,17 @@ export default function App() {
             <EditorWorkspace groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
               editorProps={{ project, ix, version, onCursor: (rel, line) => {
                 if (editorGroups.currentTab?.rel === rel) recordLocation({ kind: "editor", rel, line });
-              }, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote, onQuestion: editRequest }}
+              }, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote }}
               ranges={rel => changes?.functions.filter(f => f.file === rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []}
               onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}>
             {mode.mode === "zones" ? (
               <LaneCanvas
-                requests={requests}
-                onEditRequest={editRequest}
-                onPatchRequests={patches => { void patchRequests(patches).catch(e => setError(String(e))); }}
                 project={project}
                 ix={ix}
                 selected={selected}
                 notes={notes}
                 answers={answers}
                 stickies={stickies}
-                ownership={ownership.entries}
                 changed={changedMap}
                 onStickies={(st) => saveNotes(notes, st)}
                 onPaneClick={() => { if (rail === "info") setRightOpen(false); }}
@@ -779,13 +661,6 @@ export default function App() {
             <button className={`review-rail ${rail === "checks" && rightOpen ? "on" : ""}`} title={`代码检查 · ${checkCounts.total} 个问题`} aria-label="代码检查" onClick={() => openRail("checks")}>
               {Icon.checks}{checkCounts.total > 0 && <span className={`review-badge ${checkCounts.error > 0 ? "chk-rail-err" : "chk-rail-warn"}`}>{checkCounts.total}</span>}
             </button>
-            <button className={`review-rail ${rail === "review" && rightOpen ? "on" : ""}`} title={`审阅 · ${unreviewed} 个未审`} aria-label="审阅" onClick={() => openRail("review")}>
-              {Icon.review}{unreviewed > 0 && <span className="review-badge">{unreviewed}</span>}
-            </button>
-            <button className={`review-rail ${rail === "owner" && rightOpen ? "on" : ""}`} title={ownerSummary ? `负责清单 · 负责度 ${ownerSummary.score}%` : "负责清单"} aria-label="负责" onClick={() => openRail("owner")}>
-              {OwnerRailIcon}{ownerSummary && ownerSummary.counts.stale > 0 && <span className="review-badge own-rail-badge">{ownerSummary.counts.stale}</span>}
-            </button>
-            <button className={`review-rail ${rail === 'requests' && rightOpen ? 'on' : ''}`} title="变更单" aria-label="变更单" onClick={() => openRail('requests')}>{Icon.request}{draftCount > 0 && <span className="review-badge request-badge">{draftCount}</span>}</button>
             <button className={rail === "notes" && rightOpen ? "on" : ""} title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
             <button className={rail === "info" && rightOpen ? "on" : ""} title="详情 / 源码" onClick={() => openRail("info")}>
               {Icon.doc}
@@ -807,15 +682,6 @@ export default function App() {
         </div>
       )}
 
-      {project && requestEditor && <RequestEditor key={requestEditor.id} request={requestEditor} project={project} onClose={() => setRequestEditor(null)} onSave={r => {
-        const patch: RequestPatch = { id: r.id };
-        const original = requests.find(v => v.id === requestEditor.id) ? requestEditor : null;
-        if (!original) return patchRequests([r]);
-        for (const key of Object.keys(r) as (keyof Request)[]) {
-          if (key !== 'id' && key !== 'status' && JSON.stringify(r[key]) !== JSON.stringify(original[key])) Object.assign(patch, { [key]: r[key] });
-        }
-        return Object.keys(patch).length > 1 ? patchRequests([{ ...patch, status: 'draft' }]) : Promise.resolve();
-      }} />}
       {project && (
         <QuickOpen open={quickOpen} onClose={() => setQuickOpen(false)} files={files.filter(f => !isExcluded(f, settings['files.exclude']))} project={{ ...project, functions: project.functions.filter(f => !isExcluded(f.file, settings['files.exclude'])) }} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
       )}
@@ -844,12 +710,6 @@ export default function App() {
           >
             检查 {checkCounts.total} 个问题
           </button>
-          {ownerSummary && (
-            <button className={`sb-i link sb-owner ${ownerSummary.counts.stale > 0 ? "warn" : ""}`} onClick={() => openRail("owner")} title="打开函数负责清单">
-              负责度 {ownerSummary.score}%{ownerSummary.counts.stale > 0 ? ` · ${ownerSummary.counts.stale} 失效` : ""}
-            </button>
-          )}
-          <button className="sb-i link" onClick={() => { setRail('requests'); setRightOpen(true); }} title="打开变更单，选择本轮交给 AI 的内容">变更单 · 待发送 {pendingCount}</button>
           <button className="sb-term" aria-pressed={terminalOpen} title="切换终端（Ctrl+`）" onClick={() => setTerminalOpen(value => !value)}>终端</button>
           {flash && <span className="sb-i flash">{flash}</span>}
           {editorGroups.currentTab ? <EditorStatusBar groups={editorGroups} /> : <span className="sb-hint">{mode.mode === "zones" ? "单击看详情 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</span>}
