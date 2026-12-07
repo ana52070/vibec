@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows-0078D4?style=flat-square" alt="Platform Windows" />
 </p>
 <p align="center"><a href="README.md">简体中文</a> · English</p>
-<p align="center"><strong>Understand, review and take responsibility for AI-written code: read it on a thread canvas, drive the next round with change requests.</strong></p>
+<p align="center"><strong>The more you vibec, the better you can vouch for AI-written code: issue → small PR → review → UAT, all on Git.</strong></p>
 <p align="center">
   <a href="https://github.com/ana52070/vibec/releases/latest">Download</a> ·
   <a href="examples/stm32-freertos-demo">Example project</a>
@@ -25,7 +25,7 @@
 
 vibec is a Windows desktop client for vibecoding. When AI writes the code, you may not be able to explain it, read it, or vouch for it — vibec is built for that anxiety.
 
-Let AI write code in a harness such as Claude Code or Codex, then open the same project in vibec: explore thread relationships, drill into function logic, and inspect or edit the source. Sketch the next round directly on the canvas — modifications, new functions, questions — and collect them into a **change list** that you copy to your harness. After AI finishes, **review** the round function by function, while deterministic **checks** and an **ownership checklist** show what you can already vouch for and what still needs verification.
+Let AI write code in a harness such as Claude Code or Codex; vibec organizes the collaboration as a Git-based loop. You open an **issue** and vibec creates a feat branch; AI works in a separate worktree and hands back **small PRs**, each with a five-part description (what / why / principle / impact / verification); you **review** them one by one — merge what you understand, comment and send back what you do not; when all are merged you run **UAT** (manual acceptance testing) with photos as evidence, and only then merge into main. The thread canvas and editor are the background map for review.
 
 <table>
   <tr>
@@ -79,18 +79,20 @@ Let AI write code in a harness such as Claude Code or Codex, then open the same 
   </tr>
 </table>
 
-### The loop and trust
+### v0.2.0: a Git-based collaboration loop
 
 <table>
   <tr>
-    <td width="50%" valign="top"><h3>🔁 Change list: the canvas is the spec</h3><p>Right-click a card to modify it, add a called function, or ask a question; right-click empty space to add draft functions or threads (dashed purple cards); drag from one card to another for a new call or notification; rewrite a card's explanation as a spec.</p><p>The change list is the single prompt exit: answers, changes, explanation refreshes and notes are all selectable, with visual and raw previews. AI marks each item with <code>vibec requests --done</code>, and vibec verifies intent deterministically — is the new function really called, does the drawn link really exist.</p></td>
-    <td width="50%" valign="top"><h3>👀 Review only this round</h3><p>Changes are measured against a snapshot taken when you last clicked “Review complete” — independent of feature branches and without touching the index. Each changed function shows its explanation, AI-written <b>review points</b> (what changed, what to confirm, how to test) and a diff.</p><p>The commits panel draws a Git graph of all local branches; mouse side buttons / Alt+← → navigate back and forward.</p></td>
+    <td width="50%" valign="top"><h3>🌳 Loop home</h3><p>Project windows open on “Loop”: an inbox grouped by issue on the left (rejected PRs pinned in red), a Git tree in the middle — main as the trunk, each issue's feat branch forking off and rejoining as a loop, small PRs as nodes, UAT-accepted merges ticked — and a details pane with the next step on the right.</p></td>
+    <td width="50%" valign="top"><h3>🔍 Small PR review</h3><p>The five-part description shows “what changed” first and is marked as AI claims; diffs are grouped by function with links to the thread canvas. Click + next to a line to leave an anchored comment; send back, ask, or merge into feat. Stacked PRs merge as a stack, and merges verify that you reviewed the current version.</p></td>
   </tr>
   <tr>
-    <td valign="top"><h3>🛡️ Facts vs. AI claims</h3><p>Calls, thread creation and global-variable access are parsed <b>facts</b>; explanations, steps, notes, review points and AI-registered data flows are <b>AI claims</b>, marked with a muted purple AI badge and dotted edges. The inspector separates “Code facts” from “AI interpretation”.</p><p>When a callee or shared variable changes, the caller's explanation becomes <b>possibly stale</b>; calls through function pointers, callbacks or dispatch tables are flagged as <b>indirect calls</b> that the graph cannot show.</p></td>
-    <td valign="top"><h3>✅ Deterministic checks and ownership</h3><p><code>vibec check</code> runs pluggable rule packs (currently FreeRTOS / embedded and generic concurrency): non-FromISR or blocking APIs in interrupts, unprotected variables shared between ISRs and tasks, and more — one click sends a fix request to the change list.</p><p>Mark each function as understood / reviewed / verified on hardware (with a verification record). Levels are bound to the function-body hash and expire when code changes; the Ownership panel shows coverage of thread and interrupt entry points.</p></td>
+    <td valign="top"><h3>✅ Final PR and UAT</h3><p>Once every small PR is merged, the feat → main final PR shows a summary, the PR list and a UAT section. Follow the AI-written steps (do / expect / fail), mark each pass or fail, describe what you saw and attach photos. Reports are bound to the feat commit and tutorial version; any change invalidates them, and “Merge to main” stays disabled without a valid passing report.</p></td>
+    <td valign="top"><h3>📝 Prompt generator</h3><p>Select issues and unresolved comments; failed UAT reports (with image paths) come along automatically. A fixed section states the rules: real branches in a separate worktree, one intent per PR, at most three per round, five-part descriptions, answer comments first, sync main before writing the tutorial. Visual and raw previews, one-click copy.</p></td>
   </tr>
 </table>
+
+Deterministic checks (<code>vibec check</code>), facts vs. AI claims, propagated staleness and indirect-call markers remain as review evidence. Loop data (issues, comments, UAT reports and images) lives in the repository's <code>.git/vibec/</code>, shared by all worktrees and unaffected by branch switches.
 
 Currently supports C/C++, including pthread, RTOS tasks, interrupt entry points and global-variable access. Call analysis is heuristic: member calls are connected when object types can be inferred, and virtual-call candidates use dashed edges. Inspect the source to resolve complex dynamic calls.
 
@@ -98,13 +100,14 @@ Currently supports C/C++, including pthread, RTOS tasks, interrupt entry points 
 
 ```mermaid
 flowchart LR
-    A[AI writes code in a harness] --> B[Open the same project in vibec]
-    B --> C[Read canvas, logic and source\nReview this round · see checks]
-    C --> D[Sketch requirements on the canvas\nanswer · ask]
-    D --> E[Preview and copy the change list]
-    E --> F[AI reads .vibec/SKILL.md\nimplements · requests --done · check]
-    F --> G[Files change, canvas refreshes\nintent verified · staleness updated]
-    G --> C
+    A[Open an issue\nfeat branch created] --> B[Prompt generator\nselect issues and comments]
+    B --> C[AI in your harness\nworktree · pr branch · commit · pr submit]
+    C --> D{{Review small PRs}}
+    D -->|understood| E[Merge into feat]
+    D -->|questions| B
+    E --> F[Final PR\nUAT with photos]
+    F -->|pass| G[Merge into main · issue closed]
+    F -->|fail| B
 ```
 
 vibec writes or updates the project's `.vibec/SKILL.md` during initialization and whenever the project opens. AI follows these rules in your harness to read source, update explanations and handle answers. Changes to library classification through `scope` require user confirmation. You can also initialize from the command line with `vibec init`.
@@ -116,8 +119,7 @@ vibec writes or updates the project's `.vibec/SKILL.md` during initialization an
 | Structure | Functions, calls, thread creation, members and line numbers | Automatically parsed from source with tree-sitter | Recomputed when opening a project or when files change |
 | Semantics | Function summary / steps / note / choices, block labels and AI-inferred data flows | Written by AI via `vibec annotate` to `.vibec/annotations.json` | Function-body hashes ignore whitespace and comments; changed bodies mark explanations stale |
 | User | Card positions, notes, sticky notes, answers and review records | User actions, stored in `.vibec/layout.json` | Maintained by the user; CLI exposes notes and pending answers to AI |
-| Loop | Change requests (modify / new / link / spec / question) and notes | Canvas actions, stored in `.vibec/requests.json` and `.vibec/notes.md` | AI reads and completes them via `vibec requests`; vibec verifies by type |
-| Ownership | Per-function understood / reviewed / verified levels and records | User confirmation, stored in `.vibec/ownership.json` | Bound to function-body hashes and expire when code changes; read-only for AI |
+| Loop | Issues, five-part PR descriptions and comments, UAT tutorials / reports / images | UI actions and AI commands such as `vibec pr submit`, stored in the repository `.git/vibec/` | Code lives on Git branches; reports are bound to the feat commit and tutorial version |
 
 Structure is generated, semantics are refreshed as needed, and personal reading records persist. There is no second copy of the code to maintain by hand. Commit `.vibec/` to Git so explanations and reading records evolve with the source.
 
@@ -127,7 +129,7 @@ Structure is generated, semantics are refreshed as needed, and personal reading 
 2. Download or clone this repository, choose “Open project folder…” in the launcher, and open [examples/stm32-freertos-demo](examples/stm32-freertos-demo). Explore four tasks, a UART interrupt, explanations and answerable questions.
 3. For your own project, select directories to scan and confirm library badges during initialization. The launcher keeps recent projects; each project opens in its own window.
 4. Choose “vibec CLI → Add to PATH” in the launcher, then reopen your terminal or harness so AI can call `vibec`.
-5. Open “Change list” in the status bar, preview and copy the prompt into Claude Code, Codex or another harness. When AI is done, confirm each change in the Review panel, then sketch the next round on the canvas.
+5. On the Loop home, click “+ New issue”, then “Generate prompt” and paste it into Claude Code, Codex or another harness. Review the small PRs AI returns, run UAT once all are merged, then merge into main.
 
 ## Command line
 
@@ -155,10 +157,13 @@ Commands use the current directory by default; set a project with the global `-C
 | `vibec stage <relative-path>...` | Stage selected files. |
 | `vibec unstage <relative-path>...` | Unstage selected files. |
 | `vibec commit -m "message"` | Commit the staging area. |
-| `vibec review [--mark]` | List functions changed since the last review with AI review points; `--mark` sets a new baseline (a user action). |
-| `vibec requests [--json] [--all]` | Show the change list; `--done <id> --note "what was done"` completes an item. |
 | `vibec check [--json]` | Deterministic checks (rule packs: FreeRTOS / embedded, generic concurrency), grouped by severity. |
-| `vibec owner [--json]` | Show the ownership checklist and score; `owner set` is for users only — AI must not set levels. |
+| `vibec loop state [--json] [--no-graph]` | Loop overview: each issue's status, its small PRs, unresolved comments and the next step. |
+| `vibec issue new <title> [--slug ..]` / `issue list` / `issue cancel <id>` | Create an issue (feat branch created without touching the worktree), list, cancel. |
+| `vibec pr submit --issue <id> --branch <pr-branch> --title <title> --file desc.json` | Register a small PR committed in a worktree (five-part description, replies to comments); resubmitting the same branch updates it. |
+| `vibec pr list` / `pr show <id>` | Show small PRs, descriptions, unresolved comments and check results. Merging and sending back are user actions in the UI. |
+| `vibec uat tutorial <issueId>` / `vibec loop summary <issueId>` | AI writes the UAT tutorial and the final PR summary. Submitting UAT and the final merge are user actions. |
+| `vibec loop prompt [--issues 1,2] [--comments 3-1]` | Generate the same prompt as the UI. |
 
 ## Build from source
 
