@@ -1,0 +1,67 @@
+import type { ChangedFn, DiffHunk, LoopIssue, SmallPr, UatEntry } from '../api';
+
+export type DiffLine = { type: ' ' | '+' | '-'; text: string; oldLine?: number; line?: number };
+export function diffLines(old: string | null, next: string | null, oldStart = 1, start = 1): DiffLine[] {
+  const a = old === null ? [] : old.split('\n'), b = next === null ? [] : next.split('\n');
+  const out: DiffLine[] = [];
+  let i = 0, j = 0;
+  if (a.length * b.length > 4_000_000) {
+    return [...a.map((text, k) => ({ type: '-' as const, text, oldLine: oldStart + k })), ...b.map((text, k) => ({ type: '+' as const, text, line: start + k }))];
+  }
+  const dp = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let x = a.length - 1; x >= 0; x--) for (let y = b.length - 1; y >= 0; y--) dp[x][y] = a[x] === b[y] ? dp[x + 1][y + 1] + 1 : Math.max(dp[x + 1][y], dp[x][y + 1]);
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) out.push({ type: ' ', text: a[i], oldLine: oldStart + i++, line: start + j++ });
+    else if (i < a.length && (j === b.length || dp[i + 1][j] >= dp[i][j + 1])) out.push({ type: '-', text: a[i], oldLine: oldStart + i++ });
+    else out.push({ type: '+', text: b[j], line: start + j++ });
+  }
+  return out;
+}
+
+export function hunkLines(hunk: DiffHunk): DiffLine[] {
+  const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.header);
+  let oldLine = Number(match?.[1] ?? 1), line = Number(match?.[2] ?? 1);
+  return hunk.lines.filter(s => /^[ +\-]/.test(s)).map(s => {
+    const type = s[0] as DiffLine['type'];
+    return { type, text: s.slice(1), ...(type !== '+' ? { oldLine: oldLine++ } : {}), ...(type !== '-' ? { line: line++ } : {}) };
+  });
+}
+
+export function otherHunks(hunks: DiffHunk[], functions: Pick<ChangedFn, 'oldLine' | 'line' | 'old' | 'new'>[]): DiffHunk[] {
+  const inside = (n: number | undefined, start: number | null, text: string | null) => n !== undefined && start !== null && text !== null && n >= start && n < start + text.split('\n').length;
+  return hunks.filter(h => hunkLines(h).some(l => l.type !== ' ' && !functions.some(f => l.type === '-' ? inside(l.oldLine, f.oldLine, f.old) : inside(l.line, f.line, f.new))));
+}
+
+// 合并契约以一个栈顶为目标；分叉栈分别审阅，不把旁支混入 expectedHeads。
+export function stackFor<T extends Pick<SmallPr, 'id' | 'stackOn' | 'status'>>(prs: T[], id: string): T[] {
+  const selected = prs.find(p => p.id === id);
+  if (!selected) return [];
+  const chain: T[] = [selected], seen = new Set([id]);
+  let p = selected;
+  while (p.stackOn) {
+    const parent = prs.find(x => x.id === p.stackOn);
+    if (!parent || seen.has(parent.id)) break;
+    chain.unshift(parent); seen.add(parent.id); p = parent;
+  }
+  p = selected;
+  while (true) {
+    const children = prs.filter(x => x.stackOn === p.id && !seen.has(x.id) && x.status !== 'merged');
+    if (children.length !== 1) break;
+    p = children[0]; chain.push(p); seen.add(p.id);
+  }
+  return chain;
+}
+
+export function finalMergeReason(issue: Pick<LoopIssue, 'status' | 'needsSync' | 'featHead'>, prs: Pick<SmallPr, 'status'>[], uat?: Pick<UatEntry, 'valid' | 'report'>): string {
+  if (issue.status === 'closed') return '已完成';
+  if (issue.status === 'cancelled') return '已取消';
+  if (issue.needsSync) return '需先同步主干';
+  if (!prs.length || prs.some(p => p.status !== 'merged')) return '需先合并全部小 PR';
+  if (!uat?.report) return '需先提交通过的验收报告';
+  if (!uat.valid || uat.report.commit !== issue.featHead) return '报告已失效，需复测';
+  if (uat.report.verdict !== 'pass') return '验收不过，需修复后复测';
+  return '';
+}
+export function defaultPromptIssues(issues: Pick<LoopIssue, 'id' | 'status' | 'needsTutorial'>[], uats: Pick<UatEntry, 'issueId' | 'report'>[]): number[] {
+  return issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled' && (i.status === 'in_progress' || i.status === 'awaiting_sync' || i.needsTutorial || uats.some(u => u.issueId === i.id && u.report?.verdict === 'fail'))).map(i => i.id);
+}

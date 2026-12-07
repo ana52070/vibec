@@ -7,6 +7,7 @@ import App from "./App";
 import Launcher from "./Launcher";
 import Settings from './SettingsWindow';
 import { SettingsEffects } from './settings';
+import LoopDev from './loop/LoopDev';
 
 const isLauncher = new URLSearchParams(location.search).has("launcher");
 const isSettings = new URLSearchParams(location.search).has('settings');
@@ -20,6 +21,6 @@ window.addEventListener("contextmenu", (e) => {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <SettingsEffects />
-    {isSettings ? <Settings /> : isLauncher ? <Launcher /> : <App />}
+    {import.meta.env.DEV && new URLSearchParams(location.search).has('loopdev') ? <LoopDev /> : isSettings ? <Settings /> : isLauncher ? <Launcher /> : <App />}
   </StrictMode>,
 );
