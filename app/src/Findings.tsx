@@ -18,7 +18,7 @@ export function FindingBadge({ findings }: { findings?: Finding[] }) {
   );
 }
 
-/** 右侧详情「代码检查」区块（确定性事实级检查结果，支持一键加入变更单让 AI 修复） */
+/** 右侧详情「代码检查」区块（确定性事实级检查结果） */
 export function FindingsSection({
   findings,
   onFix,

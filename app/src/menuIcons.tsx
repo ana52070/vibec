@@ -8,6 +8,7 @@ const I = (d: string): ReactNode => (
 );
 
 export const MI = {
+  issue: I("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 8v8M8 12h8"),
   collapse: I("M4 8h12v12H4zM8 4h12v12M7 14h6"),
   closeRight: I("M4 4h16v16H4zM10 4v16M13 9l4 6M17 9l-4 6"),
   saveAll: I("M8 3h10l3 3v11M3 7h11l3 3v11H3zM6 7v5h7V7M6 21v-5h8v5"),

@@ -1,6 +1,6 @@
 // 右栏 Git：提交列表（像 codeg：分支 / 作者筛选，悬停预览、单击锁定、› 展开改动的函数）和未提交改动
 import { useMemo, useRef, useState } from "react";
-import { api, reviewToken, type ChangedFn, type Changes, type FileStatus, type GitInfo, type GitStatus } from "./api";
+import { api, type ChangedFn, type Changes, type FileStatus, type GitInfo, type GitStatus } from "./api";
 import { Icon } from "./TitleBar";
 import { layoutGitGraph, type GraphRow } from "./GitGraph";
 
@@ -29,40 +29,29 @@ function ago(sec: number) {
 
 const KIND = { added: "新", modified: "改", deleted: "删" };
 
-export interface ReviewProps {
-  reviewed: Record<string, string>;
+export interface ChangeListProps {
   picked: string | null;
   groupOf: (c: ChangedFn) => string;
   onPick: (c: ChangedFn) => void;
-  onReview: (c: ChangedFn, ok: boolean) => void;
 }
 
-/** 一次改动涉及的函数，按线程分组，可逐个打勾 */
-export function FnList({ changes, reviewed, picked, groupOf, onPick, onReview }: { changes: Changes | undefined } & ReviewProps) {
+/** 一次改动涉及的函数，按线程分组，点击查看差异 */
+export function FnList({ changes, picked, groupOf, onPick }: { changes: Changes | undefined } & ChangeListProps) {
   if (!changes) return <div className="gl-note">分析中…</div>;
   const fs = changes.functions;
   if (!fs.length) return <div className="gl-note">没有函数级的改动（只改了注释、空白或非 C/C++ 文件）</div>;
-  const done = fs.filter((c) => reviewed[c.id] === reviewToken(c)).length;
   const groups = new Map<string, ChangedFn[]>();
   for (const c of fs) (groups.get(groupOf(c)) ?? groups.set(groupOf(c), []).get(groupOf(c))!).push(c);
   return (
     <div className="gl">
-      <div className="gl-prog">
-        <span className="gp-prog">
-          <i style={{ width: `${(100 * done) / fs.length}%` }} />
-        </span>
-        已审 {done}/{fs.length}
-      </div>
       {[...groups].map(([g, cs]) => (
         <div key={g}>
           <div className="gp-g">{g}</div>
           {cs.map((c) => {
-            const ok = reviewed[c.id] === reviewToken(c);
             return (
-              <div key={c.id + c.kind} className={`gp-f ${picked === c.id ? "on" : ""} ${ok ? "ok" : ""}`} onClick={(e) => (e.stopPropagation(), onPick(c))} title={c.id}>
+              <div key={c.id + c.kind} className={`gp-f ${picked === c.id ? "on" : ""}`} onClick={(e) => (e.stopPropagation(), onPick(c))} title={c.id}>
                 <span className={`chg k-${c.kind}`}>{KIND[c.kind]}</span>
                 <span className="gp-fn">{c.name}</span>
-                <input type="checkbox" checked={ok} title="标记为已审" onClick={(e) => e.stopPropagation()} onChange={(e) => onReview(c, e.target.checked)} />
               </div>
             );
           })}
@@ -72,7 +61,7 @@ export function FnList({ changes, reviewed, picked, groupOf, onPick, onReview }:
   );
 }
 
-interface CommitsProps extends ReviewProps {
+interface CommitsProps extends ChangeListProps {
   info: GitInfo | null;
   logRef: string;
   author: string;
@@ -188,7 +177,7 @@ export function CommitsPanel(p: CommitsProps) {
   );
 }
 
-export interface WorktreeProps extends ReviewProps {
+export interface WorktreeProps extends ChangeListProps {
   info: GitInfo | null;
   status: GitStatus | null;
   changes: Changes | undefined;
@@ -270,7 +259,7 @@ export function WorktreePanel(p: WorktreeProps) {
         {error && <div className="gc-error" role="alert">{error}</div>}
       </div>
       {!p.status ? <div className="gc-note">读取文件状态…</div> : <>{group("暂存的更改", staged, true)}{group("更改", unstaged, false)}</>}
-      <details className="gc-review"><summary>按函数审阅</summary><FnList {...p} /></details>
+      <details className="gc-review"><summary>按函数查看</summary><FnList {...p} /></details>
     </div>
   );
 }

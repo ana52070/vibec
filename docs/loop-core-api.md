@@ -114,4 +114,4 @@ POST 使用 application/json；act 请求体就是 LoopAction，其他字段按�
 
 ## 保留与移除
 
-保留现有 annotation、checks、scope、symbols、Git stage/unstage/commit、编辑器、线程画布与用户回答接口。移除 requests/saveRequests、ownership/setOwnership、reviewInfo/reviewMark 与对应后端命令和路由。旧 annotation.review 字段继续兼容，SKILL 不再要求填写。
+保留现有 annotation、checks、scope、symbols、Git stage/unstage/commit、编辑器、线程画布与用户回答接口。旧需求、自报确认与函数勾选接口及对应后端命令和路由已退役。旧 annotation.review 字段继续兼容，SKILL 不再要求填写。

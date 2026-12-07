@@ -83,12 +83,6 @@ export function SourceLegend() {
               <span>AI 角标 / 紫灰细竖条：白话说明、步骤、提醒、审阅要点、逻辑块标签</span>
             </div>
           </div>
-          <div className="src-legend-foot">
-            <svg width="24" height="10" aria-hidden="true">
-              <line x1="0" y1="5" x2="24" y2="5" stroke="#7c3aed" strokeWidth="1.8" strokeDasharray="5 3" />
-            </svg>
-            <span>紫虚线：变更单计划（待 AI 执行）</span>
-          </div>
         </div>
       )}
     </div>
