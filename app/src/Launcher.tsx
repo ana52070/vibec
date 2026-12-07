@@ -51,7 +51,7 @@ function RecentRow({ r, onOpen, onRemove }: { r: RecentItem; onOpen: () => void;
           )}
         </div>
       </div>
-      <button className="lr-x" title="从列表移除（不会删除文件）" onClick={(e) => (e.stopPropagation(), onRemove())}>
+      <button className="lr-x" aria-label={`移除 ${r.name}`} title="从列表移除（不会删除文件）" onClick={(e) => (e.stopPropagation(), onRemove())}>
         ×
       </button>
     </div>
@@ -173,16 +173,15 @@ export default function Launcher() {
 
   return (
     <div className="launcher-wrap">
-    <TitleBar noMax right={<button className="icon-btn" title="设置（Ctrl+,）" onClick={() => void api.openSettings()}>{Icon.settings}</button>} />
+    <TitleBar noMax right={<button className="icon-btn" aria-label="设置（Ctrl+,）" title="设置（Ctrl+,）" onClick={() => void api.openSettings()}>{Icon.settings}</button>} />
     <div className="launcher">
       <aside className="la">
-        <div className="la-brand">vibec</div>
+        <h1 className="la-brand">vibec</h1>
         <div className="la-sub">画布 ⇄ 代码，读懂 AI 写的工程</div>
-        <button className="pri" onClick={pick}>
+        <button className="btn-primary" onClick={pick}>
           打开工程文件夹…
         </button>
         <div className="la-hint">打开 harness 正在写的那个文件夹。第一次打开会先初始化。</div>
-        <ToolsBox />
       </aside>
       <main className="lm">
         {err && (
@@ -195,7 +194,7 @@ export default function Launcher() {
         ) : (
           <>
             <div className="lm-h">最近的工程</div>
-            {list.length === 0 && <div className="lm-empty">还没有打开过工程。点左边“打开工程文件夹…”开始。</div>}
+            {list.length === 0 && <div className="lm-empty">还没有打开过工程。点击“打开工程文件夹…”开始。</div>}
             <div className="lm-list">
               {list.map((r) => (
                 <RecentRow key={r.path} r={r} onOpen={() => (r.initialized ? launcher.openWindow(r.path).catch((e) => setErr(String(e))) : openPath(r.path))} onRemove={() => launcher.remove(r.path).then(load)} />
@@ -204,6 +203,7 @@ export default function Launcher() {
           </>
         )}
       </main>
+      <footer className="launcher-footer"><ToolsBox /></footer>
     </div>
     </div>
   );

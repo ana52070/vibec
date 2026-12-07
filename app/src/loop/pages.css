@@ -1,43 +1,9 @@
-/* ===================== 循环子页：PR 审阅 / 最终 PR & UAT / 提示词抽屉 ===================== */
-
-.lp-page {
-  flex: 1 1 0;
-  height: 100%;
-  min-height: 0;
-  background: var(--bg);
-  color: var(--ink);
-  font: 13px/1.6 var(--sans);
-  display: flex;
-  flex-direction: column;
-}
 .lp-page.lp-review,
 .lp-page.lp-final {
   overflow: hidden;
 }
-.lp-page h1,
-.lp-prompt h1 {
-  font: 600 18px/1.35 var(--sans);
-  letter-spacing: -0.01em;
-  margin: 0;
-}
-.lp-page h2,
-.lp-prompt h2,
-.lp-modal h2 {
-  font: 600 14px/1.45 var(--sans);
-  margin: 0;
-}
-.lp-page h3,
-.lp-prompt h3 {
-  font: 600 13px/1.45 var(--sans);
-  margin: 0;
-}
 .lp-page p {
   margin: 8px 0;
-  overflow-wrap: anywhere;
-}
-.lp-prompt p {
-  margin: 8px 0;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .lp-plain-note {
@@ -56,80 +22,11 @@
   white-space: nowrap;
 }
 
-.lp-page button,
-.lp-prompt button,
-.lp-modal button {
-  font: 500 12.5px/1.4 var(--sans);
-  padding: 6px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--rule);
-  background: var(--paper);
-  color: var(--ink);
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-.lp-page button:hover:not(:disabled),
-.lp-prompt button:hover:not(:disabled),
-.lp-modal button:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: color-mix(in srgb, var(--mute) 45%, var(--rule));
-}
-.lp-page button:disabled,
-.lp-prompt button:disabled,
-.lp-modal button:disabled {
-  opacity: 0.42;
-  cursor: default;
-}
-.lp-page :is(textarea, input, select),
-.lp-prompt :is(textarea, input) {
-  font: 400 12.5px/1.6 var(--sans);
-  color: var(--ink);
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-}
-.lp-page textarea,
-.lp-prompt textarea {
-  width: 100%;
-  min-height: 72px;
-  resize: vertical;
-  padding: 8px 12px;
-}
-.lp-page :is(textarea, input, select):focus,
-.lp-prompt :is(textarea, input):focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
-}
-.lp-page :focus-visible,
-.lp-prompt :focus-visible,
-.lp-modal :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.lp-page code,
-.lp-page pre,
-.lp-prompt pre {
-  font-family: var(--mono);
-}
-
-/* ---------- 页头与元信息 ---------- */
 .lp-page-head {
   flex: none;
   padding: 14px 24px 12px;
-  background: var(--paper);
+  background: var(--surface);
   border-bottom: 1px solid var(--rule);
-}
-.lp-breadcrumb,
-.lp-meta,
-.lp-title-row,
-.lp-section-head,
-.lp-actions,
-.lp-footer,
-.lp-drawer-footer {
-  display: flex;
-  align-items: center;
-  gap: 10px;
 }
 .lp-breadcrumb {
   font-size: 11.5px;
@@ -161,20 +58,6 @@
   color: var(--ink);
   font-weight: 500;
 }
-.lp-title-row {
-  margin-bottom: 8px;
-  flex-wrap: wrap;
-}
-.lp-title-row h1 {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.lp-meta {
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 11.5px;
-  color: var(--mute);
-}
 .lp-branch-chip,
 .lp-sha-chip,
 .lp-pill-muted {
@@ -196,43 +79,7 @@
   font-family: var(--mono);
 }
 
-/* ---------- 状态 Pill 与按钮层级 ---------- */
-.lp-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  padding: 2px 9px;
-  border-radius: 99px;
-  font: 500 11px/1.6 var(--sans);
-  border: 1px solid var(--rule);
-  background: var(--bg);
-  color: var(--mute);
-}
-.lp-status::before {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
-.lp-status.is-green {
-  color: var(--green);
-  background: color-mix(in srgb, var(--green) 10%, var(--paper));
-  border-color: color-mix(in srgb, var(--green) 28%, var(--rule));
-}
-.lp-status.is-red {
-  color: var(--red);
-  background: color-mix(in srgb, var(--red) 10%, var(--paper));
-  border-color: color-mix(in srgb, var(--red) 28%, var(--rule));
-}
-.lp-status.is-accent {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--paper));
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--rule));
-}
+
 .lp-muted {
   color: var(--mute);
   font-size: 11.5px;
@@ -241,32 +88,8 @@
 .lp-spacer {
   flex: 1;
 }
-
-.lp-page .is-red,
-.lp-prompt .is-red,
-.lp-modal .lp-danger {
-  color: var(--red);
-}
-.lp-page .is-green,
-.lp-prompt .is-green {
-  color: var(--green);
-}
 .lp-page .is-accent {
   color: var(--accent);
-}
-
-.lp-page .lp-primary,
-.lp-prompt .lp-primary,
-.lp-modal .lp-primary {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
-}
-.lp-page .lp-primary:hover:not(:disabled),
-.lp-prompt .lp-primary:hover:not(:disabled),
-.lp-modal .lp-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 86%, var(--paper));
-  border-color: color-mix(in srgb, var(--ink) 86%, var(--paper));
 }
 
 .lp-page .lp-danger,
@@ -281,31 +104,11 @@
   border-color: color-mix(in srgb, var(--red) 55%, var(--rule));
 }
 
-.lp-page .lp-danger-solid,
-.lp-modal .lp-danger-solid {
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
-}
-[data-theme=dark] .lp-page .lp-danger-solid,
-[data-theme=dark] .lp-modal .lp-danger-solid {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #fff;
-}
-.lp-page .lp-danger-solid:hover:not(:disabled),
-.lp-modal .lp-danger-solid:hover:not(:disabled) {
-  filter: brightness(0.92);
-  background: var(--red);
-  border-color: var(--red);
-}
-
-/* ---------- 自动证据 / 提示 / 叠栈 ---------- */
 .lp-evidence {
   margin-top: 10px;
   padding: 7px 12px;
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--bg);
   font-size: 11.5px;
 }
@@ -348,9 +151,9 @@
 .lp-evidence pre {
   margin: 8px 0 2px;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
-  background: var(--paper);
+  background: var(--surface);
   max-height: 180px;
   overflow: auto;
   font-size: 11px;
@@ -366,7 +169,7 @@
   gap: 8px;
   border: 1px solid var(--rule);
   border-left: 3px solid currentColor;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 8px 12px;
   margin: 10px 0 0;
   background: var(--bg);
@@ -416,7 +219,7 @@
   gap: 6px;
   padding: 4px 10px;
   font-size: 12px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .lp-stack-list button.is-selected {
   border-color: var(--accent);
@@ -427,11 +230,10 @@
   color: var(--mute);
 }
 
-/* ---------- 空状态 ---------- */
 .lp-empty-box {
   padding: 20px 16px;
   border: 1px dashed var(--rule);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--paper) 60%, var(--bg));
   text-align: center;
   margin: 8px 0;
@@ -446,18 +248,6 @@
   margin: 4px 0 0 !important;
   color: var(--mute);
   font-size: 11.5px;
-}
-.lp-prompt .lp-empty-box {
-  padding: 12px;
-  margin: 4px 0;
-}
-
-/* ---------- 通用 Markdown 排版 (.lp-md) ---------- */
-.lp-md {
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--ink);
-  overflow-wrap: anywhere;
 }
 .lp-md.is-compact {
   font-size: 12.5px;
@@ -552,7 +342,7 @@
 .lp-md pre {
   margin: 0.65em 0;
   padding: 10px 13px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--rule);
   background: var(--side);
   overflow-x: auto;
@@ -568,7 +358,7 @@
   margin: 0.7em 0;
   overflow-x: auto;
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .lp-md table {
   width: 100%;
@@ -604,7 +394,7 @@
   padding: 1px 5px;
   font: 11px/1.3 var(--mono);
   color: var(--ink);
-  background: var(--paper);
+  background: var(--surface);
   border: 1px solid var(--rule);
   border-bottom-width: 2px;
   border-radius: 4px;
@@ -619,7 +409,7 @@
   margin: 0.6em 0;
   padding: 6px 10px;
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--bg);
 }
 .lp-md summary {
@@ -653,103 +443,101 @@
   accent-color: var(--ink);
 }
 
-/* 代码块高亮配色（亮/暗主题自适应） */
 .hljs-comment,
 .hljs-quote {
-  color: #6e7781;
+  color: var(--mute);
   font-style: italic;
 }
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-subst {
-  color: #cf222e;
+  color: var(--red);
 }
 .hljs-number,
 .hljs-literal,
 .hljs-variable,
 .hljs-template-variable,
 .hljs-tag .hljs-attr {
-  color: #0550ae;
+  color: var(--accent);
 }
 .hljs-string,
 .hljs-doctag {
-  color: #0a3069;
+  color: var(--ink-2);
 }
 .hljs-title,
 .hljs-section,
 .hljs-selector-id {
-  color: #8250df;
+  color: var(--purple);
   font-weight: 600;
 }
 .hljs-type,
 .hljs-class .hljs-title,
 .hljs-built_in {
-  color: #953800;
+  color: var(--amber);
 }
 .hljs-tag,
 .hljs-name,
 .hljs-attribute {
-  color: #116329;
+  color: var(--green);
 }
 .hljs-addition {
-  color: #116329;
-  background: #dafbe1;
+  color: var(--green);
+  background: var(--green-soft);
 }
 .hljs-deletion {
-  color: #82071e;
-  background: #ffebe9;
+  color: var(--red);
+  background: var(--red-soft);
 }
 
 [data-theme=dark] .hljs-comment,
 [data-theme=dark] .hljs-quote {
-  color: #8b949e;
+  color: var(--mute);
 }
 [data-theme=dark] .hljs-keyword,
 [data-theme=dark] .hljs-selector-tag,
 [data-theme=dark] .hljs-subst {
-  color: #ff7b72;
+  color: var(--red);
 }
 [data-theme=dark] .hljs-number,
 [data-theme=dark] .hljs-literal,
 [data-theme=dark] .hljs-variable,
 [data-theme=dark] .hljs-template-variable,
 [data-theme=dark] .hljs-tag .hljs-attr {
-  color: #79c0ff;
+  color: var(--accent);
 }
 [data-theme=dark] .hljs-string,
 [data-theme=dark] .hljs-doctag {
-  color: #a5d6ff;
+  color: var(--ink-2);
 }
 [data-theme=dark] .hljs-title,
 [data-theme=dark] .hljs-section,
 [data-theme=dark] .hljs-selector-id {
-  color: #d2a8ff;
+  color: var(--purple);
 }
 [data-theme=dark] .hljs-type,
 [data-theme=dark] .hljs-class .hljs-title,
 [data-theme=dark] .hljs-built_in {
-  color: #ffa657;
+  color: var(--amber);
 }
 [data-theme=dark] .hljs-tag,
 [data-theme=dark] .hljs-name,
 [data-theme=dark] .hljs-attribute {
-  color: #7ee787;
+  color: var(--green);
 }
 [data-theme=dark] .hljs-addition {
-  color: #aff5b4;
-  background: rgba(46, 160, 67, 0.2);
+  color: var(--green);
+  background: var(--green-soft);
 }
 [data-theme=dark] .hljs-deletion {
-  color: #ffdcd7;
-  background: rgba(248, 81, 73, 0.2);
+  color: var(--red);
+  background: var(--red-soft);
 }
 
-/* ---------- PR 审阅页：左右独立滚动布局 ---------- */
 .lp-review-grid {
   flex: 1 1 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  grid-template-columns: minmax(320px, 42fr) minmax(0, 58fr);
   overflow: hidden;
 }
 .lp-review-story {
@@ -758,7 +546,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 20px 22px 32px;
+  padding: 24px 24px calc(24px + var(--composer-h, 56px));
   border-right: 1px solid var(--rule);
   background: var(--bg);
 }
@@ -768,11 +556,10 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 20px 24px 36px;
+  padding: 24px 24px calc(24px + var(--composer-h, 56px));
   background: var(--bg);
 }
 
-/* AI 块（复用及克制边框） */
 .lp-ai {
   border-left: 2px solid var(--ai-border);
   padding-left: 14px;
@@ -782,7 +569,6 @@
   margin-bottom: 6px;
 }
 
-/* 五段说明卡片 */
 .lp-story-head {
   display: flex;
   align-items: center;
@@ -816,12 +602,6 @@
   border-left: 2px solid var(--ai-border);
   padding-left: 12px;
 }
-.lp-sec-card {
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: 7px;
-  transition: border-color 0.12s ease;
-}
 .lp-sec-card[open] {
   border-color: color-mix(in srgb, var(--ai-border) 80%, var(--rule));
 }
@@ -839,7 +619,7 @@
 }
 .lp-sec-card summary:hover {
   background: color-mix(in srgb, var(--hover) 45%, transparent);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .lp-sec-card[open] summary:hover {
   border-radius: 6px 6px 0 0;
@@ -871,12 +651,7 @@
 details[open] > summary > .lp-sec-chevron {
   transform: rotate(45deg);
 }
-.lp-sec-body {
-  padding: 10px 14px 14px;
-  border-top: 1px solid var(--rule);
-}
 
-/* ---------- 评论线程与输入框 ---------- */
 .lp-section-head {
   justify-content: space-between;
   margin: 0 0 12px;
@@ -891,37 +666,13 @@ details[open] > summary > .lp-sec-chevron {
   padding-top: 18px;
   border-top: 1px solid var(--rule);
 }
-.lp-count-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 99px;
-  font-size: 11px;
-  font-weight: 500;
-  border: 1px solid var(--rule);
-  background: var(--paper);
-  color: var(--mute);
-}
-.lp-count-pill.is-red {
-  color: var(--red);
-  border-color: color-mix(in srgb, var(--red) 32%, var(--rule));
-  background: color-mix(in srgb, var(--red) 8%, var(--paper));
-}
-.lp-count-pill.is-green {
-  color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 32%, var(--rule));
-  background: color-mix(in srgb, var(--green) 8%, var(--paper));
-}
+
+
+
 .lp-comment-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-.lp-comment {
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  padding: 12px 14px;
 }
 .lp-comment.is-resolved {
   opacity: 0.78;
@@ -953,22 +704,9 @@ details[open] > summary > .lp-sec-chevron {
   font-size: 11px;
   color: var(--mute);
 }
-.lp-comment-state {
-  margin-left: auto;
-  font-size: 10.5px;
-  padding: 1px 7px;
-  border-radius: 99px;
-  border: 1px solid var(--rule);
-}
-.lp-comment-state.is-open {
-  color: var(--red);
-  border-color: color-mix(in srgb, var(--red) 28%, var(--rule));
-  background: color-mix(in srgb, var(--red) 7%, var(--paper));
-}
-.lp-comment-state.is-resolved {
-  color: var(--mute);
-  background: var(--bg);
-}
+
+
+
 .lp-anchor-chip {
   display: inline-flex;
   align-items: center;
@@ -1014,8 +752,8 @@ details[open] > summary > .lp-sec-chevron {
   margin-top: 14px;
   padding: 14px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--paper);
+  border-radius: var(--r-md);
+  background: var(--surface);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--ink) 5%, transparent);
 }
 .lp-composer.is-return {
@@ -1040,12 +778,11 @@ details[open] > summary > .lp-sec-chevron {
   flex-wrap: wrap;
 }
 
-/* ---------- 代码对照区（GitHub 风格 Diff + 吸顶文件/函数头） ---------- */
 .lp-function {
   border: 1px solid var(--rule);
-  border-radius: 7px;
+  border-radius: var(--r-md);
   margin-bottom: 16px;
-  background: var(--paper);
+  background: var(--surface);
 }
 .lp-function-head {
   position: sticky;
@@ -1082,7 +819,7 @@ details[open] > summary > .lp-sec-chevron {
   padding: 1px 6px;
   border-radius: 4px;
   border: 1px solid var(--rule);
-  background: var(--paper);
+  background: var(--surface);
   color: var(--mute);
   flex: none;
 }
@@ -1120,17 +857,11 @@ details[open] > summary > .lp-sec-chevron {
 
 .lp-diff-body {
   overflow-x: auto;
-  background: var(--paper);
+  background: var(--surface);
   border-radius: 0 0 6px 6px;
 }
 .lp-hunk-block:not(:last-child) .lp-diff-body {
   border-radius: 0;
-}
-.lp-diff-line {
-  display: flex;
-  min-width: max-content;
-  align-items: stretch;
-  font: 11.5px/21px var(--mono);
 }
 .lp-diff-line:hover {
   background: color-mix(in srgb, var(--hover) 45%, transparent);
@@ -1161,17 +892,6 @@ details[open] > summary > .lp-sec-chevron {
   border-right: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
   background: color-mix(in srgb, var(--side) 55%, transparent);
   user-select: none;
-}
-.lp-page .lp-diff-line .lp-line-add {
-  width: 24px;
-  flex: none;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  opacity: 0;
-  border-radius: 0;
-  font: 600 14px/21px var(--mono);
 }
 .lp-page .lp-diff-line:hover .lp-line-add:not(:disabled),
 .lp-page .lp-diff-line .lp-line-add:focus-visible {
@@ -1215,12 +935,11 @@ details[open] > summary > .lp-sec-chevron {
   color: var(--mute);
 }
 
-/* .vibec/ 数据文件默认折叠区 */
 .lp-vibec-fold {
   margin-top: 18px;
   border: 1px solid var(--rule);
-  border-radius: 7px;
-  background: var(--paper);
+  border-radius: var(--r-md);
+  background: var(--surface);
 }
 .lp-vibec-fold > summary {
   display: flex;
@@ -1240,7 +959,7 @@ details[open] > summary > .lp-sec-chevron {
 }
 .lp-vibec-fold > summary:hover {
   background: var(--hover);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 .lp-vibec-fold[open] > summary:hover {
   border-radius: 6px 6px 0 0;
@@ -1268,18 +987,6 @@ details[open] > summary > .lp-sec-chevron {
   margin-bottom: 0;
 }
 
-/* ---------- 底部固定操作栏 ---------- */
-.lp-footer {
-  flex: none;
-  z-index: 4;
-  background: var(--paper);
-  border-top: 1px solid var(--rule);
-  padding: 10px 24px;
-  flex-wrap: wrap;
-  box-shadow: 0 -1px 8px color-mix(in srgb, var(--ink) 4%, transparent);
-}
-
-/* ---------- 最终 PR & UAT 页 ---------- */
 .lp-final-scroll {
   flex: 1 1 0;
   min-height: 0;
@@ -1287,37 +994,25 @@ details[open] > summary > .lp-sec-chevron {
   overflow-x: hidden;
   overscroll-behavior: contain;
 }
-.lp-final-content {
-  width: 100%;
-  max-width: 1060px;
-  padding: 8px 24px 36px;
-  margin: 0 auto;
-}
 .lp-final-section {
-  padding: 22px 0;
-  border-bottom: 1px solid var(--rule);
+  position:relative;
+  margin:0 0 24px 12px;
+  padding:24px;
+  border:1px solid var(--rule);
+  border-radius:var(--r-md);
+  background:var(--surface);
 }
-.lp-final-section:last-child {
-  border-bottom: 0;
-}
+.lp-final-section::before { content:""; position:absolute; left:-22px; top:30px; width:8px; height:8px; border-radius:50%; background:var(--accent); }
 .lp-index {
   font: 600 11px var(--mono);
   color: var(--mute);
   margin-right: 8px;
 }
-
-.lp-summary-card {
-  padding: 16px 18px;
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--ai-border);
-  border-radius: 8px;
-  background: var(--paper);
-}
 .lp-issue-origin {
   margin-top: 10px;
   border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--paper);
+  border-radius: var(--r-sm);
+  background: var(--surface);
 }
 .lp-issue-origin > summary {
   display: flex;
@@ -1342,8 +1037,8 @@ details[open] > summary > .lp-sec-chevron {
 
 .lp-pr-list {
   border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--paper);
+  border-radius: var(--r-md);
+  background: var(--surface);
   overflow: hidden;
 }
 .lp-pr-row {
@@ -1407,12 +1102,11 @@ details[open] > summary > .lp-sec-chevron {
   z-index: 6;
   padding: 6px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--paper);
+  border-radius: var(--r-md);
+  background: var(--surface);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
-/* 版本绑定条 */
 .lp-version {
   display: flex;
   flex-direction: column;
@@ -1420,8 +1114,8 @@ details[open] > summary > .lp-sec-chevron {
   padding: 10px 14px;
   margin-bottom: 14px;
   border: 1px solid var(--rule);
-  border-radius: 7px;
-  background: var(--paper);
+  border-radius: var(--r-md);
+  background: var(--surface);
   font-size: 11.5px;
 }
 .lp-version.is-red {
@@ -1437,7 +1131,6 @@ details[open] > summary > .lp-sec-chevron {
   gap: 8px;
 }
 
-/* 紧凑 UAT 清单卡片 */
 .lp-uat-list {
   display: flex;
   flex-direction: column;
@@ -1446,8 +1139,8 @@ details[open] > summary > .lp-sec-chevron {
 .lp-uat-step {
   border: 1px solid var(--rule);
   border-left: 3px solid var(--rule);
-  border-radius: 8px;
-  background: var(--paper);
+  border-radius: var(--r-md);
+  background: var(--surface);
   padding: 12px 14px;
   transition: border-color 0.12s ease;
 }
@@ -1560,7 +1253,6 @@ details[open] > summary > .lp-sec-chevron {
   opacity: 0.8;
 }
 
-/* 右侧 对/不对 分段按钮与收起开关 */
 .lp-step-result {
   border: 0;
   margin: 0;
@@ -1620,13 +1312,12 @@ details[open] > summary > .lp-sec-chevron {
   color: var(--ink) !important;
 }
 
-/* 展开的现象输入与截图区 */
 .lp-uat-drawer {
   margin-top: 10px;
   padding: 10px 12px;
   margin-left: 44px;
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--bg);
 }
 .lp-uat-drawer-edit textarea {
@@ -1643,11 +1334,11 @@ details[open] > summary > .lp-sec-chevron {
   display: inline-block;
   position: relative;
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 4px 10px;
   cursor: pointer;
   font-size: 11.5px;
-  background: var(--paper);
+  background: var(--surface);
 }
 .lp-upload:hover {
   background: var(--hover);
@@ -1678,9 +1369,9 @@ details[open] > summary > .lp-sec-chevron {
 .lp-thumb > button:first-child {
   padding: 0;
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   overflow: hidden;
-  background: var(--paper);
+  background: var(--surface);
 }
 .lp-thumb img {
   width: 96px;
@@ -1693,7 +1384,7 @@ details[open] > summary > .lp-sec-chevron {
   color: var(--mute);
   padding: 6px 10px;
   border: 1px dashed var(--rule);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 
 .lp-report-submit {
@@ -1703,8 +1394,8 @@ details[open] > summary > .lp-sec-chevron {
   margin-top: 16px;
   padding: 12px 14px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--paper);
+  border-radius: var(--r-md);
+  background: var(--surface);
   flex-wrap: wrap;
 }
 .lp-verdict-row {
@@ -1720,20 +1411,15 @@ details[open] > summary > .lp-sec-chevron {
   margin-left: auto;
 }
 
-/* ---------- 弹窗与提示词抽屉（保留原有组件兼容性） ---------- */
 .lp-modal {
   width: min(520px, calc(100vw - 32px));
   padding: 22px 24px;
   border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--paper);
+  border-radius: var(--r-lg);
+  background: var(--surface);
   color: var(--ink);
-  font: 13px/1.6 var(--sans);
-  box-shadow: 0 16px 48px color-mix(in srgb, var(--ink) 18%, transparent);
-}
-.lp-modal::backdrop,
-.lp-prompt::backdrop {
-  background: color-mix(in srgb, var(--ink) 24%, transparent);
+  font: var(--text-body);
+  box-shadow: var(--shadow-3);
 }
 .lp-modal .lp-section-head {
   margin-top: 0;
@@ -1752,44 +1438,6 @@ details[open] > summary > .lp-sec-chevron {
   margin: auto;
   object-fit: contain;
 }
-
-.lp-prompt {
-  width: min(520px, 100vw);
-  max-width: 100vw;
-  height: 100dvh;
-  max-height: 100dvh;
-  margin: 0 0 0 auto;
-  padding: 0;
-  border: 0;
-  border-left: 1px solid var(--rule);
-  background: var(--bg);
-  color: var(--ink);
-  font: 12.5px/1.6 var(--sans);
-}
-.lp-prompt[open] {
-  display: flex;
-  flex-direction: column;
-}
-.lp-drawer-head {
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--paper);
-}
-.lp-drawer-head .lp-section-head {
-  margin: 0;
-}
-.lp-drawer-head p {
-  margin-bottom: 0;
-}
-.lp-drawer-body {
-  flex: 1;
-  overflow: auto;
-  padding: 0 24px 24px;
-}
-.lp-prompt-section {
-  border-bottom: 1px solid var(--rule);
-  padding: 20px 0;
-}
 .lp-check-row {
   display: flex;
   align-items: flex-start;
@@ -1806,24 +1454,12 @@ details[open] > summary > .lp-sec-chevron {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.lp-prompt small {
-  display: block;
-  color: var(--mute);
-  font-size: 11px;
-  margin-top: 4px;
-}
 .lp-extra {
   display: block;
   padding-top: 20px;
 }
 .lp-extra textarea {
   margin-top: 8px;
-}
-.lp-prompt-section .lp-section-head {
-  margin-top: 0;
-}
-.lp-prompt-section .lp-segments {
-  margin: 0;
 }
 .lp-visual-preview > div {
   border-top: 1px solid var(--rule);
@@ -1835,21 +1471,7 @@ details[open] > summary > .lp-sec-chevron {
   padding-left: 12px;
   white-space: pre-wrap;
 }
-.lp-prompt-raw {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 11px;
-  user-select: text;
-  margin: 0;
-}
-.lp-drawer-footer {
-  justify-content: space-between;
-  border-top: 1px solid var(--rule);
-  padding: 14px 24px;
-  background: var(--paper);
-}
 
-/* ---------- 窄窗口响应式退化 ---------- */
 @media (max-width: 900px) {
   .lp-page.lp-review,
   .lp-page.lp-final {
@@ -1923,3 +1545,87 @@ details[open] > summary > .lp-sec-chevron {
     gap: 2px;
   }
 }
+
+/* 共用主题组件及页面特有的信息层级。 */
+.lp-page {
+  flex-direction: column;
+  display: flex;
+  font: 13px/1.6 var(--sans);
+  color: var(--ink);
+  background: var(--bg);
+  min-height: 0;
+  height: 100%;
+  flex: 1 1 0; min-width:0; }
+.lp-meta {
+  color: var(--mute);
+  font-size: 11.5px;
+  gap: 8px; flex-wrap:wrap; }
+.lp-md {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  line-height: 1.7;
+  font-size: 13px; font:400 14px/24px var(--sans); max-width:72ch; }
+.lp-sec-card {
+  transition: border-color 0.12s ease;
+  border-radius: var(--r-md);
+  border: 1px solid var(--rule); border-left:2px solid var(--ai); background:var(--ai-soft); }
+.lp-sec-body {
+  border-top: 1px solid var(--rule);
+  padding: 10px 14px 14px; background:var(--surface); }
+.lp-uat-impact { padding:8px 12px; border-radius:var(--r-sm); background:var(--surface-2); color:var(--ink-2); font:var(--text-small); margin-bottom:24px; overflow-wrap:anywhere; }
+.lp-impact-card { margin-top:24px; padding:16px; border:1px solid var(--rule); border-radius:var(--r-md); background:var(--surface); }
+.lp-impact-card .lp-section-head { margin-top:0; }
+.lp-impact-card > :last-child { min-height:280px; }
+.lp-comment { padding:16px; border:1px solid var(--rule); border-radius:var(--r-md); background:var(--surface); }
+.lp-notice.is-amber { color:var(--amber); background:var(--amber-soft); }
+.lp-footer {
+  flex-wrap: wrap;
+  padding: 10px 24px;
+  border-top: 1px solid var(--rule);
+  background: var(--surface);
+  z-index: 4;
+  flex: none; padding-bottom:calc(12px + var(--composer-h,56px)); box-shadow:none; }
+.lp-modal .lp-actions { justify-content:flex-end; }
+.lp-page .btn-ghost { background:transparent; border-color:transparent; }
+.lp-page .btn-danger { color:var(--red); background:transparent; border-color:transparent; }
+@media(max-width:1099px) { .lp-review-grid { grid-template-columns:minmax(0,1fr); overflow:auto; display:block; } .lp-review-story,.lp-review-code { overflow:visible; border-right:0; padding:24px; } .lp-review-story { border-bottom:1px solid var(--rule); } }
+
+.lp-page h2,.lp-modal h2 { font:var(--text-title); margin:0; }
+.lp-page h3 { font:600 13px/20px var(--sans); margin:0; }
+.lp-breadcrumb,.lp-meta,.lp-title-row,.lp-section-head,.lp-actions,.lp-footer { display:flex; align-items:center; gap:12px; }
+.lp-page :is(textarea,input,select) { font:var(--text-body); }
+.lp-page textarea { width:100%; min-height:72px; resize:vertical; padding:8px 12px; }
+.lp-modal::backdrop { background:var(--scrim); }
+
+.lp-thread-count { display:inline-flex; align-items:center; gap:4px; color:var(--mute); font:var(--text-small); }
+.lp-readonly-note { color:var(--mute); font:var(--text-small); }
+
+.lp-title-row h1 { font:var(--text-display);
+  min-width: 0;
+  overflow-wrap: anywhere; margin:0; }
+.lp-title-row { flex-wrap:wrap;
+  margin-bottom: 8px; margin:12px 0; }
+.lp-summary-card {
+  padding: 16px 18px; border:0; border-left:2px solid var(--ai); background:var(--ai-soft); border-radius:0 var(--r-sm) var(--r-sm) 0; }
+.lp-final-content {
+  width: 100%;
+  max-width: 1060px;
+  padding: 24px 24px calc(24px + var(--composer-h, 56px));
+  margin: 0 auto; border-left:0; }
+.lp-final-section::after { content:""; position:absolute; left:-19px; top:42px; bottom:-26px; width:1px; background:var(--rule); }
+.lp-final-section:last-child::after { display:none; }
+
+.lp-page .lp-diff-line .lp-line-add {
+  font: 600 14px/21px var(--mono);
+  border-radius: 0;
+  opacity: 0;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  flex: none;
+  width: 24px; min-height:0; height:21px; }
+.lp-diff-line {
+  align-items: stretch;
+  min-width: max-content;
+  display: flex; font:400 12px/21px var(--mono); }

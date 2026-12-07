@@ -1,3 +1,9 @@
+import Composer from "./composer/Composer";
+import { setPendingRoute } from './loop/pendingRoute';
+import StatusBadge, { issueBadge } from "./ui/StatusBadge";
+import Counter from "./ui/Counter";
+import NavIcon from "./ui/Icon";
+import "./workbench.css";
 import { loopCounts } from "./issueEntry";
 import { MI } from "./menuIcons";
 import { listen } from "@tauri-apps/api/event";
@@ -102,10 +108,13 @@ export default function App() {
   const editorGroups = useEditorGroups();
   const { openFile } = editorGroups;
   useEffect(() => {
-    const openLoop = () => editorGroups.dispatch({ type: "activate", group: 0, id: "loop" });
+    const openLoop = () => { setLeftTab(null); editorGroups.dispatch({ type: "activate", group: 0, id: "loop" }); };
+    // 画布上的 PR 徽标：切到循环并打开该 PR
+    const openPr = (e: Event) => { const prId = String((e as CustomEvent).detail ?? ''); if (!prId) return; setPendingRoute({ page: 'pr', prId }); openLoop(); };
     window.addEventListener("vibec:new-issue", openLoop);
     window.addEventListener("vibec:open-loop", openLoop);
-    return () => { window.removeEventListener("vibec:new-issue", openLoop); window.removeEventListener("vibec:open-loop", openLoop); };
+    window.addEventListener("vibec:open-pr", openPr);
+    return () => { window.removeEventListener("vibec:new-issue", openLoop); window.removeEventListener("vibec:open-loop", openLoop); window.removeEventListener("vibec:open-pr", openPr); };
   }, [editorGroups.dispatch]);
   const activeTab = editorGroups.currentTab?.rel ?? editorGroups.state.active[editorGroups.state.current] ?? "loop";
   const setActiveTab = (_key: string) => editorGroups.showCanvas();
@@ -121,13 +130,14 @@ export default function App() {
   };
 
   // 左栏：资源管理器 / 搜索；Ctrl+P 快速打开；Ctrl+Shift+F 全工程搜索
-  const [leftTab, setLeftTab] = useState<"explorer" | "search">("explorer");
+  const [leftTab, setLeftTab] = useState<"explorer" | "search" | "git" | null>(null);
   const [searchKey, setSearchKey] = useState(0);
   const [quickOpen, setQuickOpen] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
   useQuickOpenHotkey(setQuickOpen);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setQuickOpen(true); }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setLeftOpen(true);
@@ -172,7 +182,8 @@ export default function App() {
   };
 
   // 面板
-  const [leftOpen, setLeftOpen] = useState(false);
+  const [leftOpen, setLeftOpen] = useState(() => localStorage.getItem("vibec.sidebar.open") !== "false");
+  useEffect(() => { localStorage.setItem("vibec.sidebar.open", String(leftOpen)); }, [leftOpen]);
   const [rail, setRail] = useState<Rail>("info");
   const [rightOpen, setRightOpen] = useState(false);
   const [infoTab, setInfoTab] = useState<"info" | "diff">("info");
@@ -353,10 +364,10 @@ export default function App() {
   const currentEditor = editorGroups.currentTab;
   useLayoutEffect(() => {
     if (!project) return;
-    recordLocation(currentEditor
+    recordLocation(activeTab === 'loop' ? {kind: 'loop'} : currentEditor
       ? { kind: "editor", rel: currentEditor.rel, line: editorGroups.editors.current.get(currentEditor.id)?.getLine() ?? currentEditor.line ?? 1 }
       : mode.mode === "blocks" ? { kind: "blocks", id: mode.id } : { kind: "canvas", selected });
-  }, [project?.root, currentEditor?.id, currentEditor?.rel, currentEditor?.jumpKey, mode, selected]);
+  }, [project?.root, activeTab, currentEditor?.id, currentEditor?.rel, currentEditor?.jumpKey, mode, selected]);
   const travel = async (forward: boolean) => {
     if (restoring.current || editorGroups.closing) return;
     const h = navigation.current, origin = h.current;
@@ -379,6 +390,7 @@ export default function App() {
       restoring.current = true;
       setFocus(null);
       if (loc.kind === "editor") editorGroups.openFile(loc.rel, loc.line);
+      else if (loc.kind === 'loop') editorGroups.activate(0, 'loop');
       else {
         editorGroups.showCanvas();
         setMode(loc.kind === "blocks" ? { mode: "blocks", id: loc.id } : { mode: "zones" });
@@ -548,14 +560,14 @@ export default function App() {
       <TitleBar
         right={
           <div className="tb-r">
-            <button className="icon-btn" title="设置（Ctrl+,）" onClick={() => void api.openSettings()}>{Icon.settings}</button>
-            <button className={`icon-btn ${rightOpen ? "on" : ""}`} title="右侧栏" onClick={() => setRightOpen((o) => !o)}>
+            <button className="icon-btn" aria-label="设置（Ctrl+,）" title="设置（Ctrl+,）" onClick={() => void api.openSettings()}>{Icon.settings}</button>
+            <button className={`icon-btn ${rightOpen ? "on" : ""}`} aria-label="右侧栏" title="右侧栏" onClick={() => setRightOpen((o) => !o)}>
               {Icon.right}
             </button>
           </div>
         }
       >
-        <button className={`icon-btn ${leftOpen ? "on" : ""}`} title="左侧栏" onClick={() => setLeftOpen((o) => !o)}>
+        <button className={`icon-btn ${leftOpen ? "on" : ""}`} aria-label="左侧栏" title="左侧栏" onClick={() => setLeftOpen((o) => !o)}>
           {Icon.left}
         </button>
         <div className="crumbs">
@@ -591,6 +603,7 @@ export default function App() {
             </span>
           )}
         </div>
+        <button className="wb-command btn-ghost" onClick={() => setQuickOpen(true)}><NavIcon name="search" /><span>搜索 / 命令</span><kbd>Ctrl+K</kbd></button>
       </TitleBar>
       {projectMenu && <ContextMenu {...projectMenu} onClose={() => setProjectMenu(null)} />}
 
@@ -608,14 +621,17 @@ export default function App() {
       {project && ix ? (
         <div style={resize.style} className={`body ${leftOpen ? "l-on" : "l-off"} ${rightOpen ? "r-on" : "r-off"} ${resize.className}`}>
           <section className="pane-left">
-            <div className="ptabs">
-              <button className={leftTab === "explorer" ? "on" : ""} onClick={() => setLeftTab("explorer")}>
-                资源管理器
-              </button>
-              <button className={leftTab === "search" ? "on" : ""} onClick={() => (setLeftTab("search"), setSearchKey((k) => k + 1))} title="Ctrl+Shift+F">
-                搜索
-              </button>
-            </div>
+            <nav className="wb-nav" aria-label="主导航">
+              {([{id:'loop', label:'循环', icon:'loop'}, {id:'canvas', label:'画布', icon:'canvas'}, {id:'explorer', label:'文件', icon:'file'}, {id:'search', label:'搜索', icon:'search'}, {id:'git', label:'Git', icon:'git'}] as const).map(item => <button key={item.id} className={`btn-ghost wb-nav-item ${(item.id === leftTab || (!leftTab && activeTab === item.id)) ? 'is-active' : ''}`} aria-current={(item.id === leftTab || (!leftTab && activeTab === item.id)) ? 'page' : undefined} onClick={() => {
+                if (item.id === 'loop' || item.id === 'canvas') { setLeftTab(null); editorGroups.activate(0, item.id); }
+                else { setLeftTab(item.id); if (item.id === 'search') setSearchKey(k => k + 1); if (item.id === 'git') void refreshLive(); }
+              }}><NavIcon name={item.icon} /><span>{item.label}</span>{item.id === 'loop' && <Counter value={loopState?.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').length ?? 0} />}</button>)}
+            </nav>
+            <div className={`wb-issues ${leftTab ? "has-panel" : ""}`}><div className="wb-group-title">ISSUES <Counter value={loopState?.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').length ?? 0} /></div><div className="wb-issue-list">
+              {loopState?.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').map(issue => { const status = issueBadge(issue, loopState); return <button className="wb-issue btn-ghost" key={issue.id} title={`#${issue.id} ${issue.title} · ${status.text}`} onClick={() => { setLeftTab(null); editorGroups.activate(0, 'loop'); window.dispatchEvent(new CustomEvent('vibec:select-issue', { detail: issue.id })); }}><i className={`wb-status-dot tone-${status.tone}`} /><span>#{issue.id} {issue.title}</span><StatusBadge status={status} /></button>; })}
+              {!loopState?.issues.some(i => i.status !== 'closed' && i.status !== 'cancelled') && <p className="wb-sidebar-empty">{loopError ? '循环读取失败，点击循环重试' : loopState ? '还没有待处理的 issue' : '正在读取 issue…'}</p>}
+            </div></div>
+            {leftTab && <div className="wb-group-title">{leftTab === 'explorer' ? '文件' : leftTab === 'search' ? '搜索' : 'GIT'}</div>}
             <div className="left-body" style={{ display: leftTab === "explorer" ? undefined : "none" }}>
               <Explorer
                 key={project.root + settings['files.exclude']}
@@ -637,6 +653,8 @@ export default function App() {
             <div className="left-body" style={{ display: leftTab === "search" ? undefined : "none" }}>
               <SearchPanel project={project} autoFocusKey={searchKey} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
             </div>
+            {leftTab === "git" && <div className="left-body wb-git"><WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...changeList} /></div>}
+            <div className="wb-sidebar-footer"><button className="btn-ghost wb-nav-item" onClick={() => void api.openSettings()}><NavIcon name="settings" /><span>设置</span><kbd>Ctrl+,</kbd></button></div>
           </section>
           <Resizer {...resize.props("left")} />
           <section className="center">
@@ -648,6 +666,7 @@ export default function App() {
               onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}>
             {mode.mode === "zones" ? (
               <LaneCanvas
+                loopState={loopState}
                 project={project}
                 ix={ix}
                 selected={selected}
@@ -669,6 +688,7 @@ export default function App() {
               cur && <BlockView answer={answers[cur.id]} onAnswer={a => setAnswer(cur.id, a)} onOpenFile={openFile} key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
             )}
             </EditorWorkspace>
+            <Composer state={loopState} />
             <TerminalPanel open={terminalOpen} onClose={() => setTerminalOpen(false)} onAddToNotes={appendProjectNote} />
           </section>
           <Resizer {...resize.props("right")} />
@@ -681,14 +701,14 @@ export default function App() {
             <button className={`chk-rail ${rail === "checks" && rightOpen ? "on" : ""}`} title={`代码检查 · ${checkCounts.total} 个问题`} aria-label="代码检查" onClick={() => openRail("checks")}>
               {Icon.checks}{checkCounts.total > 0 && <span className={`chk-rail-badge ${checkCounts.error > 0 ? "chk-rail-err" : "chk-rail-warn"}`}>{checkCounts.total}</span>}
             </button>
-            <button className={rail === "notes" && rightOpen ? "on" : ""} title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
-            <button className={rail === "info" && rightOpen ? "on" : ""} title="详情 / 源码" onClick={() => openRail("info")}>
+            <button className={rail === "notes" && rightOpen ? "on" : ""} aria-label="笔记" title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
+            <button className={rail === "info" && rightOpen ? "on" : ""} aria-label="详情 / 源码" title="详情 / 源码" onClick={() => openRail("info")}>
               {Icon.doc}
             </button>
-            <button className={rail === "commits" && rightOpen ? "on" : ""} title="提交" onClick={() => openRail("commits")}>
+            <button className={rail === "commits" && rightOpen ? "on" : ""} aria-label="提交" title="提交" onClick={() => openRail("commits")}>
               {Icon.commit}
             </button>
-            <button className={rail === "worktree" && rightOpen ? "on" : ""} title="未提交的改动" onClick={() => openRail("worktree")}>
+            <button className={rail === "worktree" && rightOpen ? "on" : ""} aria-label="未提交的改动" title="未提交的改动" onClick={() => openRail("worktree")}>
               {Icon.diff}
               {git?.isRepo && git.dirty > 0 && <i className="rail-dot" />}
             </button>

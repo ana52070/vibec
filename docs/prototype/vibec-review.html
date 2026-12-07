@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>vibec · 框架图 + 在图上审 PR（三版预览）</title>
+<style>
+:root{
+  --bg:#F7F6F2; --surface:#fff; --s2:#F2F0EA; --rule:rgba(31,30,29,.12); --rule2:rgba(31,30,29,.22);
+  --ink:#1F1E1D; --ink2:#46443F; --mute:#7A7870; --faint:#AAA79D;
+  --accent:#C96442; --add:#2F7D4F; --add-bg:#E6F2EA; --mod:#A86A12; --mod-bg:#FBF0DC; --del:#B83A2E; --del-bg:#F8E4E1;
+  --ai:#6E5E91;
+  /* 线程底色（drawio 风格的浅色分区） */
+  --t-main:#E3EDF9; --t-main-b:#9DB9DE;
+  --t-sensor:#E2F0E3; --t-sensor-b:#97C49C;
+  --t-led:#FBF1D6; --t-led-b:#E0C277;
+  --t-uart:#ECE6F5; --t-uart-b:#B5A3D6;
+  --t-irq:#FBE5D9; --t-irq-b:#E5A383;
+  --sans:"Inter","Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+  --mono:"JetBrains Mono","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:13px/1.5 var(--sans);color:var(--ink);background:var(--bg);overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+code{font-family:var(--mono);font-size:12px}
+.switch{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:100;display:flex;gap:4px;padding:4px;background:#1F1E1D;border-radius:999px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.switch button{color:#bbb;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.switch button.on{background:#fff;color:#111}
+.v{display:none;height:100vh;padding-top:52px}
+.v.on{display:flex;flex-direction:column}
+
+/* 页头（三版共用） */
+.prhead{display:flex;align-items:center;gap:12px;padding:10px 20px;border-bottom:1px solid var(--rule);background:var(--surface)}
+.prhead h1{font:600 17px var(--sans);margin:0}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.badge.acc{background:rgba(201,100,66,.12);color:var(--accent)}
+.br{font:12px var(--mono);color:var(--ink2);background:var(--s2);padding:1px 7px;border-radius:5px}
+.sp{flex:1}
+.btn{height:30px;padding:0 12px;border-radius:6px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.p{background:var(--accent);color:#fff}
+.btn.s{border:1px solid var(--rule2);background:var(--surface)}
+.btn.d{color:var(--del)}
+.tog{display:inline-flex;background:var(--s2);border-radius:7px;padding:2px}
+.tog button{height:26px;padding:0 10px;border-radius:5px;font-size:12px;color:var(--mute);font-weight:500}
+.tog button.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.legend{display:flex;gap:14px;font-size:11.5px;color:var(--mute);align-items:center}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+
+/* ===== 框架图 ===== */
+.stage{position:relative;overflow:hidden;min-width:0;min-height:0;background:#FBFAF7;background-image:radial-gradient(rgba(31,30,29,.07) 1px,transparent 1px);background-size:18px 18px}
+.canvas{position:absolute;left:0;top:0;transform-origin:0 0}
+.edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.box{position:absolute;border:1.5px solid;border-radius:10px;padding:0 10px 10px;transition:opacity .25s}
+.box .hd{display:flex;align-items:baseline;gap:8px;height:34px;padding-top:9px}
+.box .hd b{font:600 12.5px var(--mono)}
+.box .hd span{font-size:11px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.box .loop{font-size:10.5px;color:var(--mute);margin:-4px 0 6px;display:flex;align-items:center;gap:4px}
+.box.dim{opacity:.28}
+.box.hit{box-shadow:0 0 0 3px rgba(201,100,66,.18)}
+.st{position:relative;background:var(--surface);border:1px solid var(--rule2);border-radius:6px;padding:6px 9px;margin-top:8px;font-size:12px;line-height:17px;color:var(--ink2);cursor:pointer;transition:box-shadow .15s,border-color .15s}
+.st:hover{border-color:var(--ink)}
+.st.dec{border-radius:16px;background:#FFFDF8;padding-left:24px}
+.st.dec::before{content:"◇";position:absolute;left:9px;top:5px;color:var(--mute);font-size:12px}
+.st.call{padding-right:22px}
+.st.call::after{content:"↗";position:absolute;right:8px;top:5px;color:var(--mute)}
+.st .yes{display:block;font-size:11px;color:var(--mute);margin-top:2px}
+.st.add{background:var(--add-bg);border-color:var(--add);color:#1E5233}
+.st.mod{background:var(--mod-bg);border-color:var(--mod);color:#6B4409}
+.st.del{background:var(--del-bg);border-color:var(--del);color:#7A231B;text-decoration:line-through}
+.st .tag{position:absolute;right:-6px;top:-9px;font:600 10px var(--sans);padding:1px 6px;border-radius:999px;color:#fff;text-decoration:none}
+.st.add .tag{background:var(--add)} .st.mod .tag{background:var(--mod)} .st.del .tag{background:var(--del)}
+.st.sel{box-shadow:0 0 0 3px rgba(201,100,66,.35);border-color:var(--accent)}
+.st.now{box-shadow:0 0 0 3px rgba(47,125,79,.35);border-color:var(--add)}
+.val{position:absolute;left:calc(100% + 10px);top:50%;transform:translateY(-50%);white-space:nowrap;font:600 11.5px var(--mono);color:#fff;background:var(--add);padding:3px 8px;border-radius:6px;box-shadow:0 2px 8px rgba(47,125,79,.3);z-index:5}
+.val::before{content:"";position:absolute;left:-5px;top:50%;margin-top:-5px;border:5px solid transparent;border-right-color:var(--add);border-left:0}
+.var{position:absolute;display:flex;align-items:center;gap:6px;height:28px;padding:0 12px 0 10px;border-radius:14px;background:var(--surface);border:1.5px dashed var(--rule2);font:600 11.5px var(--mono);color:var(--ink2);transition:opacity .25s}
+.var::before{content:"";width:8px;height:10px;border:1.5px solid var(--mute);border-radius:50%/30%}
+.var.dim{opacity:.28}
+.var.hit{border-color:var(--accent);color:var(--accent)}
+
+/* 侧栏面板 */
+.panel{background:var(--surface);border-left:1px solid var(--rule);overflow:auto}
+.ph{padding:14px 16px 10px;border-bottom:1px solid var(--rule)}
+.pb{padding:14px 16px}
+.cap{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--mute);margin:14px 0 6px}
+.ai{border-left:2px solid var(--ai);background:rgba(110,94,145,.06);padding:8px 10px;border-radius:0 6px 6px 0;color:var(--ink2);font-size:12.5px}
+.ai small{display:block;color:var(--ai);font-weight:600;font-size:10.5px;margin-bottom:2px}
+.fact{border-left:2px solid var(--ink);background:var(--s2);padding:8px 10px;border-radius:0 6px 6px 0;font-size:12.5px}
+.fact small{display:block;color:var(--ink);font-weight:600;font-size:10.5px;margin-bottom:2px}
+.code{border:1px solid var(--rule);border-radius:8px;overflow:hidden;font:12px/20px var(--mono);background:#FDFCFA}
+.code .l{display:grid;grid-template-columns:34px 14px 1fr;padding-right:8px;white-space:pre}
+.code .l span:first-child{color:var(--faint);text-align:right;padding-right:6px}
+.code .l.a{background:var(--add-bg)} .code .l.a span:nth-child(2){color:var(--add)}
+.code .l.r{background:var(--del-bg)} .code .l.r span:nth-child(2){color:var(--del)}
+.code .fh{padding:6px 10px;background:var(--s2);border-bottom:1px solid var(--rule);font-size:11px;color:var(--mute)}
+
+/* 推演条 */
+.player{display:flex;align-items:center;gap:12px;padding:10px 20px;border-top:1px solid var(--rule);background:var(--surface)}
+.player .dots{display:flex;gap:4px}
+.player .dots i{width:18px;height:4px;border-radius:2px;background:var(--rule2)}
+.player .dots i.on{background:var(--add)}
+.player .say{font-size:12.5px;color:var(--ink2);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* V2 */
+.mm{height:120px;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:240px 1fr;background:var(--surface)}
+.mm .t{padding:12px 16px;font-size:12px;color:var(--mute)}
+.split{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}
+.split .stage{border-right:1px solid var(--rule)}
+.colh{position:absolute;left:14px;top:12px;z-index:3;font-size:12px;font-weight:600;background:var(--surface);border:1px solid var(--rule);border-radius:999px;padding:3px 12px}
+
+/* V3 */
+.tour{width:420px;flex:none;border-right:1px solid var(--rule);background:var(--surface);overflow:auto;padding:18px}
+.chap{border:1px solid var(--rule);border-radius:12px;padding:14px 16px;margin-bottom:12px;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.chap:hover{border-color:var(--rule2)}
+.chap.on{border-color:var(--accent);box-shadow:0 0 0 3px rgba(201,100,66,.12)}
+.chap .n{font:600 11px var(--mono);color:var(--accent)}
+.chap h3{margin:2px 0 6px;font:600 14px var(--sans)}
+.chap p{margin:0;color:var(--ink2);font-size:12.5px;line-height:20px}
+.chip{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:5px;font-size:11px;font-weight:600;margin:6px 4px 0 0}
+.chip.a{background:var(--add-bg);color:var(--add)} .chip.m{background:var(--mod-bg);color:var(--mod)} .chip.f{background:var(--s2);color:var(--ink2)}
+.check{display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:12.5px;color:var(--ink2)}
+.check input{margin-top:3px;accent-color:var(--accent)}
+.note{font-size:11px;color:var(--faint);margin-top:12px}
+</style>
+</head>
+<body>
+<div class="switch">
+  <button class="on" onclick="sw('1',this)">① 全图审阅</button>
+  <button onclick="sw('2',this)">② 前后对照</button>
+  <button onclick="sw('3',this)">③ 导览故事</button>
+</div>
+
+<!-- ====================== ① 全图审阅 ====================== -->
+<div class="v on" id="v1">
+  <div class="prhead"><h1>PR 3-1 · 串口接收超时后自动复位</h1><span class="badge acc">● 待审</span><span class="br">pr/3-uart-timeout → feat/3</span>
+    <span class="sp"></span>
+    <div class="tog" id="t1"><button class="on" data-k="diff">改动</button><button data-k="impact">影响</button><button data-k="play">推演</button></div>
+    <div class="legend"><span><i style="background:var(--add)"></i>新增</span><span><i style="background:var(--mod)"></i>改了</span><span><i style="background:var(--del)"></i>删除</span></div>
+    <button class="btn d">打回</button><button class="btn p">合并到 feat</button></div>
+  <div style="flex:1;display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:0">
+    <div style="display:flex;flex-direction:column;min-height:0;min-width:0">
+      <div class="stage" id="s1" style="flex:1"></div>
+      <div class="player" id="pl1" style="display:none"><b style="font-size:12.5px;white-space:nowrap">场景：串口线抖了一下</b><div class="dots" id="dots1"></div><div class="say" id="say1"></div><button class="btn s" onclick="play(-1)">上一步</button><button class="btn p" onclick="play(1)">下一步</button></div>
+    </div>
+    <div class="panel" id="p1"></div>
+  </div>
+</div>
+
+<!-- ====================== ② 前后对照 ====================== -->
+<div class="v" id="v2">
+  <div class="prhead"><h1>PR 3-1 · 串口接收超时后自动复位</h1><span class="badge acc">● 待审</span><span class="br">pr/3-uart-timeout → feat/3</span><span class="sp"></span><span class="legend"><span><i style="background:var(--add)"></i>新增</span><span><i style="background:var(--mod)"></i>改了</span></span><button class="btn d">打回</button><button class="btn p">合并到 feat</button></div>
+  <div class="mm"><div class="t"><b style="color:var(--ink)">在全图中的位置</b><br>改动只落在 <b>uart 线程</b> 的 2 个函数；sensor / led / 中断 不受影响。</div><div class="stage" id="s2m"></div></div>
+  <div class="split">
+    <div class="stage" id="s2a"><span class="colh">改之前</span></div>
+    <div class="stage" id="s2b"><span class="colh" style="color:var(--accent)">改之后</span></div>
+  </div>
+  <div style="border-top:1px solid var(--rule);background:var(--surface);display:grid;grid-template-columns:1fr 1fr;gap:0;max-height:190px;overflow:auto" id="d2"></div>
+</div>
+
+<!-- ====================== ③ 导览故事 ====================== -->
+<div class="v" id="v3">
+  <div class="prhead"><h1>PR 3-1 · 串口接收超时后自动复位</h1><span class="badge acc">● 待审</span><span class="br">pr/3-uart-timeout → feat/3</span><span class="sp"></span><span class="mute" style="font-size:12px;color:var(--mute)" id="prog3">已看 0 / 5</span><button class="btn d">打回</button><button class="btn p">合并到 feat</button></div>
+  <div style="flex:1;display:flex;min-height:0">
+    <div class="tour" id="tour"></div>
+    <div class="stage" id="s3" style="flex:1"></div>
+  </div>
+</div>
+
+<script>
+/* ============ 示例工程的“框架”数据：函数=容器，步骤=白话，调用从步骤连出 ============ */
+const T = { main:['--t-main','--t-main-b'], sensor:['--t-sensor','--t-sensor-b'], led:['--t-led','--t-led-b'], uart:['--t-uart','--t-uart-b'], irq:['--t-irq','--t-irq-b'] };
+const BOXES = [
+  {id:'main', t:'main', x:20, y:20, w:250, name:'main()', sub:'上电入口 · main.c:20', steps:[
+    {id:'s1', tx:'初始化 LED / 按键 / ADC / 串口'},
+    {id:'s2', tx:'建队列 rxQueue（中断 → uart 线程）'},
+    {id:'s3', tx:'创建 sensor / uart / led / key 四个线程', call:true},
+    {id:'s4', tx:'启动调度器，从此不再返回'} ]},
+  {id:'sensor', t:'sensor', x:310, y:20, w:290, name:'sensor_task', sub:'线程 · 优先级 2', loop:'每 500 ms 循环一次', steps:[
+    {id:'a1', tx:'采一次温度', call:true},
+    {id:'a2', tx:'放进 8 格环形缓冲'},
+    {id:'a3', tx:'求平均，写入 g_temperature_x10'},
+    {id:'a4', tx:'没在报警，且 > 45.0℃？', dec:true, yes:'是 → 置报警 g_alarm = 1'},
+    {id:'a5', tx:'正在报警，且 < 40.0℃？', dec:true, yes:'是 → 解除报警 g_alarm = 0'},
+    {id:'a6', tx:'睡 500 ms'} ]},
+  {id:'adc', t:'sensor', x:640, y:150, w:250, name:'ADC1_ReadTemperatureX10()', sub:'adc.c:31', light:true, steps:[
+    {id:'c1', tx:'启动一次 ADC 转换'},{id:'c2', tx:'等转换完成'},{id:'c3', tx:'换算成 ℃×10 返回'} ]},
+  {id:'led', t:'led', x:1000, y:20, w:260, name:'led_task', sub:'线程 · 优先级 1', loop:'一直循环', steps:[
+    {id:'l1', tx:'读 g_alarm'},{id:'l2', tx:'在报警？', dec:true, yes:'是 → 100 ms 快闪；否 → 500 ms 慢闪'},{id:'l3', tx:'翻转运行灯，睡对应时间'} ]},
+  {id:'irq', t:'irq', x:20, y:560, w:250, name:'USART1_IRQHandler', sub:'中断 · usart.c:41', steps:[
+    {id:'i1', tx:'串口收到 1 个字节'},{id:'i2', tx:'放进 rxQueue（不做解析）'} ]},
+  {id:'uart', t:'uart', x:310, y:420, w:320, name:'uart_task', sub:'线程 · 优先级 3', loop:'一直循环', steps:[
+    {id:'u1', tx:'最多等 200 ms，从 rxQueue 取一个字节', old:'一直等，直到从 rxQueue 取到一个字节', diff:'mod'},
+    {id:'u2', tx:'等超时了？', dec:true, diff:'add', yes:'是 ↓ 否 → 继续拼行'},
+    {id:'u3', tx:'丢弃半截命令，超时次数 +1', diff:'add'},
+    {id:'u4', tx:'把字节拼进行缓冲'},
+    {id:'u5', tx:'收到换行？', dec:true, yes:'是 → 处理这一行'},
+    {id:'u6', tx:'调 handle_line 处理命令', call:true} ]},
+  {id:'hl', t:'uart', x:700, y:470, w:300, name:'handle_line()', sub:'main.c:61', light:true, steps:[
+    {id:'h1', tx:'命令是 "T?"？', dec:true},
+    {id:'h2', tx:'回复 temp / alarm / to=超时次数', old:'回复 temp / alarm', diff:'mod'},
+    {id:'h3', tx:'命令是 "V?"？', dec:true},
+    {id:'h4', tx:'回复 ver=1.2.0'},
+    {id:'h5', tx:'否则回复 err'} ]},
+];
+const VARS = [
+  {id:'gt', name:'g_temperature_x10', x:660, y:24},
+  {id:'ga', name:'g_alarm', x:660, y:78},
+  {id:'rq', name:'rxQueue', x:70, y:470},
+];
+const EDGES = [
+  {f:'s3', t:'sensor', k:'spawn'}, {f:'s3', t:'uart', k:'spawn'}, {f:'s3', t:'led', k:'spawn'},
+  {f:'a1', t:'adc', k:'call'}, {f:'a3', t:'gt', k:'w'}, {f:'a5', t:'ga', k:'w'}, {f:'ga', t:'l1', k:'r'},
+  {f:'i2', t:'rq', k:'w'}, {f:'rq', t:'u1', k:'r'}, {f:'u6', t:'hl', k:'call'}, {f:'gt', t:'h2', k:'r'},
+];
+const IMPACT = new Set(['irq','rq','uart','hl','i2','u1','u2','u3','u4','u5','u6','h1','h2']);
+const SCEN = [
+  ['u1','收到 "T"', '串口收到字符 T，存进行缓冲前先取出来'],
+  ['u4','buf = "T"', '拼进行缓冲：现在缓冲里是半截命令 "T"'],
+  ['u1','等了 200 ms 没数据', '线抖断了，200 ms 内没有新字节'],
+  ['u2','超时 ✓', '判断为超时（旧代码会在这里一直等下去）'],
+  ['u3','buf 清空 · to = 1', '半截命令被丢弃，超时次数记 1'],
+  ['u1','收到 "T?\\n"', '线恢复，收到完整命令'],
+  ['u5','换行 ✓', '一行收齐'],
+  ['u6','handle_line("T?")', '交给命令处理'],
+  ['h2','temp=43.5,alarm=0,to=1', '回复里多了 to=1，现场能看出发生过超时'],
+];
+const DETAIL = {
+  u1:{ai:'把“永远等”改成“最多等 200 ms”。等不到数据时不再卡死，而是进入下面新加的超时分支。', fact:'调用 xQueueReceive，超时参数 portMAX_DELAY → pdMS_TO_TICKS(200)', code:[['','95','    for (;;) {'],['r','96','        xQueueReceive(rxQueue, &c, portMAX_DELAY);'],['a','96','        if (xQueueReceive(rxQueue, &c, pdMS_TO_TICKS(200)) != pdTRUE) {']]},
+  u2:{ai:'新增的判断：xQueueReceive 返回失败就是等超时了。', fact:'新分支 · 条件：返回值 != pdTRUE', code:[['a','96','        if (xQueueReceive(rxQueue, &c, pdMS_TO_TICKS(200)) != pdTRUE) {']]},
+  u3:{ai:'超时后把行缓冲长度清零（半截命令作废），并把超时次数加 1，方便现场排查。', fact:'写局部变量 len、静态变量 timeouts；不涉及共享数据', code:[['a','97','            len = 0; timeouts++;'],['a','98','            continue;'],['a','99','        }']]},
+  h2:{ai:'T? 的回复里多带一个 to=超时次数。', fact:'读 g_temperature_x10、g_alarm、timeouts', code:[['r','64','    printf("temp=%d.%d,alarm=%d\\n", t/10, t%10, g_alarm);'],['a','64','    printf("temp=%d.%d,alarm=%d,to=%u\\n", t/10, t%10, g_alarm, timeouts);']]},
+};
+
+/* ============ 渲染器 ============ */
+function render(host, o){
+  o = Object.assign({mode:'after', only:null, diff:true, impact:false, sel:null, now:null, val:null, pos:null, W:1300, H:780}, o);
+  host.querySelectorAll('.canvas').forEach(e=>e.remove());
+  const cv = document.createElement('div'); cv.className='canvas'; cv.style.width=o.W+'px'; cv.style.height=o.H+'px'; host.appendChild(cv);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('class','edges'); svg.setAttribute('width',o.W); svg.setAttribute('height',o.H);
+  svg.innerHTML = '<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8A877E"/></marker><marker id="arA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#C96442"/></marker></defs>';
+  cv.appendChild(svg);
+  const els = {};
+  BOXES.filter(b=>!o.only||o.only.includes(b.id)).forEach(b=>{
+    const p = (o.pos&&o.pos[b.id])||b; const d=document.createElement('div'); d.className='box';
+    const [bg,bd]=T[b.t]; d.style.cssText=`left:${p.x}px;top:${p.y}px;width:${b.w}px;background:${b.light?'color-mix(in srgb,var('+bg+') 55%,#fff)':'var('+bg+')'};border-color:var(${bd})`;
+    if (o.impact) d.classList.add(IMPACT.has(b.id)?'hit':'dim');
+    d.innerHTML = `<div class="hd"><b>${b.name}</b><span>${b.sub}</span></div>${b.loop?`<div class="loop">↻ ${b.loop}</div>`:''}`;
+    b.steps.forEach(s=>{
+      if (o.mode==='before' && s.diff==='add') return;
+      const e=document.createElement('div'); let cls='st';
+      if (s.dec) cls+=' dec'; if (s.call) cls+=' call';
+      let tx = (o.mode==='before' && s.old) ? s.old : s.tx;
+      if (o.diff && s.diff){ cls += ' '+(o.mode==='before'&&s.diff==='mod'?'del':s.diff); }
+      if (o.sel===s.id) cls+=' sel'; if (o.now===s.id) cls+=' now';
+      e.className=cls; e.dataset.id=s.id;
+      e.innerHTML = tx + (s.yes?`<span class="yes">${s.yes}</span>`:'') + (o.diff&&s.diff?`<span class="tag">${o.mode==='before'&&s.diff==='mod'?'改前':s.diff==='add'?'新增':'改了'}</span>`:'') + (o.now===s.id&&o.val?`<span class="val">${o.val}</span>`:'');
+      e.onclick = ()=> o.onPick && o.onPick(s.id);
+      d.appendChild(e); els[s.id]=e;
+    });
+    cv.appendChild(d); els[b.id]=d;
+  });
+  VARS.filter(v=>!o.only||o.onlyVars?.includes(v.id)).forEach(v=>{
+    const p=(o.pos&&o.pos[v.id])||v; const e=document.createElement('div'); e.className='var'; e.textContent=v.name; e.style.left=p.x+'px'; e.style.top=p.y+'px';
+    if (o.impact) e.classList.add(IMPACT.has(v.id)?'hit':'dim'); cv.appendChild(e); els[v.id]=e;
+  });
+  requestAnimationFrame(()=>{
+    const r = id=>{ const e=els[id]; if(!e) return null; let x=e.offsetLeft,y=e.offsetTop; if(e.parentElement!==cv){ x+=e.parentElement.offsetLeft; y+=e.parentElement.offsetTop; } return {x,y,w:e.offsetWidth,h:e.offsetHeight}; };
+    let h='';
+    EDGES.forEach(ed=>{
+      const a=r(ed.f), b=r(ed.t); if(!a||!b) return;
+      const hot = o.impact && IMPACT.has(ed.f) && IMPACT.has(ed.t);
+      const dimE = o.impact && !hot;
+      let x1,y1,x2,y2;
+      if (b.x > a.x + a.w - 10){ x1=a.x+a.w; y1=a.y+a.h/2; x2=b.x; y2=b.y+Math.min(b.h/2,17); }
+      else if (b.x + b.w < a.x + 10){ x1=a.x; y1=a.y+a.h/2; x2=b.x+b.w; y2=b.y+Math.min(b.h/2,17); }
+      else { x1=a.x+a.w/2; y1=a.y+(b.y>a.y?a.h:0); x2=b.x+Math.min(b.w/2,60); y2=b.y+(b.y>a.y?0:b.h); }
+      const dx=Math.max(40,Math.abs(x2-x1)/2);
+      const d = Math.abs(x2-x1)>Math.abs(y2-y1)*0.4 ? `M${x1} ${y1} C${x1+(x2>x1?dx:-dx)} ${y1} ${x2-(x2>x1?dx:-dx)} ${y2} ${x2} ${y2}` : `M${x1} ${y1} C${x1} ${(y1+y2)/2} ${x2} ${(y1+y2)/2} ${x2} ${y2}`;
+      const dash = ed.k==='spawn'?'2 5':(ed.k==='r'||ed.k==='w')?'6 4':'';
+      const col = hot?'#C96442':'#8A877E';
+      h += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${hot?2.2:1.4}" stroke-dasharray="${dash}" opacity="${dimE?.25:1}" marker-end="url(#${hot?'arA':'ar'})"/>`;
+      const lbl = {spawn:'建线程',call:'调用',w:'写',r:'读'}[ed.k];
+      h += `<text x="${(x1+x2)/2}" y="${(y1+y2)/2-5}" font-size="10.5" fill="${col}" opacity="${dimE?.25:.9}" text-anchor="middle" font-family="Inter,Segoe UI,Microsoft YaHei UI">${lbl}</text>`;
+    });
+    svg.insertAdjacentHTML('beforeend', h);
+    fit(host, cv, o);
+  });
+  return {cv, els};
+}
+function fit(host, cv, o){
+  const W=o.W, H=o.H, rc=host.getBoundingClientRect(), hw=rc.width, hh=rc.height;
+  if (o.focus){ const f=o.focus; const s=Math.min(hw/(f.w+80), hh/(f.h+80), 1.35); cv.style.transform=`translate(${(hw-f.w*s)/2-f.x*s}px,${(hh-f.h*s)/2-f.y*s}px) scale(${s})`; return; }
+  const s=Math.min(hw/(W+20), hh/(H+20)); cv.style.transform=`translate(${(hw-W*s)/2}px,${(hh-H*s)/2}px) scale(${s})`;
+}
+
+/* ============ ① 全图审阅 ============ */
+let st1={k:'diff', sel:'u1', i:0};
+function panel1(){
+  const p=document.getElementById('p1'); const id=st1.sel; const d=DETAIL[id];
+  const step = BOXES.flatMap(b=>b.steps.map(s=>({...s,box:b}))).find(s=>s.id===id);
+  let h=`<div class="ph"><div style="font-size:11px;color:var(--mute)">${step.box.name} · 第 ${step.box.steps.indexOf(step.box.steps.find(s=>s.id===id))+1} 步</div><div style="font-weight:600;font-size:14px;margin-top:2px">${step.tx}</div>${step.old?`<div style="font-size:12px;color:var(--del);text-decoration:line-through;margin-top:2px">${step.old}</div>`:''}</div><div class="pb">`;
+  if (d){ h+=`<div class="ai"><small>AI 说法</small>${d.ai}</div><div class="cap">事实（解析得出）</div><div class="fact"><small>结构</small>${d.fact}</div><div class="cap">对应源码 · 只看这一步</div><div class="code"><div class="fh">User/main.c</div>${d.code.map(l=>`<div class="l ${l[0]}"><span>${l[1]}</span><span>${l[0]==='a'?'+':l[0]==='r'?'−':''}</span><span>${l[2].replace(/</g,'&lt;')}</span></div>`).join('')}</div>`; }
+  else h+=`<div style="color:var(--mute)">这一步没有改动。</div>`;
+  h+=`<div class="cap">这次改动一共</div><div style="font-size:12.5px;color:var(--ink2);line-height:22px"><span style="color:var(--add)">● 新增 2 步</span>　<span style="color:var(--mod)">● 改了 2 步</span>　<span style="color:var(--del)">● 删除 0 步</span><br>波及：uart 线程（2 个函数） · 共享数据 rxQueue（只读，用法不变）<br>不受影响：sensor / led / key 线程、中断</div>`;
+  h+=`<div class="cap">按改动逐个看</div>${['u1','u2','u3','h2'].map(x=>`<div onclick="st1.sel='${x}';draw1()" style="cursor:pointer;padding:6px 8px;border-radius:6px;${x===id?'background:var(--s2)':''};font-size:12.5px"><span style="color:${DETAIL[x]&&BOXES.flatMap(b=>b.steps).find(s=>s.id===x).diff==='add'?'var(--add)':'var(--mod)'}">●</span> ${BOXES.flatMap(b=>b.steps).find(s=>s.id===x).tx}</div>`).join('')}</div>`;
+  p.innerHTML=h;
+}
+function draw1(){
+  const play = st1.k==='play';
+  document.getElementById('pl1').style.display = play?'flex':'none';
+  const sc = SCEN[st1.i];
+  render(document.getElementById('s1'), {diff:true, impact: st1.k!=='diff', sel: play?null:st1.sel, now: play?sc[0]:null, val: play?sc[1]:null, onPick:id=>{ st1.sel=id; if(st1.k==='play') st1.k='diff', syncTog(); draw1(); }});
+  if (play){ document.getElementById('dots1').innerHTML=SCEN.map((_,i)=>`<i class="${i<=st1.i?'on':''}"></i>`).join(''); document.getElementById('say1').textContent=`${st1.i+1}/${SCEN.length} · ${sc[2]}`; }
+  panel1();
+}
+function play(d){ st1.i=Math.max(0,Math.min(SCEN.length-1,st1.i+d)); draw1(); }
+function syncTog(){ document.querySelectorAll('#t1 button').forEach(b=>b.classList.toggle('on',b.dataset.k===st1.k)); }
+document.querySelectorAll('#t1 button').forEach(b=>b.onclick=()=>{ st1.k=b.dataset.k; if(st1.k==='play') st1.i=0; syncTog(); draw1(); });
+
+/* ============ ② 前后对照 ============ */
+const POS2 = {irq:{x:20,y:150}, rq:{x:60,y:60}, uart:{x:300,y:20}, hl:{x:680,y:60}};
+function draw2(){
+  render(document.getElementById('s2m'), {diff:false, impact:true, W:1300, H:780});
+  const only=['irq','uart','hl'];
+  render(document.getElementById('s2a'), {mode:'before', only, onlyVars:['rq'], pos:POS2, W:1000, H:420});
+  render(document.getElementById('s2b'), {mode:'after', only, onlyVars:['rq'], pos:POS2, W:1000, H:420, onPick:id=>{ if(DETAIL[id]) code2(id); }});
+  code2('u1');
+}
+function code2(id){
+  const d=DETAIL[id]; const s=BOXES.flatMap(b=>b.steps).find(x=>x.id===id);
+  document.getElementById('d2').innerHTML = `<div style="padding:12px 16px;border-right:1px solid var(--rule)"><div style="font-weight:600;margin-bottom:6px">${s.tx}</div><div class="ai"><small>AI 说法</small>${d.ai}</div><div class="fact" style="margin-top:8px"><small>事实</small>${d.fact}</div></div><div style="padding:12px 16px"><div class="code"><div class="fh">User/main.c · 只显示这一步对应的行</div>${d.code.map(l=>`<div class="l ${l[0]}"><span>${l[1]}</span><span>${l[0]==='a'?'+':l[0]==='r'?'−':''}</span><span>${l[2].replace(/</g,'&lt;')}</span></div>`).join('')}</div></div>`;
+}
+
+/* ============ ③ 导览故事 ============ */
+const CH = [
+  {t:'这次在做什么', p:'串口线抖动时会收到半截命令，旧代码一直傻等换行，后面所有命令都错位。这个 PR 让 uart 线程<b>等 200 ms 没数据就把半截命令丢掉</b>。', chips:[['f','#3 串口超时恢复'],['f','1 个 PR · 4 处步骤变化']], focus:null, impact:false},
+  {t:'改在哪：uart_task 的取字节逻辑', p:'原来“一直等到有字节”，现在“最多等 200 ms”。等不到就走新加的超时分支：丢弃半截命令、超时次数 +1。', chips:[['m','改了 1 步'],['a','新增 2 步']], focus:{x:300,y:410,w:340,h:340}, sel:'u1', impact:false},
+  {t:'改在哪：回复多了一个字段', p:'T? 的回复增加 <code>to=超时次数</code>，现场用串口就能看到是否发生过超时。<b>注意：</b>上位机如果按固定格式解析，会受影响。', chips:[['m','改了 1 步'],['f','对外协议变化']], focus:{x:690,y:460,w:320,h:300}, sel:'h2', impact:false},
+  {t:'会波及谁', p:'沿调用和共享数据追踪（解析得出，不是 AI 说的）：中断 → rxQueue → uart_task → handle_line。sensor / led / key 线程和 g_alarm 都<b>不受影响</b>。', chips:[['f','波及 1 个线程'],['f','共享数据用法不变']], focus:null, impact:true},
+  {t:'走一遍：线抖了一下', p:'收到 "T" → 200 ms 没数据 → 超时，丢弃，to=1 → 收到 "T?\\n" → 回复 temp=43.5,alarm=0,to=1。', chips:[['a','行为符合预期']], focus:{x:280,y:400,w:760,h:370}, play:true, impact:true},
+];
+let st3={c:0, seen:new Set([0])};
+function draw3(){
+  const c=CH[st3.c];
+  document.getElementById('tour').innerHTML = CH.map((x,i)=>`<div class="chap ${i===st3.c?'on':''}" onclick="st3.c=${i};st3.seen.add(${i});draw3()"><div class="n">${String(i+1).padStart(2,'0')}${st3.seen.has(i)&&i!==st3.c?' · 已看':''}</div><h3>${x.t}</h3><p>${x.p}</p>${x.chips.map(k=>`<span class="chip ${k[0]}">${k[1]}</span>`).join('')}${i===st3.c&&x.sel&&DETAIL[x.sel]?`<div class="code" style="margin-top:10px"><div class="fh">对应源码</div>${DETAIL[x.sel].code.map(l=>`<div class="l ${l[0]}"><span>${l[1]}</span><span>${l[0]==='a'?'+':l[0]==='r'?'−':''}</span><span>${l[2].replace(/</g,'&lt;')}</span></div>`).join('')}</div>`:''}${i===st3.c&&i===CH.length-1?'<label class="check"><input type="checkbox"> 我看懂了这次改动做了什么、会波及哪里</label>':''}</div>`).join('') + '<div class="note">左边每一章，右边的框架图都会自动对焦到相关位置。</div>';
+  document.getElementById('prog3').textContent = `已看 ${st3.seen.size} / ${CH.length}`;
+  const sc = c.play ? SCEN[SCEN.length-1] : null;
+  render(document.getElementById('s3'), {diff:true, impact:c.impact, sel:c.sel, now: sc?sc[0]:null, val: sc?sc[1]:null, focus:c.focus});
+}
+
+function sw(k,b){ document.querySelectorAll('.v').forEach(v=>v.classList.toggle('on',v.id==='v'+k)); document.querySelectorAll('.switch button').forEach(x=>x.classList.toggle('on',x===b)); ({1:draw1,2:draw2,3:draw3})[k](); }
+const h=location.hash.slice(1); if(h) sw(h,document.querySelectorAll('.switch button')[+h-1]); else draw1();
+addEventListener('resize',()=>{ const on=document.querySelector('.v.on').id.slice(1); ({1:draw1,2:draw2,3:draw3})[on](); });
+</script>
+</body>
+</html>

@@ -48,16 +48,16 @@ test('行标注：最终合并带 UAT 勾，待审 PR 有红点，选中目标�
   assert.equal(row('p1').node, 'pr');
 });
 
-test('车道颜色：PR 分支在最新时也不会把主干染色；已完成 issue 绿、有打回红', () => {
+test('车道颜色：PR 分支在最新时也不会把主干染色；已完成 issue 紫、有打回红', () => {
   const m = buildTree(state);
   const row = sha => m.rows.find(r => r.commit.sha === sha);
   // m2 → m1 是主干第一父边：墨色
   assert.ok(row('m2').segments.some(s => s.half === 'bottom' && s.tone === 'main'));
   // m2 的合并边（第二父 p1）用 issue#1 的颜色
-  assert.ok(row('m2').segments.some(s => s.half === 'bottom' && s.tone === 'good'));
+  assert.ok(row('m2').segments.some(s => s.half === 'bottom' && s.tone === 'purple'));
   // q1（被打回 PR 头）指向 m2 的边是红色
   assert.ok(row('q1').segments.some(s => s.half === 'bottom' && s.tone === 'bad'));
   assert.equal(row('q1').tone, 'bad');
   assert.equal(row('m1').tone, 'main');
-  assert.equal(row('f1').tone, 'good');
+  assert.equal(row('f1').tone, 'purple');
 });

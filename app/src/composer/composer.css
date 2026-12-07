@@ -1,0 +1,27 @@
+/* 常驻胶囊条只占一行；展开内容浮在主视图底部。 */
+.composer-slot { flex:none; padding:8px 24px 12px; position:relative; z-index:30; background:transparent; height:66px; }
+.composer { position:absolute; bottom:12px; left:24px; right:24px; max-width:760px; margin:auto; display:flex; flex-direction:column; max-height:min(320px,45vh); background:var(--surface); border:1px solid var(--rule); border-radius:var(--r-lg); box-shadow:var(--shadow-2); overflow:hidden; }
+.composer:focus-within { border-color:var(--accent); box-shadow:var(--shadow-2),0 0 0 3px var(--accent-soft); }
+.composer-bar { display:flex; gap:8px; align-items:center; padding:6px 8px; flex:none; min-height:44px; }
+.composer .composer-heading { display:flex; align-items:center; gap:8px; flex:1; min-width:0; text-align:left; padding:4px 8px; min-height:32px; color:var(--ink); }
+.composer-heading strong { font-weight:600; } .composer-heading span { font:var(--text-small); color:var(--mute); white-space:nowrap; }
+.composer-chevron { margin-left:auto; flex:none; } .composer-suggestion-count { padding-left:8px; border-left:1px solid var(--rule); }
+.composer-body { padding:8px 16px 12px; overflow:auto; min-height:0; border-top:1px solid var(--rule); }
+.composer-items { display:flex; flex-wrap:wrap; gap:6px; padding:0 0 12px; }
+.composer-chip { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; padding:0 4px 0 8px; border:1px solid var(--rule); border-radius:var(--r-pill); background:var(--surface-2); font:var(--text-small); }
+.composer-chip > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .composer-chip > svg { flex:none; color:var(--mute); }
+.composer-chip button { min-height:24px; height:24px; padding:0 5px; border-radius:var(--r-pill); }
+.composer-hint,.composer-extra { color:var(--mute); font:var(--text-small); } .composer-extra { display:block; }
+.composer-extra textarea { display:block; width:100%; resize:none; min-height:48px; max-height:120px; border:0; padding:6px 0; background:transparent; color:var(--ink); line-height:20px; }
+.composer-extra textarea:focus { outline:0; box-shadow:none; }
+.composer-suggestions { display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--mute); font:var(--text-small); padding-bottom:8px; }
+.composer-suggestions button { display:inline-flex; align-items:center; gap:4px; min-height:28px; padding:2px 6px; font:var(--text-small); }
+.composer-actions { display:flex; gap:8px; align-items:center; padding-top:8px; border-top:1px solid var(--rule); flex-wrap:wrap; } .composer-actions > span { margin-right:auto; }
+.composer-toast { position:absolute; bottom:calc(100% + 4px); left:50%; transform:translateX(-50%); max-width:90%; padding:8px 16px; background:var(--ink); color:var(--bg); box-shadow:var(--shadow-2); border-radius:var(--r-md); z-index:100; overflow-wrap:anywhere; }
+.composer-preview { width:min(880px,90vw); max-height:85vh; padding:0; border:1px solid var(--rule); border-radius:var(--r-lg); background:var(--surface); color:var(--ink); box-shadow:var(--shadow-3); }
+.composer-preview[open] { display:flex; flex-direction:column; } .composer-preview::backdrop { background:var(--scrim); }
+.composer-preview header { display:flex; justify-content:space-between; align-items:center; padding:20px 24px 12px; gap:16px; } .composer-preview h2 { font:var(--text-title); margin:0 0 4px; }
+.composer-preview-tabs { display:flex; gap:4px; padding:0 24px 12px; } .composer-preview-content { padding:0 24px 24px; overflow:auto; min-height:0; font:400 14px/24px var(--sans); overflow-wrap:anywhere; }
+.composer-preview-content > * { max-width:72ch; } .composer-preview-content pre { font:var(--text-code); white-space:pre-wrap; background:var(--surface-2); padding:16px; border-radius:var(--r-sm); }
+.composer-preview footer { display:flex; justify-content:flex-end; padding:12px 24px; border-top:1px solid var(--rule); }
+@media(max-width:1100px) { .composer-slot { padding:8px 12px 12px; } .composer { left:12px; right:12px; } .composer-suggestion-count { display:none; } }

@@ -23,7 +23,7 @@ export default function QuestionBox({ fn, answer, onAnswer }: Props) {
   const choices = fn.annotation?.choices?.length ? fn.annotation.choices : ["是有意的，保持现状", "是问题，请修复"];
   return (
     <div className="qb-box" aria-label="提醒与回答">
-      {note && <div className="qb-question">⚠ {note}</div>}
+      {note && <div className="qb-question">{note}</div>}
       {answer && <div className="qb-result">
         <span>你的回答：{answer.ignored ? "忽略" : answer.choice} · {answerStatus(fn, answer)}</span>
         {note && <button onClick={() => { setEditing(true); setOther(answer.custom); setText(answer.custom ? answer.choice : ""); }}>修改</button>}

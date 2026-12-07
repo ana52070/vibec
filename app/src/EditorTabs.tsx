@@ -14,7 +14,7 @@ export interface EditorTabsProps {
   onMenu: (id: string, x: number, y: number) => void;
   onMove: (id: string, group: GroupId, index: number) => void;
 }
-export default function EditorTabs({ tabs, group, active, current, canvasLabel, root, onActivate, onClose, onMenu, onMove }: EditorTabsProps) {
+export default function EditorTabs({ tabs, group, active, current, root, onActivate, onClose, onMenu, onMove }: EditorTabsProps) {
   const [ghost, setGhost] = useState<{ label: string; x: number; y: number } | null>(null);
   const drag = useRef<{ id: string; label: string; pointer: number; x: number; y: number; started: boolean; element: HTMLElement; target?: { group: GroupId; index: number } } | null>(null);
   const suppressClick = useRef(false);
@@ -66,10 +66,6 @@ export default function EditorTabs({ tabs, group, active, current, canvasLabel, 
     if (destination) onMove(d.id, destination.group, destination.index);
   };
   return <><div className={`ed-tabs et-tabs ${current ? "et-current" : ""}`} role="tablist" data-group={group} aria-label={group === 0 ? "第一编辑组" : "第二编辑组"}>
-    {group === 0 && <div role="tab" tabIndex={0} aria-selected={active === "loop"} className={`ed-tab et-loop ${active === "loop" ? "ed-active" : ""}`} onClick={() => onActivate("loop")} onContextMenu={e => { e.preventDefault(); onMenu("loop", e.clientX, e.clientY); }} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onActivate("loop"); } }}>循环</div>}
-    {group === 0 && <div role="tab" tabIndex={0} aria-selected={active === "canvas"} className={`ed-tab et-canvas ${active === "canvas" ? "ed-active" : ""}`}
-      onClick={() => onActivate("canvas")} onContextMenu={e => { e.preventDefault(); onMenu("canvas", e.clientX, e.clientY); }}
-      onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onActivate("canvas"); } }}>{canvasLabel}</div>}
     {tabs.map(t => <div key={t.id} role="tab" tabIndex={0} aria-selected={active === t.id} title={`${root.replace(/[\\/]$/, "")}/${t.rel}`}
       data-tab-id={t.id} data-rel={t.rel}
       className={`ed-tab ${active === t.id ? "ed-active" : ""}`}
@@ -78,7 +74,7 @@ export default function EditorTabs({ tabs, group, active, current, canvasLabel, 
       onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onActivate(t.id); } }}
       onAuxClick={e => { if (e.button === 1) { e.preventDefault(); onClose(t.id); } }} onMouseDown={e => { if (e.button === 1) e.preventDefault(); }}>
       <span>{name(t.rel)}</span>{tabs.some(x => x.rel !== t.rel && name(x.rel) === name(t.rel)) && <small>{t.rel.slice(0, -(name(t.rel)?.length ?? 0))}</small>}
-      <button aria-label={`关闭 ${t.rel}`} className={`ed-close ${t.dirty ? "ed-dirty" : ""}`} onClick={e => { e.stopPropagation(); onClose(t.id); }}><span>×</span></button>
+      <button aria-label={`关闭 ${t.rel}`} title={`关闭 ${t.rel}`} className={`ed-close ${t.dirty ? "ed-dirty" : ""}`} onClick={e => { e.stopPropagation(); onClose(t.id); }}><span>×</span></button>
     </div>)}
     <div className="et-tab-tail" />
   </div>{ghost && createPortal(<div className="et-drag-ghost" style={{ left: ghost.x, top: ghost.y }} aria-hidden="true">{ghost.label}</div>, document.body)}</>;

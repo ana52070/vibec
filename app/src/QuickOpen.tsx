@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { shortName, type ProjectView } from "./api";
+import { MI } from './menuIcons';
 
 export interface QuickOpenProps {
   open: boolean;
@@ -159,7 +160,7 @@ export function QuickOpen({ open, onClose, files, project, onOpenFile, onOpenFn 
       <div className="qo-caption">{parsed.functionsOnly ? "函数" : parsed.query ? "文件与函数" : "最近打开"}{parsed.line !== undefined && ` · 跳到第 ${parsed.line} 行`}</div>
       <div ref={list} id="qo-results" className="qo-results" role="listbox" aria-label="匹配结果">
         {items.map((item, i) => <div key={item.key} id={`qo-item-${i}`} data-index={i} role="option" aria-selected={index === i} className={`qo-item${index === i ? " qo-selected" : ""}`} onMouseMove={() => setSelected(i)} onMouseDown={e => e.preventDefault()} onClick={() => activate(item)} title={`${item.label}\n${item.detail}\n${item.summary}`}>
-          <span className={`qo-icon qo-${item.kind}`} aria-hidden="true">{item.kind === "fn" ? "ƒ" : "▤"}</span>
+          <span className={`qo-icon qo-${item.kind}`} aria-hidden="true">{item.kind === "fn" ? MI.code : MI.spec}</span>
           <div className="qo-content"><div className="qo-row"><span className="qo-name"><Matched text={item.label} indices={item.indices} /></span><span className="qo-detail"><Matched text={item.detail} indices={item.detailIndices ?? []} /></span></div>{item.summary && <div className="qo-summary"><Matched text={item.summary} indices={item.summaryIndices ?? []} /></div>}</div>
         </div>)}
         {items.length === 0 && <p className="qo-empty">{query ? "没有匹配的文件或函数" : "尚无最近文件，输入名称开始查找"}</p>}

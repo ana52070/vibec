@@ -3,11 +3,14 @@ import { useMemo } from 'react';
 import type { LoopState } from '../api';
 import { buildTree, type PillTone, type TreeSelection } from './treeModel';
 import { Empty } from './ui';
+import StatusBadge from '../ui/StatusBadge';
+import type { StatusTone } from '../ui/status';
 
 export type { TreeSelection } from './treeModel';
 
 const ROW = 38, LANE = 16, PAD = 14;
-const TONE: Record<PillTone, string> = { main: 'var(--ink)', active: 'var(--accent)', good: 'var(--green)', bad: 'var(--red)', muted: 'var(--mute)' };
+const TONE: Record<PillTone, string> = { main: 'var(--ink)', active: 'var(--accent)', good: 'var(--green)', bad: 'var(--red)', muted: 'var(--mute)', purple: 'var(--purple)' };
+const badgeTone: Record<PillTone, StatusTone> = { main: 'muted', active: 'accent', good: 'green', bad: 'red', muted: 'muted', purple: 'purple' };
 const laneX = (lane: number) => PAD + lane * LANE;
 
 function ago(sec: number) {
@@ -54,6 +57,7 @@ export default function GitTree({ state, selected, onSelect }: { state: LoopStat
           const nodeR = r.node === 'final' ? 6 : r.node === 'pr' ? 5 : 3.5;
           return <div key={r.commit.sha} role="listitem"
             className={`gt-row ${r.owner.kind === 'main' ? 'gt-main' : ''} ${active ? 'gt-active' : related ? 'gt-related' : ''} ${r.select ? 'gt-clickable' : ''}`}
+            tabIndex={r.select ? 0 : undefined} onKeyDown={e => { if (e.target === e.currentTarget && r.select && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(r.select); } }}
             onClick={() => r.select && onSelect(r.select)} title={`${r.commit.subject}\n${r.commit.short} · ${new Date(r.commit.time * 1000).toLocaleString()}`}>
             <svg className="gt-graph" width={graphW} height={ROW} aria-hidden="true">
               {r.segments.map((s, i) => {
@@ -63,14 +67,14 @@ export default function GitTree({ state, selected, onSelect }: { state: LoopStat
               })}
               {r.node === 'commit'
                 ? <circle cx={cx} cy={cy} r={nodeR} fill={TONE[tone]} />
-                : <circle cx={cx} cy={cy} r={nodeR} fill={r.node === 'final' ? TONE.good : 'var(--paper)'} stroke={TONE[r.node === 'final' ? 'good' : tone]} strokeWidth={2} />}
+                : <circle cx={cx} cy={cy} r={nodeR} fill={r.node === 'final' ? TONE.purple : 'var(--paper)'} stroke={TONE[r.node === 'final' ? 'purple' : tone]} strokeWidth={2} />}
               {r.uat && <path d={`M ${cx - 2.6} ${cy} l 1.8 1.8 l 3.4 -3.6`} stroke="var(--paper)" strokeWidth={1.6} fill="none" />}
               {r.alert && <circle cx={cx + 6} cy={cy - 6} r={3.2} fill="var(--red)" stroke="var(--paper)" strokeWidth={1.2} />}
             </svg>
             <div className="gt-body">
               <span className="gt-subject">{r.commit.subject}</span>
               {r.pills.map((p, i) => <button key={i} type="button" className={`gt-pill gt-${p.tone}`} title={p.title}
-                onClick={e => { if (p.select) { e.stopPropagation(); onSelect(p.select); } }}>{p.text}</button>)}
+                onClick={e => { if (p.select) { e.stopPropagation(); onSelect(p.select); } }}><StatusBadge tone={badgeTone[p.tone]}>{p.text}</StatusBadge></button>)}
             </div>
             <span className="gt-sha">{r.commit.short}</span>
             <span className="gt-time">{ago(r.commit.time)}</span>
@@ -81,7 +85,7 @@ export default function GitTree({ state, selected, onSelect }: { state: LoopStat
       <span><i style={{ background: TONE.main }} />主干</span>
       <span><i style={{ background: TONE.active }} />进行中</span>
       <span><i style={{ background: TONE.bad }} />有打回</span>
-      <span><i style={{ background: TONE.good }} />已合并</span>
+      <span><i style={{ background: TONE.good }} />合并到 feat</span><span><i style={{ background: TONE.purple }} />合入主干</span>
       <span><b className="gt-ring" />小 PR</span>
       <span><b className="gt-dot" />未处理评论</span>
     </div>

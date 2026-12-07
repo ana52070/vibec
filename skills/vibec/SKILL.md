@@ -147,7 +147,8 @@ git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短
 叠栈时最后一个参数改为被依赖 PR 的分支，并在登记时加 `--stack-on <prId>`。不要在用户主工作区切分支。
 
 3. 在独立 worktree 正常修改、编译、测试、更新受影响函数的白话说明，再 git commit。提交信息用中文。
-4. 写 UTF-8 desc.json，经 `vibec -C <主工程根目录> pr submit --issue <id> --branch <pr分支> --title <标题> --file desc.json` 登记，也可从 stdin 输入 JSON。不得把文件全文喂给 CLI 造提交。
+4. issue 第一轮就写好 UAT 教程草稿（2–4 条「操作 → 应看到」）和 Markdown 功能汇总草稿，随首个小 PR 一并保存。之后每交一个小 PR，都判断 UAT 是否需要调整，并在 `uat` 中声明 `impact`（`none` / `updated`）和一句话 `note`。`updated` 时同时更新教程；推荐在 desc.json 中携带 `tutorial` 和 `summary`，一次提交完成保存，也可先使用 `uat tutorial` 命令。
+5. 写 UTF-8 desc.json，经 `vibec -C <主工程根目录> pr submit --issue <id> --branch <pr分支> --title <标题> --file desc.json` 登记，也可从 stdin 输入 JSON。不得把文件全文喂给 CLI 造提交。
 
 ```json
 {
@@ -158,7 +159,10 @@ git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短
     "impact": "说明线程、中断、共享变量、数据流与调用方的影响",
     "verify": "编译、测试证据；自动验证不了的写清手动动作和观察结果"
   },
-  "replies": [{"commentId": "评论标识", "text": "具体回应及修改证据"}]
+  "replies": [{"commentId": "评论标识", "text": "具体回应及修改证据"}],
+  "uat": {"impact": "updated", "note": "新增串口查询操作"},
+  "tutorial": [{"do": "串口发送 `T?`", "expect": "回复 `temp=xx.x,alarm=0/1`"}],
+  "summary": "## 功能汇总\n- 支持串口温度与报警查询"
 }
 ```
 
@@ -182,9 +186,9 @@ vibec -C <主工程根目录> loop file <prId> <相对路径> --json # 文件完
 
 ### 最终 PR 与 UAT
 
-全部小 PR 由用户合并后，先把主干最新提交同步进 feat，解完冲突并确认编译、测试通过。运行 `vibec -C <主工程根目录> loop summary <issueId> --file summary.json` 写功能汇总，JSON 为 `{ "summary": "使用 Markdown 分点写明目标、实际完成情况及后续事项" }`。
+小 PR 合并后系统自动尝试将主干同步进 feat；最终合并后也会尝试同步其他未关闭 issue。无冲突时无需另开一轮 AI；出现 `syncConflict` 时在 feat 上解冲突并确认编译、测试通过。第一轮保存草稿后，随每个 PR 维护教程与汇总，全部小 PR 合并且教程已存在时直接等待用户验收；教程缺失时补写。可单独运行 `vibec -C <主工程根目录> loop summary <issueId> --file summary.json` 写功能汇总，JSON 为 `{ "summary": "使用 Markdown 分点写明目标、实际完成情况及后续事项" }`。
 
-用 `vibec -C <主工程根目录> uat tutorial <issueId> --file steps.json` 写开发期轻量验收教程，输入步骤数组或 `{ "steps": [...] }`：
+也可用 `vibec -C <主工程根目录> uat tutorial <issueId> --file steps.json` 写开发期轻量验收教程，输入步骤数组或 `{ "steps": [...] }`：
 - **条数**：写成 **2–4 条“行为清单”**（上限 **6** 条，超出命令会报错要求精简）。
 - **写法**：每条一句「操作 → 应看到」，必填 `do` 和 `expect`；`fail` 可选（一般不填，仅必要时补充），`source` 默认 `"ai"`（可省略）。内容支持 Markdown 分点/行内代码。
 - **只写用户能直接观察的行为**（上板现象、串口输出、界面表现等），**禁止**让用户核对 git 历史、提交号、代码行号或源码内容。可参考小 PR 第⑤段和 `state.userSteps` 中的用户积累步骤。
@@ -198,7 +202,7 @@ vibec -C <主工程根目录> loop file <prId> <相对路径> --json # 文件完
 ]
 ```
 
-UAT 不过时阅读报告、逐步结果和提示词中的图片绝对路径，在同一 feat 下另开修复 PR。报告绑定 feat HEAD，任何新提交都会使旧报告失效。
+UAT 不过时阅读报告、逐步结果和提示词中的图片绝对路径，在同一 feat 下另开修复 PR。报告绑定 feat HEAD 与教程内容；自动同步改变 feat HEAD 或更新教程后需要重新验收，自动同步保留教程。
 
 **AI 不得执行 PR 合并、整摞合并、评论打回、UAT 报告提交、最终合并，也不得绕过界面直接 git merge 到主干。以上动作由用户执行。** AI 只能正常提交真实 PR 分支、登记/更新、回应评论、同步主干进 feat、写汇总与教程。
 

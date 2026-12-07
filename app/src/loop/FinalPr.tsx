@@ -1,3 +1,6 @@
+import Counter from '../ui/Counter';
+import { useComposer } from '../composer/ComposerContext';
+import StatusBadge, { issueBadge } from '../ui/StatusBadge';
 import { useEffect, useRef, useState } from 'react';
 import { api, type LoopAction, type LoopState, type UatEntry, type UatStep, type UatStepResult } from '../api';
 import { AiBadge } from '../SourceBadge';
@@ -99,6 +102,7 @@ export default function FinalPr(p: Props) {
 }
 
 function FinalPage(p: Props) {
+  const composer = useComposer();
   const issue = p.state.issues.find((i) => i.id === p.issueId)!;
   const uat = p.state.uats.find((u) => u.issueId === issue.id);
   const prs = p.state.prs.filter((x) => x.issueId === issue.id);
@@ -255,27 +259,6 @@ function FinalPage(p: Props) {
     }
   }
 
-  const issueStatusTone =
-    issue.status === 'closed'
-      ? 'is-green'
-      : issue.status === 'cancelled'
-        ? 'is-muted'
-        : uat?.report?.verdict === 'fail'
-          ? 'is-red'
-          : 'is-accent';
-
-  const issueStatusText =
-    issue.status === 'closed'
-      ? '已完成'
-      : issue.status === 'cancelled'
-        ? '已取消'
-        : issue.needsSync
-          ? '待同步主干'
-          : issue.needsTutorial
-            ? '待写教程'
-            : uat?.report?.verdict === 'fail'
-              ? '验收不过'
-              : '待验收';
 
   return (
     <div className="lp-page lp-final">
@@ -292,7 +275,7 @@ function FinalPage(p: Props) {
 
         <div className="lp-title-row">
           <h1>{issue.title}</h1>
-          <span className={`lp-status ${issueStatusTone}`}>{issueStatusText}</span>
+          <StatusBadge status={issueBadge(issue, p.state)} />
           <span className="lp-spacer" />
           {!readonly && (
             <details className="lp-more">
@@ -307,16 +290,19 @@ function FinalPage(p: Props) {
         </div>
 
         <div className="lp-meta">
-          <code className="lp-branch-chip">{issue.branch} → main</code>
+          <code className="lp-branch-chip">{issue.branch} → main</code><code className="lp-sha-chip">{shortSha(issue.featHead)}</code>
           {readonly && <span className="lp-pill-muted">历史验收记录 · 只读</span>}
         </div>
 
-        {issue.needsSync && !readonly && (
-          <div className="lp-notice is-accent">
-            主干有新提交，生成最终 PR 前需先让 AI 同步
-            <button type="button" onClick={p.onOpenPrompt}>
-              生成提示词
-            </button>
+        {issue.syncConflict && !readonly ? (
+          <div className="lp-notice is-red" role="alert">
+            同步主干有冲突，已交给 AI 处理
+            <button type="button" className="btn-ghost" onClick={() => composer.add({ kind: 'issue', id: issue.id, label: `#${issue.id} 同步主干冲突`, payload: {} })}>加入提示词</button>
+          </div>
+        ) : issue.needsSync && !readonly && (
+          <div className="lp-notice is-amber">
+            主干有新提交，请同步后继续验收
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run({ type: 'sync_main', issueId: issue.id })}>同步主干</button>
           </div>
         )}
         {error && (
@@ -361,7 +347,7 @@ function FinalPage(p: Props) {
               <h2>
                 <span className="lp-index">02</span> 小 PR 清单
               </h2>
-              <span className="lp-count-pill">{prs.length} 个</span>
+              <Counter value={prs.length} />
             </div>
             {!prs.length ? (
               <Empty hint="AI 在独立分支完成改动后会交到这里。">等 AI 交小 PR</Empty>
@@ -395,9 +381,9 @@ function FinalPage(p: Props) {
                   <span className="lp-index">03</span> UAT 人工验收
                 </h2>
                 {tutorial.length > 0 && !editing && (
-                  <span className={`lp-count-pill ${checkedCount === tutorial.length ? 'is-green' : ''}`}>
+                  <StatusBadge tone={checkedCount === tutorial.length ? 'green' : 'amber'}>
                     已验 {checkedCount}/{tutorial.length}
-                  </span>
+                  </StatusBadge>
                 )}
               </div>
               {!readonly && !editing && (
@@ -423,17 +409,13 @@ function FinalPage(p: Props) {
               {uat?.report && (
                 <div className="lp-version-meta">
                   <span className="lp-muted">上次提交 {timeText(uat.report.submittedAt)}</span>
-                  <span
-                    className={`lp-status ${
-                      uat.valid && uat.report.verdict === 'pass' ? 'is-green' : 'is-red'
-                    }`}
-                  >
+                  <StatusBadge tone={!uat.valid ? 'amber' : uat.report.verdict === 'pass' ? 'green' : 'red'}>
                     {uat.valid && uat.report.verdict === 'pass'
                       ? `通过（绑定 ${shortSha(uat.report.commit)}）`
                       : uat.report.verdict === 'fail'
                         ? '不过'
                         : '已失效需复测'}
-                  </span>
+                  </StatusBadge>
                 </div>
               )}
             </div>
@@ -676,7 +658,7 @@ function FinalPage(p: Props) {
                 </button>
                 <button
                   type="button"
-                  className="lp-primary"
+                  className="btn-secondary"
                   disabled={busy || changed || invalidTutorial}
                   onClick={() =>
                     void run({
@@ -727,7 +709,7 @@ function FinalPage(p: Props) {
                 </span>
                 <button
                   type="button"
-                  className="lp-primary"
+                  className="btn-secondary"
                   disabled={busy || changed || incomplete || invalidTutorial || passMismatch || !binding.commit || !binding.hash}
                   onClick={() =>
                     void run({
@@ -762,7 +744,7 @@ function FinalPage(p: Props) {
         {!readonly && (
           <button
             type="button"
-            className="lp-primary"
+            className="btn-primary"
             disabled={busy || editing || dirty || changed || !!reason}
             onClick={() => void run({ type: 'merge_final', issueId: issue.id })}
           >

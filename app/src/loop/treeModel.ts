@@ -4,7 +4,7 @@ import type { GraphCommit, LoopState } from '../api';
 
 export type TreeSelection = { kind: 'issue' | 'final'; issueId: number } | { kind: 'pr'; prId: string };
 export type Owner = { kind: 'main' } | { kind: 'issue'; issueId: number } | { kind: 'other' };
-export type PillTone = 'main' | 'active' | 'good' | 'bad' | 'muted';
+export type PillTone = 'main' | 'active' | 'good' | 'bad' | 'muted' | 'purple';
 export interface RowPill { text: string; tone: PillTone; select?: TreeSelection; title?: string }
 export interface TreeSegment { from: number; to: number; half: 'top' | 'bottom'; tone: PillTone }
 export interface TreeRow {
@@ -54,7 +54,7 @@ export function buildTree(state: LoopState): TreeModel {
   const issueTone = (id: number): PillTone => {
     const i = state.issues.find(x => x.id === id);
     if (!i || i.status === 'cancelled') return 'muted';
-    if (i.status === 'closed') return 'good';
+    if (i.status === 'closed') return 'purple';
     return state.prs.some(p => p.issueId === id && (p.status === 'changes_requested' || p.blocked)) ? 'bad' : 'active';
   };
   const toneOf = (o: Owner): PillTone => o.kind === 'main' ? 'main' : o.kind === 'issue' ? issueTone(o.issueId) : 'muted';
@@ -107,7 +107,7 @@ export function buildTree(state: LoopState): TreeModel {
         node = 'final';
         uat = state.uats.some(u => u.issueId === issue.id && u.valid && u.report?.verdict === 'pass');
         select = { kind: 'final', issueId: issue.id };
-        pills.push({ text: `#${issue.id} 合并到主干${uat ? ' · UAT ✓' : ''}`, tone: 'good', select, title: issue.title });
+        pills.push({ text: `#${issue.id} 合并到主干${uat ? ' · UAT ✓' : ''}`, tone: 'purple', select, title: issue.title });
       }
       if (issue.featHead === commit.sha && issue.status !== 'closed' && issue.status !== 'cancelled') {
         const pending = state.prs.filter(p => p.issueId === issue.id && p.status !== 'merged').length;

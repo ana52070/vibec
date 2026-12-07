@@ -1,0 +1,28 @@
+export interface ContextItem {
+  kind: 'issue' | 'comment' | 'function' | 'snippet';
+  id: string | number;
+  label: string;
+  payload: { prId?: string; file?: string; line?: number; endLine?: number; name?: string; code?: string; text?: string };
+}
+export function addContextItem(items: ContextItem[], item: ContextItem): ContextItem[] {
+  const index = items.findIndex(i => i.kind === item.kind && i.id === item.id);
+  return index < 0 ? [...items, item] : items.map((i, n) => n === index ? item : i);
+}
+export function promptOptions(items: ContextItem[], extra: string, globalExtra: string) {
+  const contexts = items.filter(i => i.kind === 'function' || i.kind === 'snippet').map(i => {
+    const p = i.payload, code = p.code ?? '';
+    const fence = '`'.repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(m => m[0].length + 1)));
+    return `### ${i.label}\n${p.file ?? ''}:${p.line ?? 1}${p.endLine ? `-${p.endLine}` : ''}${p.name ? ` · ${p.name}` : ''}\n${p.text ?? ''}${code ? `\n${fence}\n${code}\n${fence}` : ''}`;
+  });
+  return {
+    issues: [...new Set(items.filter(i => i.kind === 'issue').map(i => Number(i.id)))],
+    // loopPrompt 的 comments 参数是 PR ID 列表，服务端会带入其中未解决的评论。
+    comments: [...new Set(items.filter(i => i.kind === 'comment').map(i => i.payload.prId ?? String(i.id)))],
+    extra: [globalExtra.trim(), extra.trim(), ...contexts].filter(Boolean).join('\n\n'),
+  };
+}
+
+/** 加入上下文后两秒内忽略外部点击；Esc 始终可收起。 */
+export function canCollapseComposer(now: number, lastAddedAt: number | null): boolean {
+  return lastAddedAt === null || now - lastAddedAt >= 2000;
+}

@@ -14,7 +14,7 @@ export default function InitGit({ isRepo, hasCommits, initialize }: { isRepo: bo
     {hasCommits ? <p>工程已有提交。循环需要 main 或 master 主干，请先在 Git 中设置主干分支，再刷新循环。</p> : <>
     <p>循环通过 Git 分支连接需求、AI 交付与验收。先建立初始提交，就可以新建 issue。</p>
     <p className="loop-muted">一键准备忽略规则与 main 分支，先预览文件，再确认提交。</p>
-    <button className="loop-primary" onClick={() => setOpen(true)}>一键初始化 Git</button>
+    <button className="btn-primary" onClick={() => setOpen(true)}>一键初始化 Git</button>
     </>}
   </div>{open && <InitDialog isRepo={isRepo} initialize={initialize} onClose={() => setOpen(false)} />}</section>;
 }
@@ -63,7 +63,7 @@ function InitDialog({ isRepo, initialize, onClose }: { isRepo: boolean; initiali
         </div>
         <label>提交说明<input aria-label="提交说明" value={message} disabled={busy} onChange={e => setMessage(e.target.value)} /></label>
       </>}
-      <div className="loop-dialog-actions"><button disabled={busy} onClick={onClose}>取消</button><button disabled={busy} onClick={() => void calculate()}>重新计算</button><button className="lp-primary" disabled={busy || !preview || !!preview.warnings.length || dirty || !!error || !message.trim()} onClick={() => void confirm()}>{busy ? '正在处理…' : '确认并创建初始提交'}</button></div>
+      <div className="loop-dialog-actions"><button disabled={busy} onClick={onClose}>取消</button><button disabled={busy} onClick={() => void calculate()}>重新计算</button><button className="btn-primary" disabled={busy || !preview || !!preview.warnings.length || dirty || !!error || !message.trim()} onClick={() => void confirm()}>{busy ? '正在处理…' : '确认并创建初始提交'}</button></div>
     </div>
   </Modal>;
 }

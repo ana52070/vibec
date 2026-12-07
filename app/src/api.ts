@@ -458,7 +458,7 @@ export interface LoopIssue {
   id: number; title: string; body: string;
   status: 'open' | 'in_progress' | 'awaiting_sync' | 'awaiting_uat' | 'closed' | 'cancelled';
   branch: string; base: string; created: number; finalSummary: string;
-  featHead?: string; forkCommit: string; acceptedCommit: string | null; needsSync: boolean; needsTutorial: boolean; mergedSha: string | null;
+  featHead?: string; forkCommit: string; acceptedCommit: string | null; needsSync: boolean; syncConflict: boolean; needsTutorial: boolean; mergedSha: string | null;
 }
 export interface PrSections { what: string; why: string; principle: string; impact: string; verify: string }
 export interface CommentReply { text: string; at: number }
@@ -473,6 +473,7 @@ export interface SmallPr {
   status: 'open' | 'changes_requested' | 'merged'; stackOn: string | null;
   created: number; mergedSha: string | null; comments: PrComment[]; diff: PrFileDiff[];
   checkFindings: number | null; checkDetails: string[]; head: string; baseCommit: string; blocked: boolean;
+  uatImpact: 'none' | 'updated' | null; uatNote: string | null; touchedFunctions: string[];
 }
 export interface UatStep { do: string; expect: string; fail?: string; source: 'ai' | 'user' }
 export interface UatStepResult { ok: boolean | null; note: string; images: string[] }
@@ -498,7 +499,7 @@ export interface CommentAnchor { file?: string; line?: number; fnName?: string }
 export type LoopAction =
   | { type: 'create_issue'; title: string; body?: string; slug?: string }
   | { type: 'cancel_issue'; issueId: number }
-  | { type: 'submit_pr'; issueId: number; branch: string; title: string; sections: PrSections; stackOn?: string; replies?: PrReplyInput[] }
+  | { type: 'submit_pr'; issueId: number; branch: string; title: string; sections: PrSections; stackOn?: string; replies?: PrReplyInput[]; uat?: { impact: 'none' | 'updated'; note: string }; tutorial?: UatStep[]; summary?: string }
   | ({ type: 'add_comment' | 'request_changes'; prId: string; text: string; author?: string } & CommentAnchor)
   | { type: 'resolve_comment'; prId: string; commentId: string }
   | { type: 'merge_pr'; prId: string; expectedHead: string }

@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>vibec · 首页：一棵在长大的 Git 树</title>
+<style>
+:root{
+  --bg:#F7F6F2; --surface:#fff; --s2:#F2F0EA; --rule:rgba(31,30,29,.12); --rule2:rgba(31,30,29,.22);
+  --ink:#1F1E1D; --ink2:#46443F; --mute:#7A7870; --faint:#AAA79D;
+  --accent:#C96442; --acc-soft:rgba(201,100,66,.12);
+  --green:#3F8A57; --green-soft:#E6F2EA; --purple:#7C5CC4; --purple-soft:#EFEAF9; --red:#B83A2E; --red-soft:#F8E4E1; --amber:#B07A1A; --amber-soft:#FBF0DC;
+  --bark:#6B5B4A; --draft:#2F6FDB;
+  --t-main:#E3EDF9; --t-main-b:#9DB9DE; --t-sensor:#E2F0E3; --t-sensor-b:#97C49C; --t-led:#FBF1D6; --t-led-b:#E0C277; --t-uart:#ECE6F5; --t-uart-b:#B5A3D6; --t-irq:#FBE5D9; --t-irq-b:#E5A383;
+  --sans:"Inter","Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;
+  --mono:"JetBrains Mono","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:13px/1.5 var(--sans);color:var(--ink);background:var(--bg);overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+.app{display:grid;grid-template-rows:52px 1fr;height:100vh}
+.top{display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--rule)}
+.logo{width:22px;height:22px;border-radius:6px;background:var(--ink);color:#fff;display:grid;place-items:center;font:600 13px Georgia,serif}
+.nav{display:flex;gap:2px;margin-left:12px}
+.nav button{height:30px;padding:0 12px;border-radius:6px;color:var(--mute);font-weight:500}
+.nav button.on{background:var(--s2);color:var(--ink)}
+.sp{flex:1}
+.btn{height:30px;padding:0 12px;border-radius:6px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.p{background:var(--accent);color:#fff}
+.btn.s{border:1px solid var(--rule2);background:var(--surface)}
+.btn.b{background:var(--draft);color:#fff}
+.menu{position:absolute;top:44px;right:16px;width:300px;background:var(--surface);border:1px solid var(--rule);border-radius:12px;box-shadow:0 10px 30px rgba(31,30,29,.15);padding:6px;display:none;z-index:50}
+.menu.on{display:block}
+.menu button{display:block;width:100%;text-align:left;padding:10px 12px;border-radius:8px}
+.menu button:hover{background:var(--s2)}
+.menu small{display:block;color:var(--mute);font-size:12px}
+.main{display:grid;grid-template-columns:280px minmax(0,1fr) 360px;min-height:0}
+.inbox{background:var(--surface);border-right:1px solid var(--rule);overflow:auto;padding:14px 10px}
+.cap{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--mute);padding:12px 8px 6px;display:flex;justify-content:space-between}
+.it{display:grid;grid-template-columns:18px 1fr;gap:10px;padding:9px 8px;border-radius:8px;cursor:pointer;align-items:start}
+.it:hover{background:var(--s2)}
+.it.on{background:var(--s2);box-shadow:inset 3px 0 var(--accent)}
+.it .t{font-weight:500;line-height:18px}
+.it .s{font-size:12px;color:var(--mute)}
+.ic{width:16px;height:16px;margin-top:1px}
+.stage{position:relative;overflow:hidden;cursor:grab;background:radial-gradient(ellipse at 50% 120%, #EFEBDD 0%, #F7F6F2 55%)}
+.stage.grabbing{cursor:grabbing}
+.stage #svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{position:absolute;left:14px;bottom:12px;display:flex;gap:14px;font-size:11.5px;color:var(--mute);background:rgba(255,255,255,.85);border:1px solid var(--rule);border-radius:999px;padding:5px 14px;align-items:center}
+.zoom{position:absolute;right:14px;bottom:12px;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.zoom button{width:30px;height:28px;font-size:15px;color:var(--ink2)}
+.zoom button+button{border-top:1px solid var(--rule)}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:#fff;font-size:12px;padding:6px 10px;border-radius:7px;white-space:nowrap;display:none;z-index:10;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.tip code{font:11px var(--mono);color:#D9D4C7}
+.hint{position:absolute;left:14px;top:12px;font-size:12px;color:var(--mute)}
+.side{background:var(--surface);border-left:1px solid var(--rule);overflow:auto}
+.sh{padding:16px 18px 12px;border-bottom:1px solid var(--rule)}
+.sh h2{margin:4px 0 6px;font:600 20px/28px Georgia,"Noto Serif SC","Songti SC",serif}
+.sb{padding:14px 18px}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600}
+.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.b-acc{background:var(--acc-soft);color:var(--accent)} .b-amber{background:var(--amber-soft);color:var(--amber)} .b-green{background:var(--green-soft);color:var(--green)} .b-purple{background:var(--purple-soft);color:var(--purple)} .b-mute{background:var(--s2);color:var(--mute)} .b-red{background:var(--red-soft);color:var(--red)}
+.mono{font-family:var(--mono);font-size:12px}
+.mute{color:var(--mute)}
+.steps{list-style:none;margin:0;padding:0}
+.steps li{display:grid;grid-template-columns:18px 1fr;gap:8px;font-size:12.5px;padding:4px 0;color:var(--ink2)}
+.steps li i{width:10px;height:10px;border-radius:50%;margin-top:5px;border:2px solid var(--rule2)}
+.steps li.done i{background:var(--green);border-color:var(--green)}
+.steps li.now i{background:var(--surface);border-color:var(--accent);box-shadow:0 0 0 3px var(--acc-soft)}
+.steps li.now{color:var(--ink);font-weight:600}
+.need{font-size:12.5px;color:var(--ink2);padding:6px 0;border-bottom:1px dashed var(--rule)}
+.need b{color:var(--draft);font-weight:600}
+.thumb{position:relative;height:170px;border:1px solid var(--rule);border-radius:10px;background:#FBFAF7;overflow:hidden;cursor:pointer}
+.thumb .bx{position:absolute;border:1.5px solid;border-radius:6px;padding:4px 6px;font:600 9.5px var(--mono);opacity:.35}
+.thumb .bx.hit{opacity:1;box-shadow:0 0 0 3px var(--acc-soft);border-color:var(--accent)!important}
+.thumb .bx i{display:block;height:5px;border-radius:2px;background:rgba(255,255,255,.9);margin-top:4px;border:1px solid var(--rule)}
+.thumb .bx i.hit{background:var(--accent);border-color:var(--accent)}
+.thumb .go{position:absolute;right:8px;bottom:6px;font-size:11.5px;color:var(--accent);font-weight:600}
+.cta{display:flex;gap:8px;margin-top:14px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <span class="logo">v</span><b>vibec-loop-demo</b><span class="mute" style="font-size:12px">main · 9 个提交</span>
+    <div class="nav"><button class="on">Git 树</button><button>画布</button><button>文件</button></div>
+    <span class="sp"></span>
+    <span class="mute" style="font-size:12px">⌕ Ctrl K</span>
+    <button class="btn s">交给 AI · 2</button>
+    <button class="btn p" onclick="document.getElementById('menu').classList.toggle('on')">＋ 新需求 ▾</button>
+    <div class="menu" id="menu">
+      <button><b>在画布上画</b><small>直接改业务逻辑，草稿自动变成精确的需求清单（推荐）</small></button>
+      <button><b>用文字描述</b><small>写一段说明，适合还说不清落在哪个函数的需求</small></button>
+    </div>
+  </header>
+  <div class="main">
+    <aside class="inbox" id="inbox"></aside>
+    <div class="stage" id="stage">
+      <svg id="svg"></svg>
+      <div class="hint">拖动空白处平移 · 滚轮缩放 · 拖动枝上的节点可以把整根枝挪开</div>
+      <div class="legend">
+        <span><svg width="14" height="10"><path d="M1 9 C 4 1, 10 1, 13 5 C 9 8, 4 9, 1 9Z" fill="#E7B8A6" stroke="#C96442"/></svg>待审的 PR（叶）</span>
+        <span><svg width="14" height="10"><path d="M1 9 C 4 1, 10 1, 13 5 C 9 8, 4 9, 1 9Z" fill="#B7D8C0" stroke="#3F8A57"/></svg>已合进 feat</span>
+        <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="#7C5CC4"/></svg>验收通过 · 合入主干（果）</span>
+        <span><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="#AAA79D" stroke-dasharray="2 2"/></svg>等 AI（芽）</span>
+      </div>
+      <div class="zoom"><button onclick="zoomBy(1.15)">＋</button><button onclick="zoomBy(1/1.15)">－</button><button onclick="resetView()" title="回到全景" style="font-size:12px">⤢</button></div>
+      <div class="tip" id="tip"></div>
+    </div>
+    <aside class="side" id="side"></aside>
+  </div>
+</div>
+<script>
+/* ======== 数据：主干上的提交 + issue 枝 + PR 叶 ======== */
+const MAIN = [ // y 越大越高（越新）
+  {id:'c0', y:0,   msg:'初始工程：STM32 + FreeRTOS 温采小板', sha:'18a4b56'},
+  {id:'c1', y:90,  msg:'update skill.md', sha:'0c739df'},
+  {id:'m1', y:230, msg:'合并 issue #1：报警回差改成 5℃', sha:'88db7af', fruit:1},
+  {id:'m2', y:400, msg:'合并 issue #2：串口加 V? 命令', sha:'d5f9e23', fruit:2},
+  {id:'hd', y:540, msg:'main 当前', sha:'d5f9e23', head:true},
+];
+const BR = [
+  {id:1, title:'报警回差改成 5℃', st:'closed', side:-1, from:'c0', to:'m1', ox:150, cm:[{k:'pr', pr:'1-1', st:'merged', msg:'报警回差改成 5℃'},{k:'sync', msg:'同步主干最新提交'}], fns:['sensor']},
+  {id:2, title:'串口加 V? 命令', st:'closed', side:1, from:'c1', to:'m2', ox:170, cm:[{k:'pr', pr:'2-1', st:'merged', msg:'串口加 V? 命令回报固件版本'}], fns:['uart','hl']},
+  {id:4, title:'串口版本命令验收', st:'uat', side:-1, from:'m1', len:190, ox:230, cm:[{k:'pr', pr:'4-1', st:'merged', msg:'V? 命令格式'},{k:'pr', pr:'4-2', st:'merged', msg:'版本号改用宏'},{k:'sync', msg:'自动同步主干'}], fns:['hl']},
+  {id:3, title:'串口超时恢复', st:'review', side:1, from:'m2', len:190, ox:150, cm:[{k:'pr', pr:'3-1', st:'open', msg:'超时后自动复位接收状态', comments:1}], fns:['uart','hl'],
+     needs:['uart_task 第 1 步：「从 rxQueue 取一个字节」→「最多等 200 ms…」','uart_task 加一步：「等超时了？是 → 丢弃半截命令」','handle_line 第 1 步：回复里加 to=超时次数']},
+  {id:5, title:'低功耗待机', st:'ai', side:-1, from:'m2', len:150, ox:95, cm:[], fns:['main'], needs:['新建线程 power_task：10 秒无按键进入低功耗']},
+];
+const STATUS = { closed:['已合入主干','b-purple'], uat:['待验收','b-amber'], review:['待审','b-acc'], ai:['等 AI','b-mute'] };
+let V = {x:0, y:0, k:1}, SEL = {kind:'issue', id:3};
+
+/* ======== 几何 ======== */
+const W = ()=>document.getElementById('stage').clientWidth, H = ()=>document.getElementById('stage').clientHeight;
+const mainY = id => MAIN.find(m=>m.id===id).y;
+function bez(p0,p1,p2,p3,t){ const u=1-t; return [u*u*u*p0[0]+3*u*u*t*p1[0]+3*u*t*t*p2[0]+t*t*t*p3[0], u*u*u*p0[1]+3*u*u*t*p1[1]+3*u*t*t*p2[1]+t*t*t*p3[1]]; }
+function branchGeom(b){
+  const y0=mainY(b.from), s=b.side, ox=b.ox;
+  if (b.to){ const y1=mainY(b.to); const P=[[0,y0],[s*ox*1.25,y0+20],[s*ox*1.25,y1-20],[0,y1]]; return {P, closed:true}; }
+  const P=[[0,y0],[s*ox*0.9,y0+30],[s*ox,y0+b.len*0.6],[s*ox*1.05,y0+b.len]]; return {P, closed:false};
+}
+// 世界坐标 → 屏幕：主干在中间，y 向上
+const sx = x => W()/2 + (x + V.x)*V.k, sy = y => H() - 70 - (y + V.y)*V.k;
+function leaf(x,y,ang,fill,stroke,sc=1){ const L=26*sc, w=11*sc; const c=Math.cos(ang), s=Math.sin(ang);
+  const pt=(a,b)=>[x+a*c-b*s, y+a*s+b*c]; const tip=pt(L,0), c1=pt(L*0.35,-w), c2=pt(L*0.8,-w*0.8), c3=pt(L*0.8,w*0.8), c4=pt(L*0.35,w);
+  return `<path d="M${x} ${y} C${c1} ${c2} ${tip} C${c3} ${c4} ${x} ${y}Z" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><path d="M${x} ${y} L${pt(L*0.85,0)}" stroke="${stroke}" stroke-width=".8" opacity=".6"/>`; }
+
+/* ======== 绘制 ======== */
+function draw(){
+  const svg=document.getElementById('svg'); let h='';
+  // 地面
+  h+=`<path d="M0 ${sy(-14)} Q ${W()/2} ${sy(-30)} ${W()} ${sy(-14)} L${W()} ${H()} L0 ${H()}Z" fill="#E9E3D2" opacity=".55"/>`;
+  // 枝（先画，主干盖在上面）
+  BR.forEach(b=>{
+    const g=branchGeom(b); const P=g.P.map(p=>[sx(p[0]),sy(p[1])]); const sel=SEL.kind==='issue'&&SEL.id===b.id;
+    const col = b.st==='closed'?'#8C7B68': b.st==='ai'?'#B9B3A6':'#7A6A58';
+    h+=`<path d="M${P[0]} C${P[1]} ${P[2]} ${P[3]}" fill="none" stroke="${sel?'#C96442':col}" stroke-width="${(b.st==='closed'?4:5)*V.k}" stroke-linecap="round" ${b.st==='ai'?`stroke-dasharray="${6*V.k} ${6*V.k}"`:''} opacity="${b.st==='closed'&&!sel?.75:1}" data-br="${b.id}" style="cursor:pointer"/>`;
+    // 枝上的提交节点和叶
+    const n=b.cm.length; b.cm.forEach((c,i)=>{
+      const t = g.closed ? 0.2+0.6*(i+1)/(n+1) : 0.3+0.62*(i+1)/(n+0.6);
+      const [x,y]=bez(...P,t); const [x2,y2]=bez(...P,Math.min(1,t+0.02)); const ang=Math.atan2(y2-y,x2-x);
+      const out = ang + (b.side>0? -1:1)*Math.PI/2.4 * (i%2?-1:1) ;
+      if (c.k==='pr'){
+        const fill = c.st==='merged'?'#B7D8C0': c.st==='rejected'?'#EEB5AD':'#E7B8A6'; const st = c.st==='merged'?'#3F8A57': c.st==='rejected'?'#B83A2E':'#C96442';
+        const selL = SEL.kind==='pr'&&SEL.id===c.pr;
+        h+=`<g data-pr="${c.pr}" data-br="${b.id}" style="cursor:pointer">${leaf(x,y,out,fill,selL?'#1F1E1D':st,V.k*(selL?1.25:1))}</g>`;
+        if (c.comments) { const lx=x+Math.cos(out)*24*V.k, ly=y+Math.sin(out)*24*V.k; h+=`<circle cx="${lx}" cy="${ly}" r="${4.5*V.k}" fill="#B83A2E" stroke="#fff" stroke-width="1.5"/>`; }
+      }
+      h+=`<circle cx="${x}" cy="${y}" r="${4*V.k}" fill="#fff" stroke="${col}" stroke-width="${2*V.k}" data-node="${b.id}" data-msg="${c.msg}" style="cursor:move"/>`;
+    });
+    // 枝头
+    const tip=P[3];
+    if (!g.closed){
+      if (b.st==='ai') h+=`<circle cx="${tip[0]}" cy="${tip[1]}" r="${8*V.k}" fill="#fff" stroke="#AAA79D" stroke-width="1.6" stroke-dasharray="3 3"/>`;
+      else if (b.st==='uat') h+=`<circle cx="${tip[0]}" cy="${tip[1]}" r="${10*V.k}" fill="#FBF0DC" stroke="#B07A1A" stroke-width="2"/><text x="${tip[0]}" y="${tip[1]+4*V.k}" text-anchor="middle" font-size="${11*V.k}" fill="#B07A1A" font-weight="700">?</text>`;
+      else h+=`<circle cx="${tip[0]}" cy="${tip[1]}" r="${6*V.k}" fill="#C96442"/>`;
+    }
+    // 枝的标签
+    const [lx,ly] = g.closed ? bez(...P,0.5) : tip;
+    if (g.closed){ // 历史枝：只挂一个小标记，完整标题悬停时看
+      const bx = b.side>0 ? lx+8 : lx-8-54;
+      h+=`<g data-br="${b.id}" data-msg="#${b.id} ${b.title} · UAT ✓ 已合入主干" style="cursor:pointer" transform="translate(${bx},${ly-11})"><rect width="54" height="22" rx="11" fill="${sel?'#1F1E1D':'#EFEAF9'}"/><text x="27" y="15" text-anchor="middle" font-size="11.5" font-weight="600" fill="${sel?'#fff':'#7C5CC4'}" font-family="Inter,Microsoft YaHei UI">#${b.id} ✓</text></g>`;
+    } else { // 进行中的枝：标签放在枝头正上方，并夹在画布内
+      const label=`#${b.id} ${b.title}`, [stt]=STATUS[b.st]; const tw=label.length*12.5+16+56;
+      let bx = lx - tw/2; bx=Math.max(8, Math.min(W()-8-tw, bx)); const by = ly-16-26;
+      h+=`<g data-br="${b.id}" style="cursor:pointer" transform="translate(${bx},${by})"><rect width="${tw}" height="26" rx="13" fill="${sel?'#1F1E1D':'#fff'}" stroke="${sel?'#1F1E1D':'rgba(31,30,29,.15)'}"/><text x="12" y="17" font-size="12.5" font-weight="600" fill="${sel?'#fff':'#1F1E1D'}" font-family="Inter,Microsoft YaHei UI">${label}</text><text x="${tw-52}" y="17" font-size="11" font-weight="600" fill="${{uat:'#B07A1A',review:'#C96442',ai:'#7A7870'}[b.st]}" font-family="Inter,Microsoft YaHei UI">${stt}</text></g>`;
+    }
+  });
+  // 主干：从下往上渐细
+  const top=MAIN[MAIN.length-1].y+40;
+  h+=`<path d="M${sx(-11)} ${sy(-10)} C ${sx(-8)} ${sy(top*0.4)}, ${sx(-5)} ${sy(top*0.8)}, ${sx(-3)} ${sy(top)} L ${sx(3)} ${sy(top)} C ${sx(5)} ${sy(top*0.8)}, ${sx(8)} ${sy(top*0.4)}, ${sx(11)} ${sy(-10)} Z" fill="#6B5B4A"/>`;
+  // 主干上的提交与果
+  MAIN.forEach(m=>{
+    const x=sx(0), y=sy(m.y);
+    if (m.fruit){ const sel=SEL.kind==='issue'&&SEL.id===m.fruit; h+=`<g data-br="${m.fruit}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="${12*V.k}" fill="#7C5CC4" stroke="${sel?'#1F1E1D':'#fff'}" stroke-width="2.5"/><path d="M${x-5*V.k} ${y} l${3.5*V.k} ${3.5*V.k} l${7*V.k} ${-7*V.k}" stroke="#fff" stroke-width="${2*V.k}" fill="none"/></g>`; }
+    else if (m.head){ h+=`<g><rect x="${x+14}" y="${y-11}" width="46" height="22" rx="11" fill="#1F1E1D"/><text x="${x+37}" y="${y+4}" text-anchor="middle" font-size="11.5" fill="#fff" font-family="JetBrains Mono,Consolas" font-weight="600">main</text></g><circle cx="${x}" cy="${y}" r="${6*V.k}" fill="#1F1E1D" stroke="#fff" stroke-width="2"/>`; }
+    else h+=`<circle cx="${x}" cy="${y}" r="${5*V.k}" fill="#fff" stroke="#6B5B4A" stroke-width="${2.2*V.k}" data-msg="${m.msg}" data-sha="${m.sha}"/>`;
+  });
+  svg.innerHTML=h;
+}
+
+/* ======== 侧栏 ======== */
+const THUMB = [ {id:'main', n:'main()', t:'main', x:10, y:12, w:70, s:3}, {id:'sensor', n:'sensor_task', t:'sensor', x:92, y:12, w:78, s:4}, {id:'adc', n:'ADC1_Read…', t:'sensor', x:182, y:16, w:70, s:2}, {id:'led', n:'led_task', t:'led', x:262, y:12, w:62, s:3},
+  {id:'irq', n:'USART1_IRQ', t:'irq', x:10, y:96, w:70, s:2}, {id:'uart', n:'uart_task', t:'uart', x:92, y:90, w:78, s:4}, {id:'hl', n:'handle_line', t:'uart', x:182, y:96, w:70, s:3} ];
+function thumb(fns, hitSteps){ return `<div class="thumb" title="打开画布并定位">${THUMB.map(b=>`<div class="bx ${fns.includes(b.id)?'hit':''}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;background:var(--t-${b.t});border-color:var(--t-${b.t}-b)">${b.n}${Array.from({length:b.s},(_,i)=>`<i class="${fns.includes(b.id)&&(hitSteps?.[b.id]||[]).includes(i)?'hit':''}"></i>`).join('')}</div>`).join('')}<span class="go">在画布中打开 →</span></div>`; }
+function side(){
+  const el=document.getElementById('side');
+  if (SEL.kind==='pr'){ const b=BR.find(x=>x.cm.some(c=>c.pr===SEL.id)); const c=b.cm.find(c=>c.pr===SEL.id);
+    el.innerHTML=`<div class="sh"><div class="mute" style="font-size:12px">#${b.id} ${b.title} · 叶</div><h2>PR ${c.pr} · ${c.msg}</h2><span class="badge ${c.st==='merged'?'b-green':'b-acc'}">${c.st==='merged'?'已合进 feat':'待审'}</span> ${c.comments?`<span class="badge b-red">${c.comments} 条评论未处理</span>`:''}</div>
+    <div class="sb"><div class="cap" style="padding-left:0">改到了哪里（框架图）</div>${thumb(b.fns,{uart:[0,1],hl:[0]})}
+    <div class="cap" style="padding-left:0">对账预览</div><div class="need">✓ 2 处按你的要求实现 · <span style="color:var(--red)">✗ 1 处没做</span> · <span style="color:var(--amber)">⚠ 多改 1 处</span></div>
+    <div class="cta"><button class="btn p">去审阅 · 对账</button><button class="btn s">交给 AI 修改</button></div></div>`; return; }
+  const b=BR.find(x=>x.id===SEL.id); const [stt,cls]=STATUS[b.st];
+  const stages=[['写需求',1],['AI 交 PR',b.st!=='ai'],['你审阅、合进 feat',['uat','closed'].includes(b.st)],['验收 UAT',b.st==='closed'],['合入主干',b.st==='closed']];
+  const nowIdx=stages.findIndex(s=>!s[1]);
+  el.innerHTML=`<div class="sh"><div class="mute" style="font-size:12px">issue · 枝</div><h2>#${b.id} ${b.title}</h2><span class="badge ${cls}">${stt}</span> <span class="mono mute">feat/${b.id}-…</span></div>
+  <div class="sb">
+    <ul class="steps">${stages.map((s,i)=>`<li class="${s[1]?'done':i===nowIdx?'now':''}"><i></i>${s[0]}</li>`).join('')}</ul>
+    ${b.needs?`<div class="cap" style="padding-left:0">需求清单 · 来自画布草稿</div>${b.needs.map(n=>`<div class="need"><b>▸</b> ${n}</div>`).join('')}`:''}
+    <div class="cap" style="padding-left:0">改到了哪些函数</div>${thumb(b.fns,{uart:[0,1],hl:[0],sensor:[3,4],main:[2]})}
+    <div class="cap" style="padding-left:0">叶 · 小 PR</div>${b.cm.filter(c=>c.k==='pr').map(c=>`<div class="it" onclick="pick('pr','${c.pr}')"><svg class="ic" viewBox="0 0 16 16"><path d="M2 14 C 4 3, 12 2, 14 6 C 10 12, 5 14, 2 14Z" fill="${c.st==='merged'?'#B7D8C0':'#E7B8A6'}" stroke="${c.st==='merged'?'#3F8A57':'#C96442'}"/></svg><div><div class="t">PR ${c.pr} · ${c.msg}</div><div class="s">${c.st==='merged'?'已合进 feat':'待审'}${c.comments?' · '+c.comments+' 条评论':''}</div></div></div>`).join('')||'<div class="mute" style="font-size:12.5px;padding:4px 0">还没有 PR。</div>'}
+    <div class="cta">${{review:'<button class="btn p">去审阅 PR 3-1</button>', uat:'<button class="btn p">去验收</button>', ai:'<button class="btn p">交给 AI</button>', closed:'<button class="btn s">查看验收记录</button>'}[b.st]}<button class="btn s">在画布上改</button></div>
+  </div>`;
+}
+function inbox(){
+  const g=(t,items)=>items.length?`<div class="cap"><span>${t}</span><span>${items.length}</span></div>${items.join('')}`:'';
+  const row=(k,id,icon,t,s)=>`<div class="it ${SEL.kind===k&&SEL.id==id?'on':''}" onclick="pick('${k}','${id}')">${icon}<div><div class="t">${t}</div><div class="s">${s}</div></div></div>`;
+  const leafI=c=>`<svg class="ic" viewBox="0 0 16 16"><path d="M2 14 C 4 3, 12 2, 14 6 C 10 12, 5 14, 2 14Z" fill="${c}" stroke="#C96442"/></svg>`;
+  document.getElementById('inbox').innerHTML = `<div style="padding:4px 8px 2px;font:600 18px Georgia,'Noto Serif SC',serif">需要你处理</div><div class="mute" style="font-size:12px;padding:0 8px 4px">点一项，树上会定位到对应的枝或叶</div>`+
+    g('待你审阅',[row('pr','3-1',leafI('#E7B8A6'),'PR 3-1 · 超时后自动复位','#3 串口超时恢复 · 1 条评论')])+
+    g('待你验收',[row('issue',4,'<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#FBF0DC" stroke="#B07A1A" stroke-width="2"/></svg>','#4 串口版本命令验收','2 片叶已合进 feat · 已自动同步主干')])+
+    g('在等 AI',[row('issue',5,'<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="#AAA79D" stroke-width="1.5" stroke-dasharray="2 2"/></svg>','#5 低功耗待机','来自画布草稿 · 1 条需求')])+
+    `<div class="cap" style="margin-top:8px"><span>已结果</span><span>2</span></div>`+row('issue',2,'<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#7C5CC4"/></svg>','#2 串口加 V? 命令','UAT ✓ · 合入主干')+row('issue',1,'<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#7C5CC4"/></svg>','#1 报警回差改成 5℃','UAT ✓ · 合入主干');
+}
+function pick(k,id){ SEL={kind:k, id:k==='issue'?+id:id}; draw(); side(); inbox(); }
+
+/* ======== 交互：平移、缩放、拖枝、悬停 ======== */
+const stage=document.getElementById('stage'), tip=document.getElementById('tip');
+let drag=null;
+stage.addEventListener('mousedown',e=>{
+  const n=e.target.closest('[data-node]');
+  if (n){ const b=BR.find(x=>x.id==n.dataset.node); drag={kind:'branch', b, x0:e.clientX, ox:b.ox}; return; }
+  const br=e.target.closest('[data-pr],[data-br]');
+  if (br){ drag={kind:'click', el:br, x0:e.clientX, y0:e.clientY}; return; }
+  drag={kind:'pan', x0:e.clientX, y0:e.clientY, vx:V.x, vy:V.y}; stage.classList.add('grabbing');
+});
+addEventListener('mousemove',e=>{
+  if (drag?.kind==='pan'){ V.x=drag.vx+(e.clientX-drag.x0)/V.k; V.y=drag.vy-(e.clientY-drag.y0)/V.k; draw(); return; }
+  if (drag?.kind==='branch'){ const d=(e.clientX-drag.x0)/V.k*drag.b.side; drag.b.ox=Math.max(50,Math.min(400,drag.ox+d)); draw(); return; }
+  const t=e.target.closest?.('[data-msg]');
+  if (t){ const r=stage.getBoundingClientRect(); tip.style.display='block'; tip.style.left=(e.clientX-r.left+12)+'px'; tip.style.top=(e.clientY-r.top+12)+'px'; tip.innerHTML=`${t.dataset.msg}${t.dataset.sha?` <code>${t.dataset.sha}</code>`:''}`; }
+  else tip.style.display='none';
+});
+addEventListener('mouseup',e=>{
+  if (drag?.kind==='click' && Math.abs(e.clientX-drag.x0)+Math.abs(e.clientY-drag.y0)<4){ const el=drag.el; if (el.dataset.pr) pick('pr',el.dataset.pr); else pick('issue',el.dataset.br); }
+  drag=null; stage.classList.remove('grabbing');
+});
+stage.addEventListener('wheel',e=>{ e.preventDefault(); zoomBy(e.deltaY<0?1.1:1/1.1); },{passive:false});
+function zoomBy(f){ V.k=Math.max(.5,Math.min(2.2,V.k*f)); draw(); }
+function resetView(){ V={x:0,y:-10,k:Math.min(1.1,(H()-120)/640)}; draw(); }
+addEventListener('resize',draw);
+const hs=location.hash.slice(1); if (hs==='pr') SEL={kind:'pr',id:'3-1'}; else if (hs) SEL={kind:'issue',id:+hs};
+resetView(); side(); inbox();
+</script>
+</body>
+</html>

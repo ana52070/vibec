@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>vibec · GitHub 式 Issue / PR + 提交图</title>
+<style>
+:root{
+  --bg:#FFFFFF; --canvas:#F6F8FA; --rule:#D1D9E0; --rule2:#E7ECF0;
+  --ink:#1F2328; --ink2:#3D444D; --mute:#59636E; --faint:#818B98;
+  --link:#0969DA; --green:#1A7F37; --green-bg:#DAFBE1; --purple:#8250DF; --purple-bg:#FBEFFF; --red:#CF222E; --red-bg:#FFEBE9; --amber:#9A6700; --amber-bg:#FFF8C5;
+  --accent:#C96442; --ai:#6E5E91; --draft:#2F6FDB;
+  --sans:-apple-system,"Segoe UI","Noto Sans SC","Microsoft YaHei UI",sans-serif;
+  --mono:ui-monospace,"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:14px/1.5 var(--sans);color:var(--ink);background:var(--bg)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+a{color:var(--link);text-decoration:none;cursor:pointer}
+a:hover{text-decoration:underline}
+code{font:12px var(--mono);background:rgba(129,139,152,.15);padding:1px 5px;border-radius:5px}
+.mono{font-family:var(--mono);font-size:12px}
+.mute{color:var(--mute)}
+.ic{width:16px;height:16px;flex:none;vertical-align:-3px}
+/* 头部 */
+.hdr{background:var(--canvas);border-bottom:1px solid var(--rule)}
+.hdr .row{display:flex;align-items:center;gap:8px;padding:14px 32px 0;font-size:18px}
+.hdr .row b{font-weight:600}
+.tabs{display:flex;gap:4px;padding:10px 24px 0}
+.tabs a{display:flex;align-items:center;gap:8px;padding:6px 10px 10px;color:var(--ink);border-bottom:2px solid transparent;font-size:14px}
+.tabs a:hover{text-decoration:none;background:rgba(208,215,222,.32);border-radius:6px 6px 0 0}
+.tabs a.on{border-bottom-color:#FD8C73;font-weight:600}
+.cnt{display:inline-block;min-width:20px;padding:0 6px;border-radius:999px;background:rgba(129,139,152,.2);font-size:12px;font-weight:500;line-height:18px;text-align:center}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 32px 60px}
+.btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px;border-radius:6px;border:1px solid rgba(31,35,40,.15);background:#F6F8FA;font-weight:500;font-size:14px;white-space:nowrap}
+.btn:hover{background:#EFF2F5}
+.btn.g{background:#1F883D;color:#fff;border-color:rgba(31,35,40,.15)}
+.btn.g:hover{background:#1A7F37}
+.btn.b{background:var(--draft);color:#fff}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.state{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 12px;border-radius:999px;color:#fff;font-weight:500;font-size:14px}
+.state.open{background:#1F883D} .state.merged{background:#8250DF} .state.uat{background:#BF8700} .state.closed{background:#CF222E}
+.lbl{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;font-size:12px;font-weight:500;border:1px solid transparent;margin-left:4px}
+/* 列表 */
+.box{border:1px solid var(--rule);border-radius:6px;overflow:hidden}
+.box-h{display:flex;align-items:center;gap:16px;padding:12px 16px;background:var(--canvas);border-bottom:1px solid var(--rule);font-size:14px}
+.box-h a{color:var(--mute)} .box-h a.on{color:var(--ink);font-weight:600}
+.li{display:grid;grid-template-columns:24px 1fr auto;gap:8px;padding:10px 16px;border-bottom:1px solid var(--rule2)}
+.li:last-child{border-bottom:0}
+.li:hover{background:var(--canvas)}
+.li .t{font-weight:600;font-size:16px;color:var(--ink)}
+.li .t:hover{color:var(--link)}
+.li .s{font-size:12px;color:var(--mute);margin-top:2px}
+.li .r{display:flex;gap:14px;align-items:center;color:var(--mute);font-size:12px}
+/* 详情 */
+.title{font-size:32px;font-weight:400;margin:0;line-height:1.25}
+.title span{color:var(--faint);font-weight:300}
+.sub{display:flex;align-items:center;gap:8px;padding:8px 0 16px;border-bottom:1px solid var(--rule);color:var(--mute);flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 296px;gap:24px;margin-top:24px}
+.tl{position:relative}
+.tl::before{content:"";position:absolute;left:19px;top:0;bottom:0;width:2px;background:var(--rule2)}
+.cm{position:relative;display:grid;grid-template-columns:40px 1fr;gap:16px;margin-bottom:16px}
+.av{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:14px;background:#EAEEF2;color:var(--ink2);position:relative;z-index:1}
+.av.ai{background:#EFEAF9;color:var(--ai)}
+.cmb{border:1px solid var(--rule);border-radius:6px;background:#fff}
+.cmb .h{display:flex;align-items:center;gap:6px;padding:8px 16px;background:var(--canvas);border-bottom:1px solid var(--rule);font-size:14px;color:var(--mute);border-radius:6px 6px 0 0}
+.cmb .h b{color:var(--ink)}
+.cmb .b{padding:12px 16px;font-size:14px}
+.cmb .b ol,.cmb .b ul{margin:4px 0;padding-left:22px}
+.cmb .b li{margin:3px 0}
+.ev{position:relative;display:flex;align-items:center;gap:10px;padding:6px 0 6px 8px;margin-bottom:12px;font-size:14px;color:var(--mute);z-index:1}
+.ev .dot{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#EAEEF2;color:var(--mute);flex:none;border:2px solid #fff}
+.ev b{color:var(--ink)}
+.side .sec{padding:16px 0;border-bottom:1px solid var(--rule2);font-size:12px}
+.side .sec:first-child{padding-top:0}
+.side h4{margin:0 0 8px;font-size:12px;color:var(--mute);font-weight:600;display:flex;justify-content:space-between}
+.side .v{font-size:14px;color:var(--ink)}
+.prog{list-style:none;margin:0;padding:0}
+.prog li{display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0;color:var(--mute)}
+.prog li i{width:10px;height:10px;border-radius:50%;border:2px solid #D0D7DE}
+.prog li.d{color:var(--ink)} .prog li.d i{background:var(--green);border-color:var(--green)}
+.prog li.n{color:var(--ink);font-weight:600} .prog li.n i{border-color:var(--accent);box-shadow:0 0 0 3px rgba(201,100,66,.15)}
+.thumb{position:relative;height:120px;border:1px solid var(--rule);border-radius:6px;background:#FBFAF7;overflow:hidden;cursor:pointer}
+.thumb .bx{position:absolute;border:1.5px solid;border-radius:5px;padding:3px 5px;font:600 8.5px var(--mono);opacity:.35;color:#333}
+.thumb .bx.hit{opacity:1;border-color:var(--accent)!important;box-shadow:0 0 0 2px rgba(201,100,66,.15)}
+.thumb .bx i{display:block;height:4px;border-radius:2px;background:#fff;margin-top:3px;border:1px solid var(--rule2)}
+.thumb .bx i.hit{background:var(--accent);border-color:var(--accent)}
+.need{display:flex;gap:8px;padding:6px 0;border-top:1px solid var(--rule2)}
+.need:first-child{border-top:0}
+.need .k{font-size:11px;font-weight:600;color:#fff;background:var(--draft);border-radius:4px;padding:0 6px;height:18px;line-height:18px;flex:none;margin-top:2px}
+/* PR */
+.ptabs{display:flex;gap:4px;border-bottom:1px solid var(--rule);margin-top:16px}
+.ptabs a{padding:8px 16px;color:var(--mute);border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;margin-bottom:-1px;display:flex;gap:8px;align-items:center}
+.ptabs a.on{color:var(--ink);border-color:var(--rule);background:#fff;font-weight:600}
+.ptabs a:hover{text-decoration:none;color:var(--ink)}
+.merge{display:grid;grid-template-columns:40px 1fr;gap:16px;margin-top:8px}
+.mbox{border:1px solid var(--rule);border-radius:6px;overflow:hidden}
+.mrow{display:grid;grid-template-columns:32px 1fr auto;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--rule2)}
+.mrow .i{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700}
+.mrow b{display:block;font-size:14px}
+.mrow small{color:var(--mute);font-size:12px}
+.mfoot{padding:16px;display:flex;gap:8px;align-items:center;background:var(--canvas)}
+.rc{display:grid;grid-template-columns:22px 1fr auto;gap:8px;padding:10px 16px;border-bottom:1px solid var(--rule2);align-items:start}
+.rc:last-child{border-bottom:0}
+.rc .x{font-weight:700;text-align:center}
+.st{display:inline-block;background:#fff;border:1px solid var(--rule);border-radius:5px;padding:3px 8px;font-size:12.5px;margin-top:4px}
+.st.old{text-decoration:line-through;color:var(--faint)}
+/* 提交图 */
+.gg{font-size:13px}
+.gg .gr{display:grid;grid-template-columns:150px 1fr 140px 110px 80px;align-items:center;height:32px;padding-right:16px;border-bottom:1px solid var(--rule2)}
+.gg .gr:hover{background:var(--canvas)}
+.gg .gr.h{height:34px;background:var(--canvas);font-weight:600;color:var(--mute);font-size:12px}
+.gg svg{display:block}
+.ref{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:5px;font-size:11.5px;font-weight:600;margin-right:6px;border:1px solid}
+.view{display:none}.view.on{display:block}
+</style>
+</head>
+<body>
+<div class="hdr">
+  <div class="row"><svg class="ic" viewBox="0 0 16 16"><path fill="#59636E" d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.087a.249.249 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z"/></svg><span class="mute">本地工程 /</span><b>vibec-loop-demo</b><span class="lbl" style="border-color:var(--rule);color:var(--mute)">main</span><span style="flex:1"></span><button class="btn sm">交给 AI · 2</button></div>
+  <nav class="tabs">
+    <a data-v="issues" onclick="go('issues')"><svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></svg>Issues <span class="cnt">3</span></a>
+    <a data-v="pulls" onclick="go('pulls')"><svg class="ic" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" d="M4 3v10M12 6v7M12 6c0-2-1-3-3-3H7m0 0 2-2M7 3l2 2"/><circle cx="4" cy="3" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="13" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="13" r="1.6" fill="#fff" stroke="currentColor" stroke-width="1.5"/></svg>Pull requests <span class="cnt">1</span></a>
+    <a onclick="alert('打开画布（见 vibec-canvas.html）')"><svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="9.5" y="8.5" width="5" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.5 5H9a1.5 1.5 0 0 1 1.5 1.5v2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>画布</a>
+    <a data-v="graph" onclick="go('graph')"><svg class="ic" viewBox="0 0 16 16"><circle cx="5" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="11" cy="6" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 5.3v5.4M11 7.8c0 2.5-6 1.5-6 2.9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>提交图</a>
+    <a onclick="alert('文件树与编辑器')"><svg class="ic" viewBox="0 0 16 16"><path d="M3 1.5h6l4 4v9H3z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9 1.5v4h4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>文件</a>
+  </nav>
+</div>
+
+<!-- ============ Issues 列表 ============ -->
+<div class="view" id="v-issues"><div class="wrap">
+  <div style="display:flex;gap:8px;margin-bottom:16px"><div class="btn" style="flex:1;justify-content:flex-start;color:var(--mute);background:#fff">is:open</div><button class="btn">从画布新建</button><button class="btn g">New issue</button></div>
+  <div class="box">
+    <div class="box-h"><a class="on">◎ 3 进行中</a><a>✓ 2 已完成</a><span style="flex:1"></span><span class="mute" style="font-size:13px">进度 ▾</span><span class="mute" style="font-size:13px">排序 ▾</span></div>
+    <div class="li"><svg class="ic" viewBox="0 0 16 16" style="margin-top:4px"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#1A7F37" stroke-width="1.5"/><circle cx="8" cy="8" r="1.5" fill="#1A7F37"/></svg><div><a class="t" onclick="go('issue')">串口超时恢复</a><span class="lbl" style="background:#FFF1E5;color:#BC4C00">待审 PR</span><span class="lbl" style="background:#DDF4FF;color:#0969DA">来自画布</span><div class="s">#3 · 你在 2 小时前创建 · 改到 uart_task、handle_line</div></div><div class="r"><span>⑂ 1</span><span>💬 1</span></div></div>
+    <div class="li"><svg class="ic" viewBox="0 0 16 16" style="margin-top:4px"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#BF8700" stroke-width="1.5"/><circle cx="8" cy="8" r="1.5" fill="#BF8700"/></svg><div><a class="t">串口版本命令验收</a><span class="lbl" style="background:#FFF8C5;color:#9A6700">待验收</span><div class="s">#4 · 2 个 PR 已合进 feat · 已自动同步主干</div></div><div class="r"><span>⑂ 2</span></div></div>
+    <div class="li"><svg class="ic" viewBox="0 0 16 16" style="margin-top:4px"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#818B98" stroke-width="1.5" stroke-dasharray="2.5 2"/></svg><div><a class="t">低功耗待机</a><span class="lbl" style="background:#EAEEF2;color:#59636E">等 AI</span><span class="lbl" style="background:#DDF4FF;color:#0969DA">来自画布</span><div class="s">#5 · 你在 20 分钟前创建 · 还没交给 AI</div></div><div class="r"><button class="btn sm">交给 AI</button></div></div>
+  </div>
+  <p class="mute" style="font-size:12px;margin-top:12px">状态图标：绿 = 进行中 · 黄 = 待验收 · 虚线 = 等 AI · 紫 ✓ = 已合入主干</p>
+</div></div>
+
+<!-- ============ Issue 详情 ============ -->
+<div class="view" id="v-issue"><div class="wrap">
+  <h1 class="title">串口超时恢复 <span>#3</span></h1>
+  <div class="sub"><span class="state open"><svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#fff" stroke-width="1.5"/><circle cx="8" cy="8" r="1.5" fill="#fff"/></svg>进行中</span><b style="color:var(--ink)">你</b> 在 2 小时前从画布草稿创建 · <span class="mono">feat/3-uart-timeout</span></div>
+  <div class="grid">
+    <div class="tl">
+      <div class="cm"><div class="av">你</div><div class="cmb"><div class="h"><b>你</b> 创建了这个 issue · 2 小时前<span style="flex:1"></span><span class="lbl" style="background:#DDF4FF;color:#0969DA">来自画布草稿</span></div><div class="b">
+        <p style="margin:0 0 8px">串口线抖动时会收到半截命令，后面所有命令都错位。希望等不到数据就把半截命令丢掉。</p>
+        <div style="border:1px solid var(--rule2);border-radius:6px;padding:4px 12px">
+          <div class="need"><span class="k">改</span><div><b>uart_task</b> 第 1 步<br><span class="st old">从 rxQueue 取一个字节</span> → <span class="st">最多等 200 ms，从 rxQueue 取一个字节</span></div></div>
+          <div class="need"><span class="k">加</span><div><b>uart_task</b> 第 2 步<br><span class="st">等超时了？是 → 丢弃半截命令，超时次数 +1</span></div></div>
+          <div class="need"><span class="k">改</span><div><b>handle_line</b> 第 1 步<br><span class="st">T? 的回复里加 to=超时次数</span></div></div>
+        </div>
+        <div style="margin-top:8px"><a>在画布上查看这 3 处 →</a></div>
+      </div></div></div>
+      <div class="ev"><span class="dot">✦</span><span><b>你</b> 把它交给了 AI · 1 小时前</span></div>
+      <div class="ev"><span class="dot" style="background:#EFEAF9;color:var(--ai)">AI</span><span><b>AI</b> 写好了 UAT 草稿（3 条）和功能汇总 · 58 分钟前</span></div>
+      <div class="ev"><span class="dot" style="background:#DAFBE1;color:#1A7F37">⑂</span><span><b>AI</b> 提交了 <a onclick="go('pr')">PR 3-1 · 超时后自动复位接收状态</a> <span class="lbl" style="background:#FFF1E5;color:#BC4C00">待审</span> · 12 分钟前</span></div>
+      <div class="ev"><span class="dot">↻</span><span><b>vibec</b> 自动把主干的 1 个新提交同步进 feat，没有冲突 · 10 分钟前</span></div>
+      <div class="cm"><div class="av">你</div><div class="cmb"><div class="h"><b>补充说明</b></div><div class="b" style="padding:8px"><textarea style="width:100%;min-height:70px;border:1px solid var(--rule);border-radius:6px;padding:8px;font:inherit" placeholder="补充需求或说明（会进入下一轮提示词）"></textarea><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px"><button class="btn">在画布上继续改</button><button class="btn g">评论</button></div></div></div></div>
+    </div>
+    <aside class="side">
+      <div class="sec"><h4>进度</h4><ul class="prog"><li class="d"><i></i>写需求</li><li class="d"><i></i>AI 交 PR</li><li class="n"><i></i>你审阅、合进 feat</li><li><i></i>验收 UAT</li><li><i></i>合入主干</li></ul></div>
+      <div class="sec"><h4>改到的函数 <a>画布 →</a></h4><div class="thumb" id="th1"></div></div>
+      <div class="sec"><h4>关联的 PR</h4><div class="v"><a onclick="go('pr')">PR 3-1</a> <span class="lbl" style="background:#FFF1E5;color:#BC4C00">待审</span></div></div>
+      <div class="sec"><h4>UAT 验收</h4><div class="v">3 条 · <span class="mute">PR 合完后进行</span></div></div>
+      <div class="sec"><h4>分支</h4><div class="mono">feat/3-uart-timeout</div><div class="mute" style="margin-top:4px">基于 main@d5f9e23 · 已同步</div></div>
+    </aside>
+  </div>
+</div></div>
+
+<!-- ============ PR 详情 ============ -->
+<div class="view" id="v-pr"><div class="wrap">
+  <h1 class="title">超时后自动复位接收状态 <span>PR 3-1</span></h1>
+  <div class="sub" style="border:0;padding-bottom:0"><span class="state open"><svg class="ic" viewBox="0 0 16 16"><path fill="none" stroke="#fff" stroke-width="1.5" d="M4 3v10M12 6v7M12 6c0-2-1-3-3-3H7m0 0 2-2M7 3l2 2"/></svg>待审</span><b style="color:var(--ink)">AI</b> 想把 1 个提交合并进 <span class="lbl" style="background:#DDF4FF;color:#0969DA;font-family:var(--mono)">feat/3-uart-timeout</span> 来自 <span class="lbl" style="background:#DDF4FF;color:#0969DA;font-family:var(--mono)">pr/3-1-uart-timeout</span> · 关联 <a onclick="go('issue')">#3</a></div>
+  <div class="ptabs"><a class="on" data-p="conv" onclick="ptab('conv')">💬 对话 <span class="cnt">2</span></a><a data-p="rec" onclick="ptab('rec')">☑ 对账 <span class="cnt">2/3</span></a><a data-p="map" onclick="ptab('map')">⬚ 框架图</a><a data-p="files" onclick="ptab('files')">± 改动文件 <span class="cnt">1</span></a></div>
+  <div class="grid" style="margin-top:16px">
+    <div>
+      <div id="p-conv" class="tl">
+        <div class="cm"><div class="av ai">AI</div><div class="cmb"><div class="h"><b>AI</b> 的说明 · 12 分钟前<span style="flex:1"></span><span class="lbl" style="background:#EFEAF9;color:var(--ai)">AI 说法</span></div><div class="b">
+          <h4 style="margin:0 0 4px">改了什么</h4><ul><li><code>uart_task</code> 取字节最多等 200 ms，超时就丢弃半截命令、超时次数 +1</li><li><code>T?</code> 的回复增加 <code>to=</code> 字段</li></ul>
+          <h4 style="margin:12px 0 4px">为什么这么改</h4><p style="margin:0">原来 <code>portMAX_DELAY</code> 会一直等，线抖断后半截命令会污染下一条命令。</p>
+          <details style="margin-top:10px"><summary class="mute" style="cursor:pointer">原理、影响、怎么验证的</summary><p>…</p></details>
+          <div style="margin-top:10px;padding:8px 10px;background:var(--canvas);border-radius:6px;font-size:13px">📋 UAT：已更新 — 新增一条「拔掉串口线 3 秒再插回，发 T? 仍能回复」</div>
+        </div></div></div>
+        <div class="ev"><span class="dot" style="background:#DAFBE1;color:#1A7F37">✓</span><span><b>vibec</b> 检查通过 · 0 个问题 · 编译通过</span></div>
+        <div class="cm"><div class="av">你</div><div class="cmb"><div class="h"><b>你</b> 评论了 <span class="mono">handle_line · 第 1 步</span> · 3 分钟前<span style="flex:1"></span><span class="lbl" style="background:#FFEBE9;color:#CF222E">未处理</span></div><div class="b">to= 字段写进回复会影响上位机解析吗？如果会，请改成只在 <code>T?v</code> 时输出。</div></div></div>
+        <div class="merge"><div class="av" style="background:#DAFBE1;color:#1A7F37">⑂</div><div class="mbox">
+          <div class="mrow"><span class="i" style="background:#1F883D">✓</span><div><b>自动检查通过</b><small>0 个问题 · 编译通过 · 共享数据用法不变</small></div><a>明细</a></div>
+          <div class="mrow"><span class="i" style="background:#BF8700">!</span><div><b>对账：2 / 3 处按你的要求实现</b><small>1 处没做：handle_line 回复字段 · AI 多改 1 处：led_task 快闪周期</small></div><a onclick="ptab('rec')">去对账</a></div>
+          <div class="mrow"><span class="i" style="background:#CF222E">1</span><div><b>1 条评论未处理</b><small>合并前需要处理，或者打回让 AI 改</small></div><a>查看</a></div>
+          <div class="mfoot"><button class="btn" style="color:var(--red)">打回（带上对账问题与评论）</button><span style="flex:1"></span><button class="btn g" style="opacity:.55">合并进 feat</button></div>
+        </div></div>
+      </div>
+      <div id="p-rec" style="display:none"><div class="box">
+        <div class="box-h"><b style="color:var(--ink)">你在画布上要的 vs AI 实际做的</b><span style="flex:1"></span><span class="mute" style="font-size:12px">由解析得出，不是 AI 自述</span></div>
+        <div class="rc"><span class="x" style="color:#1A7F37">✓</span><div><b>uart_task</b> 第 1 步 · 最多等 200 ms，从 rxQueue 取一个字节<div class="mute" style="font-size:12px">已按要求实现 · main.c:99</div></div><a>看源码</a></div>
+        <div class="rc"><span class="x" style="color:#1A7F37">✓</span><div><b>uart_task</b> 新增 · 等超时了？是 → 丢弃半截命令<div class="mute" style="font-size:12px">已按要求实现 · main.c:100–102</div></div><a>看源码</a></div>
+        <div class="rc"><span class="x" style="color:#CF222E">✗</span><div><b>handle_line</b> 第 1 步 · T? 的回复里加 to=超时次数<div class="mute" style="font-size:12px">没有实现</div></div><button class="btn sm">写成评论</button></div>
+        <div class="rc" style="background:#FFF8C5"><span class="x" style="color:#9A6700">⚠</span><div><b>led_task</b> · 快闪周期 100 → 80 ms<div class="mute" style="font-size:12px">你没有要求这处改动</div></div><button class="btn sm">写成评论</button></div>
+      </div></div>
+      <div id="p-map" style="display:none"><div class="box" style="padding:16px;background:#FBFAF7"><div class="thumb" id="th2" style="height:260px;border:0;background:transparent"></div><p class="mute" style="font-size:12px;margin:8px 0 0">框架图（只显示受影响的部分）· 绿 = 已实现、红 = 没做、黄 = 多改 · 点步骤看源码</p></div></div>
+      <div id="p-files" style="display:none"><div class="box"><div class="box-h" style="font-family:var(--mono);font-size:12px;color:var(--ink)">User/main.c <span style="flex:1"></span><span style="color:var(--green)">+4</span> <span style="color:var(--red)">−1</span></div>
+        <div style="font:12px/20px var(--mono)"><div style="padding:0 16px;color:var(--mute);background:#DDF4FF">@@ -96,6 +96,9 @@ static void uart_task(void *arg)</div><div style="padding:0 16px;background:#FFEBE9">-        xQueueReceive(rxQueue, &amp;c, portMAX_DELAY);</div><div style="padding:0 16px;background:#DAFBE1">+        if (xQueueReceive(rxQueue, &amp;c, pdMS_TO_TICKS(200)) != pdTRUE) {</div><div style="padding:0 16px;background:#DAFBE1">+            len = 0; timeouts++;</div><div style="padding:0 16px;background:#DAFBE1">+            continue;</div><div style="padding:0 16px;background:#DAFBE1">+        }</div></div></div></div>
+    </div>
+    <aside class="side">
+      <div class="sec"><h4>审阅进度</h4><ul class="prog"><li class="d"><i></i>看说明</li><li class="n"><i></i>对账（2/3）</li><li><i></i>处理评论（1）</li><li><i></i>合并进 feat</li></ul></div>
+      <div class="sec"><h4>改到的函数 <a onclick="ptab('map')">框架图 →</a></h4><div class="thumb" id="th3"></div></div>
+      <div class="sec"><h4>影响范围 · 事实</h4><div class="v" style="font-size:13px">uart 线程（2 个函数）<br><span class="mute">sensor / led / key 不受影响</span></div></div>
+      <div class="sec"><h4>关联 issue</h4><div class="v"><a onclick="go('issue')">#3 串口超时恢复</a></div></div>
+    </aside>
+  </div>
+</div></div>
+
+<!-- ============ Pull requests 列表 ============ -->
+<div class="view" id="v-pulls"><div class="wrap"><div class="box">
+  <div class="box-h"><a class="on">⑂ 1 待审</a><a>✓ 4 已合并</a></div>
+  <div class="li"><svg class="ic" viewBox="0 0 16 16" style="margin-top:4px"><path fill="none" stroke="#1A7F37" stroke-width="1.5" d="M4 3v10M12 6v7M12 6c0-2-1-3-3-3H7m0 0 2-2M7 3l2 2"/></svg><div><a class="t" onclick="go('pr')">超时后自动复位接收状态</a><span class="lbl" style="background:#FFF8C5;color:#9A6700">对账 2/3</span><div class="s">PR 3-1 · AI 在 12 分钟前提交 · 关联 #3 · 检查 ✓</div></div><div class="r"><span>💬 1</span></div></div>
+</div></div></div>
+
+<!-- ============ 提交图（VS Code Git Graph 风格） ============ -->
+<div class="view" id="v-graph"><div class="wrap" style="max-width:1280px"><div class="box gg" id="graph"></div></div></div>
+
+<script>
+const THUMB=[['main()','#E3EDF9','#9DB9DE',8,8,64,3,'m'],['sensor_task','#E2F0E3','#97C49C',80,8,70,4,'s'],['ADC1…','#E2F0E3','#97C49C',158,10,56,2,'a'],['led_task','#FBF1D6','#E0C277',222,8,60,3,'l'],['USART1_IRQ','#FBE5D9','#E5A383',8,66,64,2,'i'],['uart_task','#ECE6F5','#B5A3D6',80,62,70,4,'u'],['handle_line','#ECE6F5','#B5A3D6',158,66,64,3,'h']];
+function thumb(el,scale,hits){ const k=scale; el.innerHTML=THUMB.map(b=>{ const h=hits[b[7]]; return `<div class="bx ${h?'hit':''}" style="left:${b[3]*k}px;top:${b[4]*k}px;width:${b[5]*k}px;background:${b[1]};border-color:${b[2]};font-size:${8.5*Math.min(k,1.3)}px">${b[0]}${Array.from({length:b[6]},(_,i)=>`<i class="${h&&h.includes(i)?'hit':''}" style="height:${4*k}px;${h&&h.includes(i)&&b[7]==='h'&&k>1.5?'background:#CF222E;border-color:#CF222E':''}${h&&h.includes(i)&&b[7]==='l'?';background:#BF8700;border-color:#BF8700':''}"></i>`).join('')}</div>`; }).join(''); }
+thumb(document.getElementById('th1'),0.95,{u:[0,1],h:[0]});
+thumb(document.getElementById('th3'),0.95,{u:[0,1],h:[0],l:[2]});
+thumb(document.getElementById('th2'),2.6,{u:[0,1],h:[0],l:[2]});
+
+/* 提交图：竖向车道，一个 issue 一条车道一种颜色 */
+const C={main:'#1F2328',i1:'#8250DF',i2:'#0969DA',i3:'#BC4C00',i4:'#BF8700',i5:'#818B98'};
+const ROWS=[
+ {lane:2,col:'i3',pr:true,msg:'超时后自动复位接收状态',refs:[['PR 3-1 待审','#BC4C00','#FFF1E5']],who:'AI',t:'12 分钟前',sha:'a1c93e0',lines:{0:'main',2:'i3',3:'i4'}},
+ {lane:3,col:'i4',msg:'自动同步主干',refs:[['#4 待验收','#9A6700','#FFF8C5']],who:'vibec',t:'40 分钟前',sha:'7be21c4',lines:{0:'main',2:'i3',3:'i4'}},
+ {lane:0,col:'main',merge:true,msg:'合并 issue #2：串口加 V? 命令',refs:[['main','#1F2328','#EAEEF2'],['#2 ✓ UAT','#8250DF','#FBEFFF']],who:'你',t:'7 小时前',sha:'d5f9e23',lines:{0:'main',3:'i4'},in:[1],out:[[2,'i3']]},
+ {lane:1,col:'i2',pr:true,msg:'PR 2-1：串口加 V? 命令回报固件版本',who:'AI',t:'7 小时前',sha:'27e2109',lines:{0:'main',1:'i2',3:'i4'}},
+ {lane:3,col:'i4',pr:true,msg:'PR 4-2：版本号改用宏',who:'AI',t:'8 小时前',sha:'5be0a11',lines:{0:'main',1:'i2',3:'i4'}},
+ {lane:3,col:'i4',pr:true,msg:'PR 4-1：V? 命令格式',who:'AI',t:'8 小时前',sha:'0aa31f2',lines:{0:'main',1:'i2',3:'i4'}},
+ {lane:0,col:'main',merge:true,msg:'合并 issue #1：报警回差改成 5℃',refs:[['#1 ✓ UAT','#8250DF','#FBEFFF']],who:'你',t:'9 小时前',sha:'88db7af',lines:{0:'main',1:'i2'},in:[1],out:[[1,'i2'],[3,'i4']]},
+ {lane:1,col:'i1',pr:true,msg:'PR 1-1：报警回差改成 5℃',who:'AI',t:'9 小时前',sha:'e67b25f',lines:{0:'main',1:'i1'}},
+ {lane:0,col:'main',msg:'初始工程：STM32 + FreeRTOS 温采小板',who:'你',t:'10 小时前',sha:'18a4b56',lines:{0:'main'},out:[[1,'i1']]},
+];
+function graph(){
+  const LW=22, X=l=>16+l*LW, H=32; let h=`<div class="gr h"><span style="padding-left:16px">图</span><span>说明</span><span>标签</span><span>作者 · 时间</span><span>SHA</span></div>`;
+  ROWS.forEach((r,i)=>{
+    let s=`<svg width="150" height="${H}">`;
+    Object.entries(r.lines).forEach(([l,c])=>{ s+=`<line x1="${X(+l)}" y1="0" x2="${X(+l)}" y2="${H}" stroke="${C[c]}" stroke-width="2.2" opacity="${c==='main'?1:.85}"/>`; });
+    (r.in||[]).forEach(l=>{ s+=`<path d="M${X(l)} 0 C ${X(l)} ${H/2}, ${X(0)} ${H/3}, ${X(0)} ${H/2}" stroke="${C[ROWS[i+1]?.col||'i2']}" stroke-width="2.2" fill="none"/>`; });
+    (r.out||[]).forEach(([l,c])=>{ s+=`<path d="M${X(0)} ${H/2} C ${X(0)} ${H*0.8}, ${X(l)} ${H*0.6}, ${X(l)} 0" stroke="${C[c]}" stroke-width="2.2" fill="none"/>`; });
+    const x=X(r.lane), y=H/2, c=C[r.col];
+    s += r.merge ? `<circle cx="${x}" cy="${y}" r="7" fill="${C.i1}"/><path d="M${x-3} ${y} l2 2 l4 -4" stroke="#fff" stroke-width="1.6" fill="none"/>` : r.pr ? `<circle cx="${x}" cy="${y}" r="5.5" fill="#fff" stroke="${c}" stroke-width="2.4"/>` : `<circle cx="${x}" cy="${y}" r="4.5" fill="${c}"/>`;
+    s+='</svg>';
+    h+=`<div class="gr" ${r.pr&&r.col==='i3'?'onclick="go(\'pr\')" style="cursor:pointer"':''}>${s}<span style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis;${r.lane?'color:var(--ink2)':'font-weight:600'}">${r.msg}</span><span style="overflow:hidden;white-space:nowrap">${(r.refs||[]).map(f=>`<span class="ref" style="color:${f[1]};background:${f[2]};border-color:${f[1]}33">${f[0]}</span>`).join('')}</span><span class="mute" style="font-size:12px">${r.who} · ${r.t}</span><span class="mono mute">${r.sha}</span></div>`;
+  });
+  document.getElementById('graph').innerHTML=h;
+}
+graph();
+function go(v){ document.querySelectorAll('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v)); const t={issue:'issues',pr:'pulls'}[v]||v; document.querySelectorAll('.tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===t)); scrollTo(0,0); }
+function ptab(p){ document.querySelectorAll('.ptabs a').forEach(a=>a.classList.toggle('on',a.dataset.p===p)); ['conv','rec','map','files'].forEach(k=>document.getElementById('p-'+k).style.display=k===p?'':'none'); }
+const hs=location.hash.slice(1); go(hs||'issues'); if(hs==='rec'){ go('pr'); ptab('rec'); }
+</script>
+</body>
+</html>

@@ -1,3 +1,4 @@
+import { useComposer } from "./composer/ComposerContext";
 import { MI } from "./menuIcons";
 import { useSettings } from './settings';
 import {
@@ -13,6 +14,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
+  ViewportPortal,
   useNodesInitialized,
   useNodesState,
   useReactFlow,
@@ -31,19 +33,22 @@ import { CARD_W, buildLanes, mergeFlowEdges, placeLanes, roundedPath, routeFlow,
 import ContextMenu, { type MenuState } from "./ContextMenu";
 import { functionIssueBody, newIssue } from './issueEntry';
 import { AI_FLOW_TOOLTIP, AiBadge, SourceLegend } from "./SourceBadge";
+import PrBadges from "./canvas/PrBadges";
+import { functionProgress, type FunctionPr } from "./canvas/progress";
+import type { LoopState } from "./api";
 import { CardStaleHints } from "./StaleHints";
 
 // ---------- 节点 ----------
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
 /** 线程入口卡片自带列标题，拖动时标题跟着走 */
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind }; calm?: boolean; flowCount?: number; findings?: Finding[] };
+type CardData = { prs?: FunctionPr[]; progressing?: boolean; fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind }; calm?: boolean; flowCount?: number; findings?: Finding[] };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
 type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky">;
 
 const LaneHead = ({ data }: { data: HeadData }) => (
   <div className="lhead">
-    <div className="lhead-t" style={{ color: data.color }}>
+    <div className="lhead-t" style={{ color: data.color === 'var(--amber)' ? data.color : 'var(--ink-2)' }}>
       {data.title}
       {(data.hidden > 0 || data.expanded) && (
         <button className="lhead-more nodrag" onClick={(e) => (e.stopPropagation(), data.onToggle(data.root))}>
@@ -70,7 +75,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
   return (
     <>
     {data.head && <LaneHead data={data.head} />}
-    <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.calm ? "calm" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
+    <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.calm ? "calm" : ""} ${data.progressing ? "progressing" : ""}`}>
       <Handle id="t" type="target" position={Position.Top} style={{ left: 40 }} />
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="tr" type="target" position={Position.Right} />
@@ -78,6 +83,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
       <Handle id="r" type="source" position={Position.Right} />
       <Handle id="bl" type="source" position={Position.Bottom} style={{ left: 16 }} />
       <Handle id="b" type="source" position={Position.Bottom} />
+      <PrBadges prs={data.prs} />
       <div className="pcard-n">
         {shortName(fn)}
         <FindingBadge findings={data.findings} />
@@ -100,11 +106,11 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
       )}
       {a?.note && (
         <div className="pcard-w" title={`AI 提醒（仅供参考）：${a.note}`}>
-          <AiBadge /> ⚠ {firstClause(a.note)}
+          <AiBadge /> {firstClause(a.note)}
           {data.answer ? <span className="qb-mark" title={answerStatus(fn, data.answer)}>✓</span> : !!a.choices?.length && <span className="qb-mark">待回答</span>}
         </div>
       )}
-      {data.note && <div className="pcard-note">✎ {data.note}</div>}
+      {data.note && <div className="pcard-note">{data.note}</div>}
       {data.via && <div className="pcard-via">经 {data.via.join(" → ")}</div>}
       <CardStaleHints fn={fn} />
     </div>
@@ -141,7 +147,7 @@ const nodeTypes = { card: CardNode, sticky: StickyNode };
 
 type OData = { kind: LEdge["kind"]; label?: string; count?: number; title?: string; boot?: boolean; lane?: number; active?: boolean; faded?: boolean; boxes?: RouteBox[]; channel?: number; sourceSide?: number; targetSide?: number; labelAt?: Point; dragging?: boolean; bus?: number };
 
-const COLOR = { tree: "#3f3b35", spawn: "#047857", flow: "#7a6d8a" };
+const COLOR = { tree: "var(--rule-strong)", spawn: "var(--rule-strong)", flow: "var(--rule-strong)" };
 
 function OrthoEdge(p: EdgeProps<Edge<OData>>) {
   const d = p.data!;
@@ -229,6 +235,7 @@ function estimate(f: Fn, detail: boolean, note?: string, via?: string[]): Size {
 // ---------- 画布 ----------
 
 interface Props {
+  loopState?: LoopState | null;
   answers?: Record<string, Answer>;
   onOpenFile?: (rel: string, line: number) => void;
   project: ProjectView;
@@ -246,7 +253,10 @@ interface Props {
 
 const VIEW = "lanes";
 
-function Inner({ project, ix, selected, notes, stickies, changed, onStickies, onSelect, onPaneClick, onOpen, onOpenFile, answers }: Props) {
+function Inner({ loopState, project, ix, selected, notes, stickies, changed, onStickies, onSelect, onPaneClick, onOpen, onOpenFile, answers }: Props) {
+  const composer = useComposer();
+  const progress = useMemo(() => functionProgress(loopState ?? null), [loopState]);
+  const [onlyProgress, setOnlyProgress] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [panning, setPanning] = useState(false);
   const [rightPressed, setRightPressed] = useState(false);
@@ -291,7 +301,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     });
 
   // 编辑器定位的目标也要展开，保证折叠卡片能被选中并移入视野。
-  const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? []), ...(selected ? [selected] : [])]), [notes, changed, selected]);
+  const pinned = useMemo(() => new Set([...Object.keys(notes), ...(changed?.keys() ?? []), ...(selected ? [selected] : []), ...progress.keys()]), [notes, changed, selected, progress]);
   const model = useMemo(() => buildLanes(project, ix, expanded, pinned, settings['canvas.cardsPerLane']), [project, ix, expanded, pinned, settings['canvas.cardsPerLane']]);
   const flowCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -337,7 +347,9 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
             note: notes[id],
             answer: answers?.[id],
             change: changed?.get(id),
-            calm: !!changed && !changed.has(id),
+            calm: (!!changed && !changed.has(id)) || (onlyProgress && !progress.has(id)),
+            progressing: onlyProgress && progress.has(id),
+            prs: progress.get(id),
             flowCount: flowCounts.get(id),
             findings: findingsByFn.get(id),
             head:
@@ -351,13 +363,13 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
     // 不属于现有线程的定位目标临时展示在右侧，切换选择后随之收起。
     if (selected && ix.byId.has(selected) && !ix.byId.get(selected)!.library && !ns.some(n => n.id === selected)) {
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 100;
-      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "#777", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected), findings: findingsByFn.get(selected) } });
+      ns.push({ id: selected, type: "card", zIndex: 2, position: { x, y: 80 }, selected: true, data: { fn: ix.byId.get(selected)!, color: "var(--mute)", entry: false, detail, note: notes[selected], answer: answers?.[selected], change: changed?.get(selected), findings: findingsByFn.get(selected), prs: progress.get(selected), calm: onlyProgress && !progress.has(selected), progressing: onlyProgress && progress.has(selected) } });
     }
     for (const id of pinned) {
       const fn = ix.byId.get(id);
       if (!fn || fn.library || ns.some(n => n.id === id)) continue;
       const x = Math.max(0, ...ns.map(n => n.position.x)) + CARD_W + 60;
-      ns.push({ id, type: 'card', zIndex: 2, position: saved[id] ? { x: saved[id][0], y: saved[id][1] } : { x, y: 80 }, data: { fn, color: '#777', entry: false, detail, note: notes[id], answer: answers?.[id], findings: findingsByFn.get(id) } });
+      ns.push({ id, type: 'card', zIndex: 2, position: saved[id] ? { x: saved[id][0], y: saved[id][1] } : { x, y: 80 }, data: { fn, color: 'var(--mute)', entry: false, detail, note: notes[id], answer: answers?.[id], findings: findingsByFn.get(id), prs: progress.get(id), calm: onlyProgress && !progress.has(id), progressing: onlyProgress && progress.has(id) } });
     }
     for (const s of stickies) ns.push({ id: "sticky:" + s.id, type: "sticky", position: { x: s.x, y: s.y }, data: { s, onChange: stickyChange(s.id) }, dragHandle: ".sticky-h" } as AnyNode);
     setNodes(previous => {
@@ -365,7 +377,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       return ns.map(n => ({ ...n, selected: selection.get(n.id) ?? n.selected }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, detail, notes, stickies, saved, pass, changed, answers, perRow, findingsByFn]);
+  }, [model, detail, notes, stickies, saved, pass, changed, answers, perRow, findingsByFn, progress, onlyProgress]);
 
   // 第一次渲染完拿到真实尺寸，再排一次
   useEffect(() => {
@@ -568,7 +580,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
 
   // 初次只铺满第一行（线程很多时整张图太小看不清）
   const firstRow = () => {
-    const lanes = model.lanes.filter((l) => l.root !== model.boot).slice(0, perRow);
+    const lanes = model.lanes.filter((l) => l.root !== model.boot).slice(0, Math.min(perRow, 3));
     return [...(model.boot ? [model.boot] : []), ...lanes.flatMap((l) => l.visible)].map((id) => ({ id }));
   };
 
@@ -607,6 +619,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         if (n?.type === "card") {
           const f = n.data.fn;
           setMenu({ x: e.clientX, y: e.clientY, items: [
+            { label: "加入提示词", icon: MI.copy, onClick: () => { void api.readFile(f.file).then(source => composer.add({kind: 'function', id: f.id, label: shortName(f), payload: {file: f.file, line: f.line, endLine: f.endLine, name: shortName(f), code: source.split(/\r?\n/).slice(f.line - 1, f.endLine).join('\n')}})).catch(e => window.dispatchEvent(new CustomEvent('vibec:loop-notice', {detail: `读取函数失败：${String(e)}`}))); } },
             { label: "以此新建 issue…", icon: MI.issue, onClick: () => newIssue(functionIssueBody(f)) },
             "-",
             { label: "打开源码", icon: MI.code, disabled: !onOpenFile, onClick: () => onOpenFile?.(f.file, f.line) },
@@ -650,8 +663,19 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
       minZoom={0.1}
       maxZoom={2}
     >
+      <ViewportPortal>
+        {model.lanes.map(lane => {
+          const members = nodes.filter((n): n is Node<CardData, "card"> => n.type === "card" && model.laneOf.get(n.id) === model.laneOf.get(lane.root));
+          if (!members.length) return null;
+          const x = Math.min(...members.map(n => n.position.x)) - 20;
+          const y = Math.min(...members.map(n => n.position.y)) - 16;
+          const right = Math.max(...members.map(n => n.position.x + (n.measured?.width ?? CARD_W))) + 20;
+          const bottom = Math.max(...members.map(n => n.position.y + (n.measured?.height ?? estimate(n.data.fn, detail).height))) + 24;
+          return <div key={lane.root} className="lane-surface" style={{ left: x, top: y, width: right - x, height: bottom - y, borderLeftColor: lane.color }} />;
+        })}
+      </ViewportPortal>
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--rule)" />
-      <Controls showInteractive={false} position="bottom-left" />
+      <Controls showInteractive={false} position="bottom-right" className="lane-controls" />
       <Panel position="top-left" className="pedge-mode" role="group" aria-label="画布工具条">
         <span>连线</span>
         <button aria-pressed={edgeMode === "simple"} onClick={() => setEdgeMode("simple")}>精简</button>
@@ -661,6 +685,8 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         </label>
         <button onClick={() => addStickyAt()}>+ 便签</button>
         <button onClick={reset} disabled={!Object.keys(saved).length} title="清除拖动过的位置">重排</button>
+        <label className="progress-toggle"><input type="checkbox" checked={onlyProgress} onChange={e => setOnlyProgress(e.target.checked)} />只看进行中的改动</label>
+        {onlyProgress && <span className="progress-count">{progress.size} 个函数</span>}
         <SourceLegend />
       </Panel>
       {model.vars.length > 0 && (
@@ -674,7 +700,7 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
                 <tr>
                   <th />
                   {cols.map((c, i) => (
-                    <th key={i} style={{ color: model.lanes[i].color }}>
+                    <th key={i} style={{ color: 'var(--mute)' }}>
                       {c.replace(/线程$/, "")}
                     </th>
                   ))}

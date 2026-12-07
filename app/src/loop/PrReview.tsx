@@ -1,3 +1,7 @@
+import StatusBadge from '../ui/StatusBadge';
+import Counter from '../ui/Counter';
+import MiniCanvas from '../canvas/MiniCanvas';
+import { useComposer } from '../composer/ComposerContext';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
@@ -68,6 +72,7 @@ export default function PrReview(p: Props) {
 }
 
 function Review({ pr, ...p }: Props & { pr: SmallPr }) {
+  const composer = useComposer();
   const issue = p.state.issues.find((i) => i.id === pr.issueId);
   const [loaded, setLoaded] = useState<{ head: string; changes: Changes } | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -287,7 +292,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
           <span className="lp-sha-chip">
             {shortSha(pr.baseCommit)} → {shortSha(pr.head)}
           </span>
-          {readonly && <span className="lp-pill-muted">只读审阅记录</span>}
+          {readonly && <span className="lp-readonly-note">只读审阅记录</span>}
         </div>
 
         <details
@@ -342,6 +347,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
 
       <div className="lp-review-grid">
         <section className="lp-review-story" aria-label="变更说明与评论">
+          <div className="lp-uat-impact" role="note">UAT：{pr.uatImpact === 'none' ? '无需调整' : pr.uatImpact === 'updated' ? '已更新' : '尚未说明'}{pr.uatNote ? ` — ${pr.uatNote}` : ''}</div>
           <div className="lp-story-head">
             <div className="lp-story-title">
               <h2>变更说明</h2>
@@ -375,12 +381,14 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
             })}
           </div>
 
+          <section className="lp-impact-card" aria-label="影响范围">
+            <div className="lp-section-head"><h2>影响范围</h2><span className="lp-muted">函数与调用关系</span></div>
+            <MiniCanvas project={p.project} focusIds={pr.touchedFunctions ?? changes?.functions.map(f => f.id) ?? []} onOpenFull={fnId => p.onLocateFunction?.(fnId)} height={280} />
+          </section>
           <div className="lp-comments-wrap">
             <div className="lp-section-head">
               <h2>评论线程</h2>
-              <span className={`lp-count-pill ${unresolvedCount > 0 ? 'is-red' : ''}`}>
-                {unresolvedCount} 条未处理
-              </span>
+              <span className="lp-thread-count"><Counter value={unresolvedCount} /> 条未处理</span>
             </div>
 
             {!pr.comments.length && (
@@ -398,9 +406,9 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
                       </span>
                       <span className="lp-comment-author">{c.author}</span>
                       <time className="lp-comment-time">{timeText(c.at)}</time>
-                      <span className={`lp-comment-state ${c.resolved ? 'is-resolved' : 'is-open'}`}>
+                      <StatusBadge tone={c.resolved ? 'green' : 'amber'}>
                         {c.resolved ? '已处理' : '未处理'}
-                      </span>
+                      </StatusBadge>
                     </div>
 
                     {c.file && (
@@ -418,6 +426,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
 
                     <div className="lp-comment-body">
                       <Markdown text={c.text} compact />
+                      <button className="btn-ghost" onClick={() => composer.add({kind: 'comment', id: c.id, label: `PR ${pr.id} · ${c.text.slice(0, 32)}`, payload: {prId: pr.id}})}>加入提示词</button>
                     </div>
 
                     {c.replies.map((r, i) => (
@@ -477,7 +486,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
                   </button>
                   <button
                     type="submit"
-                    className={compose.mode === 'return' ? 'lp-danger-solid' : 'lp-primary'}
+                    className={compose.mode === 'return' ? 'btn-danger' : 'btn-secondary'}
                     disabled={!text.trim() || busy}
                   >
                     {busy ? '提交中…' : compose.mode === 'return' ? '提交并打回' : '提交评论'}
@@ -600,7 +609,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
           <>
             <button
               type="button"
-              className="lp-danger"
+              className="btn-danger"
               disabled={busy}
               onClick={() => startCompose('return', compose?.anchor)}
             >
@@ -623,7 +632,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
             )}
             <button
               type="button"
-              className="lp-primary"
+              className="btn-primary"
               disabled={busy || pr.blocked || pr.status !== 'open'}
               onClick={() => void run({ type: 'merge_pr', prId: pr.id, expectedHead: pr.head })}
             >

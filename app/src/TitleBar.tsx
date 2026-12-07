@@ -95,19 +95,19 @@ function WinControls({ noMax }: { noMax?: boolean }) {
   const w = getCurrentWindow();
   return (
     <div className="winctl">
-      <button title="最小化" onClick={() => w.minimize()}>
+      <button title="最小化" aria-label="最小化" onClick={() => w.minimize()}>
         <svg viewBox="0 0 12 12">
           <path d="M2 6h8" />
         </svg>
       </button>
       {!noMax && (
-        <button title="最大化 / 还原" onClick={() => w.toggleMaximize()}>
+        <button title="最大化 / 还原" aria-label="最大化 / 还原" onClick={() => w.toggleMaximize()}>
           <svg viewBox="0 0 12 12">
             <rect x="2.5" y="2.5" width="7" height="7" />
           </svg>
         </button>
       )}
-      <button title="关闭" className="close" onClick={() => w.close()}>
+      <button title="关闭" aria-label="关闭" className="close" onClick={() => w.close()}>
         <svg viewBox="0 0 12 12">
           <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
         </svg>

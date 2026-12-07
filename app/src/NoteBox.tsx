@@ -8,13 +8,13 @@ export default function NoteBox({ value, onSave }: { value: string; onSave: (tex
   if (!editing && !value)
     return (
       <button className="note-add" onClick={() => setEditing(true)}>
-        ✎ 写备注
+        写备注
       </button>
     );
   if (!editing)
     return (
       <div className="note-view" onClick={() => setEditing(true)} title="点击编辑">
-        <span>✎ 我的备注</span>
+        <span>我的备注</span>
         {value}
       </div>
     );

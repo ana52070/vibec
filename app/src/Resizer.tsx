@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 
 type Side = "left" | "right";
-const limits = { left: { min: 180, max: 560, initial: 264 }, right: { min: 300, max: 900, initial: 460 } };
+const limits = { left: { min: 180, max: 560, initial: 240 }, right: { min: 300, max: 900, initial: 320 } };
 const key = (side: Side) => `vibec.${side}W`;
 
 export function sidebarWidth(side: Side, value: unknown): number {

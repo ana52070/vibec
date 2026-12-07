@@ -3,6 +3,7 @@ import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { useResolvedTheme } from './settings';
 
 interface Props {
   file: string;
@@ -19,10 +20,10 @@ interface Props {
 const theme = EditorView.theme({
   "&": { fontSize: "12.5px", height: "100%" },
   ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.55" },
-  ".cm-gutters": { background: "#fff", borderRight: "1px solid #e5e5e5", color: "#aaa" },
-  ".cm-fn-range": { background: "#fffaeb" },
-  ".cm-fn-first": { boxShadow: "inset 3px 0 0 #d62828" },
-  ".cm-focus": { background: "#ffe7a3 !important", boxShadow: "inset 3px 0 0 #111" },
+  ".cm-gutters": { background: "var(--surface)", borderRight: "1px solid var(--rule)", color: "var(--faint)" },
+  ".cm-fn-range": { background: "var(--accent-soft)" },
+  ".cm-fn-first": { boxShadow: "inset 2px 0 0 var(--accent)" },
+  ".cm-focus": { background: "var(--amber-soft) !important", boxShadow: "inset 2px 0 0 var(--amber)" },
 });
 
 function decorations(state: EditorState, from: number, to: number, focus?: { from: number; to: number } | null) {
@@ -40,6 +41,8 @@ export default function CodePane({ file, from, to, focus, version, onOpen }: Pro
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const deco = useRef(new Compartment());
+  const syntax = useRef(new Compartment());
+  const resolvedTheme = useResolvedTheme();
   const [text, setText] = useState<string | null>(null);
 
   useEffect(() => {
@@ -63,7 +66,7 @@ export default function CodePane({ file, from, to, focus, version, onOpen }: Pro
         doc: text,
         extensions: [
           lineNumbers(),
-          ...cppExtensions(),
+          syntax.current.of(cppExtensions(resolvedTheme === 'dark')),
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
           deco.current.of(decorations(state, from, to, null)),
@@ -78,6 +81,10 @@ export default function CodePane({ file, from, to, focus, version, onOpen }: Pro
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: syntax.current.reconfigure(cppExtensions(resolvedTheme === 'dark')) });
+  }, [resolvedTheme, text]);
 
   // 范围变化：只更新装饰并滚动
   useEffect(() => {

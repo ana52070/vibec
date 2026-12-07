@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import { NavHistory } from './navHistory.ts';
 const canvas = selected => ({ kind: 'canvas', selected });
 const editor = line => ({ kind: 'editor', rel: 'main.c', line });
+test('侧栏循环与画布、文件之间可以往返，重复循环不新增历史', () => {
+  const h = new NavHistory({kind: 'loop'});
+  h.push({kind: 'loop'}); assert.equal(h.canBack, false);
+  h.push(canvas(null)); h.push(editor(12));
+  assert.deepEqual(h.back(), canvas(null));
+  assert.deepEqual(h.back(), {kind: 'loop'});
+  assert.deepEqual(h.forward(), canvas(null));
+});
 test('跨视图后退前进，新跳转清空前进，重复位置不压栈', () => {
   const h = new NavHistory(canvas(null));
   h.push(canvas('a')); h.push({ kind: 'blocks', id: 'a' }); h.push(editor(20));

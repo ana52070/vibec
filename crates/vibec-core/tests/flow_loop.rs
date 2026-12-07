@@ -660,3 +660,203 @@ fn uat_tutorial_optional_fail_limit_and_prompt_rules() {
     assert!(prompt.contains("- 操作：串口发送 T? → 应看到：回复 temp=xx.x,alarm=0/1\n"));
     std::fs::remove_dir_all(p).unwrap();
 }
+
+fn description(branch: &str) -> Value {
+    json!({"type":"submit_pr","issueId":1,"branch":branch,"title":"测试",
+        "sections":{"what":"测试","why":"测试","principle":"测试","impact":"测试","verify":"测试"},
+        "uat":{"impact":"updated","note":"新增操作"},
+        "tutorial":[{"do":"打开面板","expect":"显示结果","source":"user"}],
+        "summary":"## 功能\n- 显示结果"})
+}
+
+#[test]
+fn submission_maintains_uat_summary_and_cached_function_ids() {
+    let p = repo();
+    let feat = issue(&p);
+    let wt = commit(&p, "pr/1-draft", &feat, 2);
+    let mut invalid = description("pr/1-draft");
+    invalid["tutorial"][0]["expect"] = json!("");
+    assert!(flow::act(&p, invalid).is_err());
+    assert!(flow::state(&p).unwrap().prs.is_empty());
+    let st = act(&p, description("pr/1-draft"));
+    let v = serde_json::to_value(&st).unwrap();
+    assert_eq!(v["prs"][0]["uatImpact"], "updated");
+    assert_eq!(v["prs"][0]["uatNote"], "新增操作");
+    assert_eq!(st.issues[0].final_summary, "## 功能\n- 显示结果");
+    assert_eq!(st.uats[0].tutorial[0].source, "user");
+    assert_eq!(st.user_steps.len(), 1);
+    let changes = flow::pr_changes(&p, &st.prs[0].id).unwrap();
+    let ids: Vec<_> = changes.functions.iter().map(|f| f.id.clone()).collect();
+    assert!(!ids.is_empty());
+    assert_eq!(v["prs"][0]["touchedFunctions"], json!(ids));
+    let cache = p.join(".git/vibec/cache").join(format!(
+        "touched-v1-{}-{}.json",
+        st.prs[0].base_commit, st.prs[0].head
+    ));
+    assert!(cache.exists());
+    let modified = std::fs::metadata(&cache).unwrap().modified().unwrap();
+    let again = flow::state(&p).unwrap();
+    assert_eq!(serde_json::to_value(&again).unwrap()["prs"][0]["touchedFunctions"], json!(ids));
+    assert_eq!(std::fs::metadata(&cache).unwrap().modified().unwrap(), modified);
+    // 缓存命中必须直接使用已存快照，不再调用函数分析。
+    std::fs::write(&cache, r#"["cached-function-id"]"#).unwrap();
+    assert_eq!(serde_json::to_value(flow::state(&p).unwrap()).unwrap()["prs"][0]["touchedFunctions"], json!(["cached-function-id"]));
+    let stored: Value = serde_json::from_slice(&std::fs::read(p.join(".git/vibec/prs").join(format!("{}.json", st.prs[0].id))).unwrap()).unwrap();
+    assert_eq!(stored["uatImpact"], "updated");
+    assert_eq!(stored["uatNote"], "新增操作");
+    let st = act(&p, json!({"type":"merge_pr","prId":st.prs[0].id}));
+    assert_eq!(st.issues[0].status, "awaiting_uat");
+    assert!(!st.issues[0].needs_tutorial);
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn merge_pr_syncs_main_and_final_syncs_other_issues() {
+    let p = repo();
+    let feat = issue(&p);
+    let other = act(&p, json!({"type":"create_issue","title":"新增操作"})).issues[1]
+        .branch
+        .clone();
+    let wt = commit(&p, "pr/1-auto", &feat, 2);
+    let st = act(&p, description("pr/1-auto"));
+    std::fs::write(p.join("main.txt"), "显示结果").unwrap();
+    git(&p, &["add", "main.txt"]);
+    git(&p, &["commit", "-m", "显示结果"]);
+    let main = git(&p, &["rev-parse", "main"]);
+    let st = act(&p, json!({"type":"merge_pr","prId":st.prs[0].id}));
+    git(&p, &["merge-base", "--is-ancestor", &main, &feat]);
+    assert_eq!(st.issues[0].status, "awaiting_uat");
+    act(
+        &p,
+        json!({"type":"submit_uat","issueId":1,"commit":git(&p,&["rev-parse",&feat]),"verdict":"pass","steps":[{"ok":true}]}),
+    );
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+    act(&p, json!({"type":"merge_final","issueId":1}));
+    git(&p, &["merge-base", "--is-ancestor", "main", &other]);
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn sync_conflict_preserves_branches_and_manual_action_can_retry() {
+    let p = repo();
+    let feat = issue(&p);
+    let wt = commit(&p, "pr/1-conflict", &feat, 2);
+    std::fs::write(wt.join("a.cpp"), "int f(){ return 2; }\n").unwrap();
+    git(&wt, &["add", "a.cpp"]);
+    git(&wt, &["commit", "-m", "显示结果"]);
+    let st = submit(&p, "pr/1-conflict", None);
+    std::fs::write(p.join("a.cpp"), "int f(){ return 3; }\n").unwrap();
+    git(&p, &["add", "a.cpp"]);
+    git(&p, &["commit", "-m", "显示结果"]);
+    let main = git(&p, &["rev-parse", "main"]);
+    let st = act(&p, json!({"type":"merge_pr","prId":st.prs[0].id}));
+    assert_eq!(st.issues[0].status, "awaiting_sync");
+    assert_eq!(
+        serde_json::to_value(&st).unwrap()["issues"][0]["syncConflict"],
+        true
+    );
+    assert!(!st.warnings.is_empty());
+    let before = git(&p, &["rev-parse", &feat]);
+    let st = act(&p, json!({"type":"sync_main","issueId":1}));
+    assert_eq!(git(&p, &["rev-parse", &feat]), before);
+    assert_eq!(git(&p, &["rev-parse", "main"]), main);
+    assert_eq!(
+        serde_json::to_value(&st).unwrap()["issues"][0]["syncConflict"],
+        true
+    );
+    // 测试 AI 显示结果显示结果显示结果
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+    let resolved = commit(&p, "resolution", &feat, 9);
+    git(
+        &resolved,
+        &["merge", "-s", "ours", "main", "-m", "显示结果"],
+    );
+    git(
+        &p,
+        &[
+            "update-ref",
+            &format!("refs/heads/{feat}"),
+            &git(&resolved, &["rev-parse", "HEAD"]),
+        ],
+    );
+    let st = act(&p, json!({"type":"sync_main","issueId":1}));
+    assert_eq!(
+        serde_json::to_value(&st).unwrap()["issues"][0]["syncConflict"],
+        false
+    );
+    git(&p, &["worktree", "remove", resolved.to_str().unwrap()]);
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn manual_sync_merges_main_without_changing_tutorial() {
+    let p = repo();
+    let feat = issue(&p);
+    act(
+        &p,
+        json!({"type":"set_tutorial","issueId":1,"steps":[{"do":"测试","expect":"测试"}]}),
+    );
+    git(&p, &["commit", "--allow-empty", "-m", "显示结果"]);
+    let st = act(&p, json!({"type":"sync_main","issueId":1}));
+    git(&p, &["merge-base", "--is-ancestor", "main", &feat]);
+    assert_eq!(st.uats[0].tutorial[0].do_text, "测试");
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+
+#[test]
+fn stack_sync_skips_other_worktree_then_invalidates_report_on_retry() {
+    let p = repo();
+    let feat = issue(&p);
+    let wt = commit(&p, "pr/1-stack-sync", &feat, 2);
+    let st = act(&p, description("pr/1-stack-sync"));
+    let feat_wt = p.with_file_name(format!("{}-feat", p.file_name().unwrap().to_string_lossy()));
+    git(&p, &["worktree", "add", feat_wt.to_str().unwrap(), &feat]);
+    // PR 合并目标被另一 worktree 占用时仍由原有保护阻止操作。
+    let failed = flow::act(&p, json!({"type":"merge_stack","prId":st.prs[0].id,"expectedHeads":{&st.prs[0].id: &st.prs[0].head}}));
+    assert!(failed.is_err());
+    git(&p, &["worktree", "remove", feat_wt.to_str().unwrap()]);
+    let st = act(&p, json!({"type":"merge_stack","prId":st.prs[0].id}));
+    act(&p, json!({"type":"submit_uat","issueId":1,"commit":st.issues[0].feat_head,"verdict":"pass","steps":[{"ok":true}]}));
+    let before = git(&p, &["rev-parse", &feat]);
+    git(&p, &["commit", "--allow-empty", "-m", "主干推进"]);
+    git(&p, &["worktree", "add", feat_wt.to_str().unwrap(), &feat]);
+    let st = act(&p, json!({"type":"sync_main","issueId":1}));
+    assert_eq!(git(&p, &["rev-parse", &feat]), before);
+    assert!(st.issues[0].sync_conflict);
+    assert!(!st.warnings.is_empty());
+    assert!(st.uats[0].valid);
+    git(&p, &["worktree", "remove", feat_wt.to_str().unwrap()]);
+    let st = act(&p, json!({"type":"sync_main","issueId":1}));
+    assert!(!st.issues[0].sync_conflict);
+    assert!(!st.uats[0].valid);
+    assert_eq!(st.uats[0].tutorial[0].do_text, "打开面板");
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn legacy_pr_defaults_and_invalid_optional_fields_are_safe() {
+    let p = repo();
+    let feat = issue(&p);
+    let wt = commit(&p, "pr/1-legacy", &feat, 2);
+    let st = submit(&p, "pr/1-legacy", None);
+    let mut legacy = serde_json::to_value(&st.prs[0]).unwrap();
+    for name in ["uatImpact", "uatNote", "touchedFunctions"] { legacy.as_object_mut().unwrap().remove(name); }
+    let legacy: flow::SmallPr = serde_json::from_value(legacy).unwrap();
+    assert!(legacy.uat_impact.is_none());
+    assert!(legacy.uat_note.is_none());
+    assert!(legacy.touched_functions.is_empty());
+    for bad in [json!({"impact":"invalid","note":"说明"}), json!({"impact":"none","note":" "})] {
+        let mut v = description("pr/1-legacy");
+        v["uat"] = bad;
+        assert!(flow::act(&p, v).is_err());
+    }
+    let mut v = description("pr/1-legacy");
+    v["tutorial"] = json!(vec![json!({"do":"打开","expect":"显示"});7]);
+    assert!(flow::act(&p, v).is_err());
+    assert!(flow::state(&p).unwrap().uats.is_empty());
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+    std::fs::remove_dir_all(p).unwrap();
+}

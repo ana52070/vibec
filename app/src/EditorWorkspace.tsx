@@ -23,6 +23,7 @@ export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, r
   const [dragging, setDragging] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
+  const showingWorkspace = s.active[0] === "loop" || s.active[0] === "canvas";
   const split = s.active[1] !== null;
   const closeDialog = !!g.closing;
   useEffect(() => {
@@ -51,7 +52,7 @@ export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, r
     setMenu({ x, y, items });
   };
   return <>
-    <div ref={host} className={`et-workspace ${dragging ? "et-resizing" : ""}`} style={{ gridTemplateColumns: split ? `minmax(0, ${ratio}fr) 5px minmax(0, ${100 - ratio}fr)` : "minmax(0, 1fr)" }}>
+    <div ref={host} className={`et-workspace ${showingWorkspace && !split ? "wb-page-active" : ""} ${dragging ? "et-resizing" : ""}`} style={{ gridTemplateColumns: split ? `minmax(0, ${ratio}fr) 5px minmax(0, ${100 - ratio}fr)` : "minmax(0, 1fr)" }}>
       {([0, 1] as const).filter(group => group === 0 || split).map(group => <div key={`tabs-${group}`} className="et-group-tabs" style={{ gridColumn: group === 0 ? 1 : 3, gridRow: 1 }} onPointerDown={() => g.activate(group)}>
         <EditorTabs tabs={s.tabs.filter(t => t.group === group)} group={group} active={s.active[group]} current={s.current === group} canvasLabel={canvasLabel} root={editorProps.project.root}
           onActivate={id => g.activate(group, id)} onClose={id => g.requestClose([id])} onMenu={(id, x, y) => openMenu(group, id, x, y)}

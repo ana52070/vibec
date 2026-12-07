@@ -150,6 +150,8 @@ pub struct Issue {
     #[serde(default)]
     pub needs_sync: bool,
     #[serde(default)]
+    pub sync_conflict: bool,
+    #[serde(default)]
     pub needs_tutorial: bool,
     #[serde(default)]
     pub merged_sha: Option<String>,
@@ -238,6 +240,12 @@ pub struct SmallPr {
     pub base_commit: String,
     #[serde(default)]
     pub blocked: bool,
+    #[serde(default)]
+    pub uat_impact: Option<String>,
+    #[serde(default)]
+    pub uat_note: Option<String>,
+    #[serde(default)]
+    pub touched_functions: Vec<String>,
 }
 
 const MAX_TUTORIAL_STEPS: usize = 6;
@@ -719,6 +727,63 @@ fn merge_branch(
     Ok(new_sha)
 }
 
+/// 仅在动作执行期间同步；临时 worktree 合并失败不会移动 feat/main 引用。
+fn sync_feat_with_main(root: &Path, issue: &Issue) -> Result<()> {
+    let target = branch_head(root, &issue.branch).context("feat 分支不存在")?;
+    let source = branch_head(root, &issue.base).context("主干分支不存在")?;
+    merge_branch(
+        root,
+        &issue.branch,
+        &target,
+        &source,
+        &format!("同步主干最新提交进 {}", issue.branch),
+    )?;
+    Ok(())
+}
+
+fn sync_issue(root: &Path, id: u32) -> Result<Vec<String>> {
+    let mut issues = load_issues(root)?;
+    let issue = find_issue(&issues, id)?;
+    ensure_open(&issue)?;
+    let result = sync_feat_with_main(root, &issue);
+    for i in &mut issues {
+        if i.id == id {
+            i.sync_conflict = result.is_err();
+        }
+    }
+    save_issues(root, &issues)?;
+    Ok(match result {
+        Ok(()) => vec![],
+        Err(error) => vec![format!("issue #{id} 同步主干未完成，需 AI 处理：{error}")],
+    })
+}
+
+/// 固定 base/head 快照的函数 ID，全部 worktree 共享缓存。
+fn touched_functions(root: &Path, pr: &SmallPr) -> Vec<String> {
+    let result = (|| -> Result<Vec<String>> {
+        let cache = data_dir(root)?
+            .join("cache")
+            .join(format!("touched-v1-{}-{}.json", pr.base_commit, pr.head));
+        if cache.exists() {
+            if let Ok(ids) = read_json::<Vec<String>>(&cache) {
+                return Ok(ids);
+            }
+        }
+        let changes = crate::git::changes(
+            root,
+            &crate::store::load_config(root)?,
+            &format!("range:{}...{}", pr.base_commit, pr.head),
+        )?;
+        let mut ids: Vec<String> = changes.functions.into_iter().map(|f| f.id).collect();
+        ids.sort();
+        ids.dedup();
+        // 缓存写入失败不影响本轮计算结果。
+        let _ = write_json(&cache, &ids);
+        Ok(ids)
+    })();
+    result.unwrap_or_default()
+}
+
 /// 在新分支的临时 worktree 上跑一遍确定性检查，数问题个数；任何一步失败都返回 None（尽力而为）
 fn compute_checks(root: &Path, sha: &str) -> (Option<i64>, Vec<String>) {
     let wt = std::env::temp_dir().join(format!("vibec-flow-check-{}", unique()));
@@ -931,6 +996,9 @@ fn build_state(root: &Path) -> Result<FlowState> {
     let mut prs = load_prs(root)?;
     let by_id: HashMap<String, SmallPr> = prs.iter().map(|p| (p.id.clone(), p.clone())).collect();
     for pr in &mut prs {
+        if pr.status == "open" || pr.status == "changes_requested" {
+            pr.touched_functions = touched_functions(root, pr);
+        }
         let mut parent = pr.stack_on.clone();
         let mut seen = std::collections::HashSet::new();
         while let Some(id) = parent {
@@ -953,11 +1021,14 @@ fn build_state(root: &Path) -> Result<FlowState> {
             .as_ref()
             .map(|head| git(root, &["merge-base", "--is-ancestor", &issue.base, head]).is_err())
             .unwrap_or(false);
+        issue.sync_conflict &= issue.needs_sync;
         issue.needs_tutorial = load_uat(root, issue.id)?.tutorial.is_empty();
         // 状态推导：存储的 closed/cancelled 是终局，其余按 PR/分支实况推
         if issue.status != "closed" && issue.status != "cancelled" {
             let mine: Vec<&SmallPr> = prs.iter().filter(|p| p.issue_id == issue.id).collect();
-            issue.status = if !mine.is_empty() && mine.iter().all(|p| p.status == "merged") {
+            issue.status = if issue.needs_sync && issue.sync_conflict {
+                "awaiting_sync".into()
+            } else if !mine.is_empty() && mine.iter().all(|p| p.status == "merged") {
                 if issue.needs_sync {
                     "awaiting_sync".into()
                 } else {
@@ -1221,34 +1292,10 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
         "set_tutorial" => {
             let issue_id = req_u32(&action, "issueId")?;
             ensure_open(&find_issue(&load_issues(root)?, issue_id)?)?;
-            let mut steps: Vec<UatStep> =
-                serde_json::from_value(action.get("steps").cloned().unwrap_or(Value::Null))
-                    .context("教程步骤格式不对")?;
-            if steps.is_empty() {
-                bail!("教程至少需要 1 条验收步骤");
-            }
-            if steps.len() > MAX_TUTORIAL_STEPS {
-                bail!(
-                    "UAT 教程最多 {MAX_TUTORIAL_STEPS} 条（推荐 2–4 条行为清单），当前 {} 条，请精简后再保存",
-                    steps.len()
-                );
-            }
-            let mut users: Vec<UatStep> = read_json(&vibec_dir(root).join("uat/user-steps.json"))?;
-            for s in &mut steps {
-                validate_step(s)?;
-                if s.source == "user"
-                    && !users
-                        .iter()
-                        .any(|x| x.do_text == s.do_text && x.expect == s.expect && x.fail == s.fail)
-                {
-                    users.push(s.clone());
-                }
-            }
-            write_json(&vibec_dir(root).join("uat/user-steps.json"), &users)?;
-            let mut data = load_uat(root, issue_id)?;
-            data.tutorial = steps;
-            save_uat(root, issue_id, &data)?;
+            let steps = parse_tutorial(action.get("steps").unwrap_or(&Value::Null))?;
+            save_tutorial(root, issue_id, steps)?;
         }
+
         "add_tutorial_step" => {
             let issue_id = req_u32(&action, "issueId")?;
             ensure_open(&find_issue(&load_issues(root)?, issue_id)?)?;
@@ -1272,19 +1319,9 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
             warnings = act_merge_final(root, &action)?;
         }
         "sync_main" => {
-            let issues = load_issues(root)?;
-            let issue = find_issue(&issues, req_u32(&action, "issueId")?)?;
-            ensure_open(&issue)?;
-            let target = branch_head(root, &issue.branch).context("feat 分支不存在")?;
-            let source = branch_head(root, &issue.base).context("主干不存在")?;
-            merge_branch(
-                root,
-                &issue.branch,
-                &target,
-                &source,
-                &format!("同步 {} 最新变化进 {}", issue.base, issue.branch),
-            )?;
+            warnings.extend(sync_issue(root, req_u32(&action, "issueId")?)?);
         }
+
         "set_final_summary" => {
             let id = req_u32(&action, "issueId")?;
             let summary = action
@@ -1317,6 +1354,17 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
             save_issues(root, &issues)?;
         }
         other => bail!("未知动作类型：{other}"),
+    }
+    if ty == "merge_pr" || ty == "merge_stack" {
+        let pr = load_pr(root, &req_str(&action, "prId")?)?;
+        warnings.extend(sync_issue(root, pr.issue_id)?);
+    }
+    if ty == "merge_final" {
+        for issue in load_issues(root)? {
+            if issue.status != "closed" && issue.status != "cancelled" {
+                warnings.extend(sync_issue(root, issue.id)?);
+            }
+        }
     }
     let mut st = build_state(root)?;
     st.warnings = warnings;
@@ -1356,6 +1404,7 @@ fn act_create_issue(root: &Path, action: &Value) -> Result<()> {
         fork_commit: base_sha.clone(),
         accepted_commit: None,
         needs_sync: false,
+        sync_conflict: false,
         needs_tutorial: true,
         merged_sha: None,
         feat_head: None,
@@ -1372,6 +1421,41 @@ fn validate_step(s: &UatStep) -> Result<()> {
     }
     Ok(())
 }
+fn parse_tutorial(value: &Value) -> Result<Vec<UatStep>> {
+    let steps: Vec<UatStep> = serde_json::from_value(value.clone()).context("教程步骤格式不对")?;
+    if steps.is_empty() {
+        bail!("教程至少需要 1 条验收步骤");
+    }
+    if steps.len() > MAX_TUTORIAL_STEPS {
+        bail!(
+            "UAT 教程最多 {MAX_TUTORIAL_STEPS} 条（推荐 2–4 条行为清单），当前 {} 条，请精简后再保存",
+            steps.len()
+        );
+    }
+    for step in &steps {
+        validate_step(step)?;
+    }
+    Ok(steps)
+}
+
+fn save_tutorial(root: &Path, issue_id: u32, mut steps: Vec<UatStep>) -> Result<()> {
+    let mut users: Vec<UatStep> = read_json(&vibec_dir(root).join("uat/user-steps.json"))?;
+    for s in &mut steps {
+        if s.source == "user"
+            && !users
+                .iter()
+                .any(|x| x.do_text == s.do_text && x.expect == s.expect && x.fail == s.fail)
+        {
+            users.push(s.clone());
+        }
+    }
+    write_json(&vibec_dir(root).join("uat/user-steps.json"), &users)?;
+    let mut data = load_uat(root, issue_id)?;
+    data.tutorial = steps;
+    save_uat(root, issue_id, &data)?;
+    Ok(())
+}
+
 fn act_submit_pr(root: &Path, action: &Value) -> Result<Vec<String>> {
     let issue_id = req_u32(action, "issueId")?;
     let issue = find_issue(&load_issues(root)?, issue_id)?;
@@ -1401,6 +1485,35 @@ fn act_submit_pr(root: &Path, action: &Value) -> Result<Vec<String>> {
             bail!("PR 必须填写完整五段说明");
         }
     }
+    let tutorial = action.get("tutorial").map(parse_tutorial).transpose()?;
+    let summary = action
+        .get("summary")
+        .map(|v| {
+            v.as_str()
+                .map(String::from)
+                .context("summary 应为 Markdown 字符串")
+        })
+        .transpose()?;
+    let (uat_impact, uat_note) = if let Some(uat) = action.get("uat") {
+        let impact = req_str(uat, "impact")?;
+        if impact != "none" && impact != "updated" {
+            bail!("uat.impact 应为 none 或 updated");
+        }
+        let note = req_str(uat, "note")?;
+        if note.trim().is_empty() {
+            bail!("uat.note 不能为空");
+        }
+        // 允许先通过 uat tutorial 单独更新教程，再登记 PR。
+        if impact == "updated"
+            && tutorial.is_none()
+            && load_uat(root, issue_id)?.tutorial.is_empty()
+        {
+            bail!("uat 为 updated 时，请同时提供 tutorial 或先设置教程");
+        }
+        (Some(impact), Some(note))
+    } else {
+        (None, None)
+    };
     let prs = load_prs(root)?;
     let previous = prs.iter().find(|p| p.branch == branch);
     if previous.is_some_and(|p| p.status == "merged") {
@@ -1486,7 +1599,22 @@ fn act_submit_pr(root: &Path, action: &Value) -> Result<Vec<String>> {
         head,
         base_commit,
         blocked: false,
+        uat_impact,
+        uat_note,
+        touched_functions: vec![],
     };
+    if let Some(steps) = tutorial {
+        save_tutorial(root, issue_id, steps)?;
+    }
+    if let Some(summary) = summary {
+        let mut issues = load_issues(root)?;
+        for issue in &mut issues {
+            if issue.id == issue_id {
+                issue.final_summary = summary.clone();
+            }
+        }
+        save_issues(root, &issues)?;
+    }
     save_pr(root, &pr)?;
     let count = prs
         .iter()
@@ -1727,7 +1855,7 @@ pub fn render_prompt(
 ) -> String {
     let skill_path = Path::new(storage_dir).join("SKILL.md");
     let mut out = format!(
-        "请先阅读工作规则 `{}`，再根据以下 issue、评论和 UAT 证据完成本轮协作，提交可供用户审阅的小 PR。\n\n## 固定规矩\n1. 先逐条回应评论，再做新需求。一个 PR 只装一个意图；每个 issue 一轮最多 3 个待审 PR。\n2. 真分支与独立 worktree：`git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短述> feat/<issue>-<短述>`，叠栈基于被依赖 PR 分支。正常修改、编译、测试、git commit。\n3. 用 `vibec -C \"{project_root}\" pr submit --issue <id> --branch <pr分支> --title <标题> --file desc.json` 登记。五段 sections{{what,why,principle,impact,verify}}：改什么、真实取舍、原理锚定代码行并给数值例子、线程/中断/共享数据影响、自动证据与手动验证方法。\n4. 打回后在同一分支继续提交并重新 submit，用 replies:[{{commentId,text}}] 逐条回应未处理评论。\n5. AI 不得执行合并、打回、UAT 提交、最终合并；这些由用户操作。不得直接改 main/master。\n6. 全部小 PR 合完后先同步主干最新提交进 feat，解冲突并编译；写功能汇总和 UAT 教程。UAT 教程写成 2–4 条轻量行为清单（上限 6 条，超出将报错要求精简），每条必填 do/expect（fail 可选，一般留空），用一句「操作 → 应看到」只写用户可直接观察的现象（上板现象、串口输出、界面表现），禁止让用户核对 git 历史、提交号、代码行号或源码内容。示例：{{\"do\":\"串口发送 T?\",\"expect\":\"回复 temp=xx.x,alarm=0/1\"}}。可参考 PR verify 与用户积累步骤。\n7. 表达格式：PR 五段说明（sections 的 what/why/principle/impact/verify）、功能汇总、评论回复、UAT 条目均使用 Markdown（标题、列表、表格、`行内代码`、代码块均可，可少量 HTML），段落要分行分点，不要写成一整段。\n8. 所有 vibec 命令带 `-C \"{project_root}\"`。完成后汇报 PR、issue、评论回应和剩余工作。\n\n## 本轮 issue\n",
+        "请先阅读工作规则 `{}`，再根据以下 issue、评论和 UAT 证据完成本轮协作，提交可供用户审阅的小 PR。\n\n## 固定规矩\n1. 先逐条回应评论，再做新需求。一个 PR 只装一个意图；每个 issue 一轮最多 3 个待审 PR。\n2. 真分支与独立 worktree：`git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短述> feat/<issue>-<短述>`，叠栈基于被依赖 PR 分支。正常修改、编译、测试、git commit。\n3. 用 `vibec -C \"{project_root}\" pr submit --issue <id> --branch <pr分支> --title <标题> --file desc.json` 登记。五段 sections{{what,why,principle,impact,verify}}：改什么、真实取舍、原理锚定代码行并给数值例子、线程/中断/共享数据影响、自动证据与手动验证方法。\n4. 打回后在同一分支继续提交并重新 submit，用 replies:[{{commentId,text}}] 逐条回应未处理评论。\n5. AI 不得执行合并、打回、UAT 提交、最终合并；这些由用户操作。不得直接改 main/master。\n6. issue 第一轮就写 UAT 教程草稿和 Markdown 功能汇总草稿；之后每交一个小 PR 都判断教程是否需要调整，在 desc.json 声明 uat:{{impact: none 或 updated, note: 一句话说明}}。推荐同一 desc.json 携带 tutorial:[{{do,expect,fail?,source?}}] 与 summary 字符串一并保存；impact=updated 时必须同步更新教程（也可先用 uat tutorial <issueId> --file steps.json）。系统会在合并后自动尝试同步主干；遇到冲突或 worktree 占用则在 feat 上处理并编译。needs_tutorial 为 true 时补写教程。UAT 教程写成 2–4 条轻量行为清单（上限 6 条，超出将报错要求精简），每条必填 do/expect（fail 可选，一般留空），用一句「操作 → 应看到」只写用户可直接观察的现象（上板现象、串口输出、界面表现），禁止让用户核对 git 历史、提交号、代码行号或源码内容。示例：{{\"do\":\"串口发送 T?\",\"expect\":\"回复 temp=xx.x,alarm=0/1\"}}。可参考 PR verify 与用户积累步骤。\n7. 表达格式：PR 五段说明（sections 的 what/why/principle/impact/verify）、功能汇总、评论回复、UAT 条目均使用 Markdown（标题、列表、表格、`行内代码`、代码块均可，可少量 HTML），段落要分行分点，不要写成一整段。\n8. 所有 vibec 命令带 `-C \"{project_root}\"`。完成后汇报 PR、issue、评论回应和剩余工作。\n\n## 本轮 issue\n",
         skill_path.display()
     );
     for i in st.issues.iter().filter(|i| issues.contains(&i.id)) {
@@ -1735,7 +1863,12 @@ pub fn render_prompt(
             "- issue #{}：{}\n  feat：{}；base：{}\n  {}\n",
             i.id, i.title, i.branch, i.base, i.body
         ));
-        if i.needs_sync {
+        if i.needs_tutorial {
+            out.push_str(
+                "  缺少 UAT 教程，请补写并保存 2–4 条「操作 → 应看到」及 Markdown 功能汇总。\n",
+            );
+        }
+        if i.needs_sync || i.sync_conflict {
             out.push_str(&format!(
                 "  先同步 {} 最新提交进 {}，解冲突并编译。\n",
                 i.base, i.branch

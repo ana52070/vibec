@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { api, inTauri, launcher, type Tools } from './api';
 import TitleBar, { Icon } from './TitleBar';
 import AiSettings from './AiSettings';
+import { Segmented, SettingInput, SettingTextarea, Switch } from './ui/SettingControls';
 import { ZOOM_LEVELS, resetSettings, updateSetting, useSettings, type Settings as Values } from './settings';
 
 const groups = [
@@ -53,9 +54,9 @@ export default function Settings() {
   useEffect(() => { Promise.all([api.settingsInfo(), launcher.tools()]).then(([i,t]) => { setInfo(i); setTools(t); }).catch(e => setError(String(e))); }, []);
   const run = (task: Promise<void>) => { setError(''); void task.catch(e => setError(String(e))); };
   const set = (key: keyof Values, value: Values[keyof Values]) => run(updateSetting(key, value));
-  const card = (title: string, description: string, controls: ReactNode, key: string, icon: ReactNode, current: string, hint?: string) => <section className="set-card" key={key}>
-    <h2><span className="set-icon">{icon}</span>{title}</h2>
-    <p>{description}</p>{controls}<small className="set-current">当前：{current}</small>{hint && <small>{hint}</small>}
+  const card = (title: string, description: string, controls: ReactNode, key: string, icon: ReactNode, current: string, hint?: string) => <section className="set-card set-row" key={key}>
+    <div className="set-row-description"><h2><span className="set-icon">{icon}</span>{title}</h2>
+    <p>{description}</p>{hint && <small>{hint}</small>}</div><div className="set-row-control">{controls}<small className="set-current">当前：{current}</small></div>
   </section>;
   return <div className="set-window">
     <TitleBar noMax><strong className="set-title" data-tauri-drag-region>设置</strong></TitleBar>
@@ -66,12 +67,12 @@ export default function Settings() {
       {items.filter(item => item.key.startsWith(group + '.')).map(item => {
         const value = settings[item.key];
         let control: ReactNode;
-        if (item.segmented) control = <div className="set-segments" role="radiogroup" aria-label={item.title}>{item.options!.map(([v,label]) => <button key={v} role="radio" aria-checked={value === v} onClick={() => set(item.key,v)}>{label}</button>)}</div>;
+        if (item.segmented) control = <Segmented label={item.title} value={value} options={item.options!} onChange={v => set(item.key, v)} />;
         else if (item.options) control = <span className="set-select"><select aria-label={item.title} value={String(value)} onChange={e => set(item.key, typeof value === 'number' ? Number(e.target.value) : e.target.value)}>{item.options.map(([v,label]) => <option key={v} value={v}>{label}</option>)}</select><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6 3 3 3-3" /></svg></span>;
-        else if (typeof value === 'boolean') control = <button className="set-switch" role="switch" aria-label={item.title} aria-checked={value} onClick={() => set(item.key, !value)}><i /></button>;
+        else if (typeof value === 'boolean') control = <Switch label={item.title} checked={value} onChange={v => set(item.key, v)} />;
         else if (typeof value === 'number') control = <NumberSetting item={item} value={value} onChange={n => set(item.key,n)} />;
-        else if (item.multiline) control = <textarea aria-label={item.title} rows={5} value={value} onChange={e => set(item.key,e.target.value)} />;
-        else control = <input className="set-text" aria-label={item.title} value={value} onChange={e => set(item.key,e.target.value)} />;
+        else if (item.multiline) control = <SettingTextarea aria-label={item.title} rows={5} value={value} onChange={e => set(item.key,e.target.value)} />;
+        else control = <SettingInput aria-label={item.title} value={value} onChange={e => set(item.key,e.target.value)} />;
         const display = item.options?.find(([v]) => v === value)?.[1] ?? (typeof value === 'boolean' ? (value ? '开启' : '关闭') : String(value).trim() || '未设置');
         return card(item.title,item.desc,control,item.key,item.icon,display,item.hint);
       })}

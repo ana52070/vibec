@@ -51,7 +51,7 @@ export interface LaneModel {
   vars: VarRow[];
 }
 
-const PALETTE = ["#c2410c", "#5b21b6", "#047857", "#0e7490", "#be185d", "#4d7c0f", "#1d4ed8", "#a16207"];
+
 
 /** 线程标题：取入口函数说明冒号前的部分，比如“网页服务线程：……” → “网页服务线程” */
 function laneTitle(f: Fn): string {
@@ -175,7 +175,7 @@ export function buildLanes(p: ProjectView, ix: Index, expanded: Set<string>, pin
       root: r,
       title: laneTitle(f),
       sub: `${shortName(f)} · ${f.module === "." ? "根目录" : f.module}`,
-      color: f.name === "main" ? "#57534e" : PALETTE[li % PALETTE.length],
+      color: /IRQ|ISR|interrupt|handler$/i.test(f.name) ? "var(--amber)" : "var(--rule)",
       members,
       visible,
       hidden: members.length - visible.length,

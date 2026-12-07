@@ -55,15 +55,15 @@ export function SourceLegend() {
             <div className="src-legend-h">解析事实（确定性）</div>
             <div className="src-legend-row">
               <svg width="28" height="10" aria-hidden="true">
-                <line x1="0" y1="5" x2="28" y2="5" stroke="#3f3b35" strokeWidth="1.6" />
+                <line x1="0" y1="5" x2="28" y2="5" stroke="var(--rule-strong)" strokeWidth="1.6" />
               </svg>
               <span>实线：调用树（tree-sitter 解析）</span>
             </div>
             <div className="src-legend-row">
               <svg width="28" height="10" aria-hidden="true">
-                <line x1="0" y1="5" x2="28" y2="5" stroke="#047857" strokeWidth="2" />
+                <line x1="0" y1="5" x2="28" y2="5" stroke="var(--rule-strong)" strokeWidth="2" />
               </svg>
-              <span>绿实线：开线程关系</span>
+              <span>实线：开线程关系</span>
             </div>
             <div className="src-legend-row">
               <span className="src-legend-chip">fn()</span>
@@ -74,9 +74,9 @@ export function SourceLegend() {
             <div className="src-legend-h">AI 说法（仅供参考）</div>
             <div className="src-legend-row">
               <svg width="28" height="10" aria-hidden="true">
-                <line x1="0" y1="5" x2="28" y2="5" stroke="#7a6d8a" strokeWidth="1.8" strokeDasharray="2 4" strokeLinecap="round" />
+                <line x1="0" y1="5" x2="28" y2="5" stroke="var(--rule-strong)" strokeWidth="1.8" strokeDasharray="2 4" strokeLinecap="round" />
               </svg>
-              <span>紫灰点线 +「AI：」：AI 登记的数据流/叫醒</span>
+              <span>点线 +「AI：」：AI 登记的数据流/叫醒</span>
             </div>
             <div className="src-legend-row">
               <AiBadge />

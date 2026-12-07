@@ -1,5 +1,5 @@
 import { MI } from "./menuIcons";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, isLibrary, shortName, type Fn, type ProjectView } from "./api";
 import { buildTree, fileCounts, visibleRows } from "./ExplorerTree";
 import ContextMenu, { type MenuItem, type MenuState } from "./ContextMenu";
@@ -34,7 +34,7 @@ const Dot = ({ fn }: { fn: Fn }) => <i className={`ex-dot ex-dot-${fn.status}`} 
 function FileIcon({ name }: { name: string }) {
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   const kind = ["c", "h", "cpp", "hpp", "cc", "cxx", "hh", "hxx"].includes(ext) ? ext : "other";
-  return <span className={`ex-file-icon ex-icon-${kind}`} aria-hidden="true">{{ c: "C", h: "H", cpp: "C+", cc: "C+", cxx: "C+", hpp: "H+", hh: "H+", hxx: "H+" }[kind] ?? (ext.slice(0, 2) || "·")}</span>;
+  return <span className={`ex-file-icon ex-icon-${kind}`} aria-hidden="true">{kind === 'other' ? MI.spec : MI.code}</span>;
 }
 
 export default function Explorer({ project, version, currentFile, reveal, selectedFn, onOpenFile, onOpenFn, onLocate, onRenamed, onBeforeRename, onBeforeDelete, onDeleted, onRefresh }: ExplorerProps) {
@@ -198,7 +198,7 @@ export default function Explorer({ project, version, currentFile, reveal, select
             aria-expanded={directory ? open : undefined} aria-selected={node.path === (selection?.path ?? currentFile)}
             className={`ex-row ${dim ? "ex-excluded" : ""} ${node.path === (selection?.path ?? currentFile) ? "ex-selected" : ""}`}
             onContextMenu={e => showMenu(e, { path: node.path, directory })}
-            style={{ paddingLeft: 10 + depth * 14 }} title={node.path} onClick={() => { setSelection({ path: node.path, directory }); directory ? setExpanded((old) => toggle(old, node.path)) : onOpenFile(node.path); }}>
+            style={{ paddingLeft: 10 + depth * 14, '--tree-indent': `${depth * 14}px` } as CSSProperties} title={node.path} onClick={() => { setSelection({ path: node.path, directory }); directory ? setExpanded((old) => toggle(old, node.path)) : onOpenFile(node.path); }}>
             {directory ? <><span className={`ex-chevron ${open ? "ex-open" : ""}`} aria-hidden="true">›</span><span className="ex-folder" aria-hidden="true" /></> : <><span className="ex-indent" /><FileIcon name={node.name} /></>}
             <span className="ex-label" style={{ color: library ? "var(--mute)" : undefined }}>{node.name}</span>
             {library && <span className="sc-badge" title="库代码：保留解析与跳转，不进入画布和待说明列表">库</span>}

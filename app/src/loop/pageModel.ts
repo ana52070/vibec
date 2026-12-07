@@ -80,3 +80,25 @@ export function isVibecDataPath(path: string): boolean {
 export function defaultPromptIssues(issues: Pick<LoopIssue, 'id' | 'status' | 'needsTutorial'>[], uats: Pick<UatEntry, 'issueId' | 'report'>[]): number[] {
   return issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled' && (i.status === 'in_progress' || i.status === 'awaiting_sync' || i.needsTutorial || uats.some(u => u.issueId === i.id && u.report?.verdict === 'fail'))).map(i => i.id);
 }
+
+
+/** 按用户需要处理的事项组织收件箱。 */
+export function inboxGroups(state: { issues: LoopIssue[]; prs: SmallPr[] }) {
+  type Item = { kind: 'pr'; prId: string } | { kind: 'issue' | 'final'; issueId: number };
+  const groups: { label: string; items: Item[] }[] = [
+    { label: '待审 PR', items: [] }, { label: '打回与冲突', items: [] },
+    { label: '待验收', items: [] }, { label: '等 AI', items: [] },
+  ];
+  for (const issue of state.issues) {
+    if (issue.status === 'closed' || issue.status === 'cancelled') continue;
+    if (issue.syncConflict) { groups[1].items.push({ kind: 'issue', issueId: issue.id }); continue; }
+    const prs = state.prs.filter(p => p.issueId === issue.id);
+    const pending = prs.filter(p => p.status !== 'merged');
+    if (pending.length) {
+      for (const pr of pending) groups[pr.blocked || pr.status === 'changes_requested' ? 1 : 0].items.push({ kind: 'pr', prId: pr.id });
+    } else if (issue.status === 'awaiting_uat' || (prs.length && !issue.needsSync && !issue.needsTutorial)) {
+      groups[2].items.push({ kind: 'final', issueId: issue.id });
+    } else groups[3].items.push({ kind: 'issue', issueId: issue.id });
+  }
+  return groups;
+}

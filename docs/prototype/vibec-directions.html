@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>vibec 视觉方向 · A / B / C</title>
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:13px/1.5 "Inter","Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;background:#111;overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+.ic{width:16px;height:16px;stroke-width:1.75;flex:none}
+.switch{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:100;display:flex;gap:4px;padding:4px;background:rgba(20,20,20,.86);backdrop-filter:blur(8px);border-radius:999px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+.switch button{color:#bbb;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.switch button.on{background:#fff;color:#111}
+.dir{display:none;height:100vh;width:100vw;overflow:hidden}
+.dir.on{display:grid}
+.mono{font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace}
+
+/* ================= A · Kraken 暗色图谱 ================= */
+#A{grid-template-rows:48px 1fr 28px;background:#16181D;color:#D7DAE0}
+#A .top{display:flex;align-items:center;gap:10px;padding:0 14px;background:#1D2027;border-bottom:1px solid #2A2E37}
+#A .pill{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:8px;background:#252932;border:1px solid #30353F;color:#D7DAE0;white-space:nowrap}
+#A .pill small{color:#7F8695;font-size:11px;display:block;line-height:12px}
+#A .pill b{font-weight:600;font-size:12.5px;line-height:16px;display:block}
+#A .ai{margin-left:auto;background:linear-gradient(135deg,#7C5CFF,#22C3EE);border:0;color:#fff;font-weight:600}
+#A .body{display:grid;grid-template-columns:240px 1fr 300px;min-height:0}
+#A .left{background:#1A1D23;border-right:1px solid #2A2E37;padding:12px 10px;overflow:auto}
+#A .cap{font-size:10.5px;font-weight:700;letter-spacing:.08em;color:#6B7280;text-transform:uppercase;padding:10px 8px 6px;display:flex;justify-content:space-between}
+#A .br{display:flex;align-items:center;gap:10px;height:34px;padding:0 8px;border-radius:7px;color:#C5C9D2;white-space:nowrap}
+#A .br:hover{background:#232731}
+#A .br.on{background:#262B35;color:#fff}
+#A .sw{width:4px;height:18px;border-radius:2px;flex:none}
+#A .br .n{margin-left:auto;font-size:11px;color:#7F8695}
+#A .tag{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;white-space:nowrap}
+#A .stage{position:relative;overflow:hidden;background:radial-gradient(circle at 1px 1px,#262A33 1px,transparent 0) 0 0/22px 22px}
+#A .stage-tools{position:absolute;left:16px;top:14px;display:flex;gap:6px;z-index:2}
+#A .chipbtn{height:28px;padding:0 10px;border-radius:7px;background:#20242C;border:1px solid #30353F;color:#AEB4C0;font-size:12px;display:inline-flex;align-items:center;gap:6px}
+#A .chipbtn.on{color:#fff;border-color:#4A5160;background:#2A2F39}
+#A .right{background:#1A1D23;border-left:1px solid #2A2E37;padding:16px;overflow:auto}
+#A .card{background:#20242C;border:1px solid #2E333D;border-radius:10px;padding:14px;margin-bottom:12px}
+#A .fn{font:600 15px "JetBrains Mono",Consolas,monospace;color:#fff}
+#A .sub{color:#7F8695;font-size:12px}
+#A .aiq{border-left:2px solid #7C5CFF;padding:8px 10px;background:rgba(124,92,255,.08);border-radius:0 8px 8px 0;color:#C9C2F5;font-size:12.5px}
+#A .bar{display:flex;align-items:center;gap:16px;padding:0 12px;background:#1D2027;border-top:1px solid #2A2E37;font-size:11.5px;color:#7F8695}
+#A .bar b{color:#D7DAE0;font-weight:500}
+#A .btn{height:30px;padding:0 12px;border-radius:7px;background:#2A2F39;border:1px solid #3A404C;color:#E5E7EB;font-weight:500;display:inline-flex;align-items:center;gap:6px}
+#A .btn.p{background:#7C5CFF;border-color:#7C5CFF;color:#fff}
+
+/* ================= B · Desktop 明亮克制 ================= */
+#B{grid-template-rows:52px 1fr;background:#fff;color:#1F2328}
+#B .tb{display:grid;grid-template-columns:240px 260px 1fr 240px;border-bottom:1px solid #D1D9E0;background:#24292F;color:#fff}
+#B .tbi{display:flex;align-items:center;gap:10px;padding:0 14px;border-right:1px solid #3D444D;white-space:nowrap;min-width:0}
+#B .tbi:hover{background:#32383F}
+#B .tbi small{display:block;color:#9198A1;font-size:11px;line-height:13px}
+#B .tbi b{display:block;font-weight:600;font-size:13px;line-height:17px;overflow:hidden;text-overflow:ellipsis}
+#B .tbi .chev{margin-left:auto;color:#9198A1}
+#B .tbi.ai{justify-content:flex-start;background:#2D333B}
+#B .body{display:grid;grid-template-columns:300px 1fr;min-height:0}
+#B .left{border-right:1px solid #D1D9E0;display:flex;flex-direction:column;min-height:0;background:#F6F8FA}
+#B .ltabs{display:grid;grid-template-columns:1fr 1fr 1fr;border-bottom:1px solid #D1D9E0;background:#fff}
+#B .ltabs button{height:38px;font-weight:600;color:#59636E;border-bottom:2px solid transparent;font-size:12.5px}
+#B .ltabs button.on{color:#1F2328;border-color:#FD8C73}
+#B .item{display:grid;grid-template-columns:16px 1fr auto;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid #E7ECF0;background:#fff}
+#B .item:hover{background:#F6F8FA}
+#B .item.on{background:#DDF4FF;box-shadow:inset 3px 0 #0969DA}
+#B .item .t{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#B .item .s{font-size:12px;color:#59636E}
+#B .lbl{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:600;border:1px solid}
+#B .main{display:grid;grid-template-rows:auto 1fr;min-height:0}
+#B .mhead{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid #D1D9E0}
+#B .mhead h2{margin:0;font-size:16px;font-weight:600}
+#B .seg{display:inline-flex;border:1px solid #D1D9E0;border-radius:6px;overflow:hidden}
+#B .seg button{height:28px;padding:0 12px;font-size:12px;font-weight:500;color:#59636E;background:#F6F8FA}
+#B .seg button+button{border-left:1px solid #D1D9E0}
+#B .seg button.on{background:#fff;color:#1F2328;font-weight:600}
+#B .gbtn{height:30px;padding:0 12px;border-radius:6px;border:1px solid #D1D9E0;background:#F6F8FA;font-weight:500;display:inline-flex;align-items:center;gap:6px;color:#1F2328}
+#B .gbtn.p{background:#1F883D;border-color:#1A7F37;color:#fff}
+#B .stage{position:relative;overflow:hidden;background:#FFFFFF}
+#B .legend{position:absolute;left:20px;bottom:16px;display:flex;gap:14px;font-size:12px;color:#59636E;background:rgba(255,255,255,.9);padding:8px 12px;border:1px solid #D1D9E0;border-radius:8px}
+#B .legend span{display:inline-flex;align-items:center;gap:6px}
+#B .pop{position:absolute;right:20px;top:20px;width:300px;background:#fff;border:1px solid #D1D9E0;border-radius:12px;box-shadow:0 8px 24px rgba(140,149,159,.2);overflow:hidden}
+#B .pop-h{padding:12px 14px;border-bottom:1px solid #D1D9E0;background:#F6F8FA}
+#B .pop-b{padding:12px 14px;font-size:12.5px;color:#1F2328}
+
+/* ================= C · Schematic 工程图纸 ================= */
+#C{grid-template-rows:44px 1fr;background:#0E1A2B;color:#CFE3F5;font-family:"JetBrains Mono","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace}
+#C .top{display:flex;align-items:center;gap:0;border-bottom:1px solid #22405E;background:#0B1522}
+#C .cell{height:44px;display:flex;align-items:center;gap:8px;padding:0 16px;border-right:1px solid #22405E;font-size:12px;white-space:nowrap}
+#C .cell small{color:#5C7C9C}
+#C .cell.brand{font-weight:700;letter-spacing:.12em;color:#FFC857}
+#C .cell.ai{margin-left:auto;border-left:1px solid #22405E;color:#0B1522;background:#FFC857;font-weight:700}
+#C .body{display:grid;grid-template-columns:260px 1fr 280px;min-height:0}
+#C .left,#C .right{border-right:1px solid #22405E;overflow:auto;background:#0B1522}
+#C .right{border-right:0;border-left:1px solid #22405E}
+#C .hdr{font-size:10.5px;letter-spacing:.14em;color:#5C7C9C;padding:14px 16px 8px;border-bottom:1px dashed #22405E}
+#C table{width:100%;border-collapse:collapse;font-size:11.5px}
+#C td{padding:8px 10px;border-bottom:1px dashed #1B3550;white-space:nowrap}
+#C tr.on td{background:#13263D;color:#fff}
+#C .stage{position:relative;overflow:hidden;background-color:#0E1A2B;background-image:linear-gradient(#173049 1px,transparent 1px),linear-gradient(90deg,#173049 1px,transparent 1px),linear-gradient(#12253A 1px,transparent 1px),linear-gradient(90deg,#12253A 1px,transparent 1px);background-size:100px 100px,100px 100px,20px 20px,20px 20px}
+#C .titleblock{position:absolute;right:16px;bottom:16px;border:1px solid #3A6A96;font-size:10.5px;background:#0B1522}
+#C .titleblock div{padding:4px 10px;border-bottom:1px solid #22405E;display:flex;justify-content:space-between;gap:24px}
+#C .titleblock div:last-child{border:0}
+#C .kv{padding:12px 16px;font-size:11.5px;line-height:22px}
+#C .kv span{color:#5C7C9C;display:inline-block;width:64px}
+#C .note{margin:12px 16px;padding:10px 12px;border:1px dashed #FFC857;color:#FFE3A3;font-size:11.5px;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;line-height:19px}
+#C .cbtn{display:block;margin:10px 16px;padding:9px 12px;border:1px solid #FFC857;color:#FFC857;text-align:center;font-size:12px}
+</style>
+</head>
+<body>
+<div class="switch">
+  <button class="on" onclick="show('A',this)">A · 暗色图谱（GitKraken）</button>
+  <button onclick="show('B',this)">B · 明亮克制（GitHub Desktop）</button>
+  <button onclick="show('C',this)">C · 工程图纸（嵌入式原理图）</button>
+</div>
+
+<!-- =========================================================== A -->
+<div class="dir on" id="A">
+  <div class="top">
+    <div class="pill"><i data-lucide="hexagon" class="ic" style="color:#22C3EE"></i><div><small>工程</small><b>vibec-loop-demo</b></div></div>
+    <div class="pill"><i data-lucide="git-branch" class="ic" style="color:#F472B6"></i><div><small>当前 issue</small><b>#3 串口超时恢复</b></div></div>
+    <div class="pill" style="width:320px;color:#7F8695"><i data-lucide="search" class="ic"></i>搜索函数、文件、issue… <span style="margin-left:auto;font-size:11px">Ctrl K</span></div>
+    <button class="pill ai"><i data-lucide="sparkles" class="ic"></i>交给 AI · 2</button>
+  </div>
+  <div class="body">
+    <div class="left">
+      <div class="cap">视图</div>
+      <div class="br"><i data-lucide="git-graph" class="ic"></i>任务</div>
+      <div class="br on"><i data-lucide="workflow" class="ic"></i>画布</div>
+      <div class="br"><i data-lucide="folder-tree" class="ic"></i>文件</div>
+      <div class="cap" style="margin-top:8px">issue · 颜色贯穿全应用 <span>3</span></div>
+      <div class="br on"><span class="sw" style="background:#F472B6"></span>#3 串口超时恢复<span class="tag" style="background:rgba(244,114,182,.15);color:#F472B6">待审</span></div>
+      <div class="br"><span class="sw" style="background:#22C3EE"></span>#4 串口版本命令<span class="tag" style="background:rgba(250,204,21,.14);color:#FACC15">待验收</span></div>
+      <div class="br"><span class="sw" style="background:#A3E635"></span>#5 低功耗待机<span class="tag" style="background:#262B35;color:#7F8695">等 AI</span></div>
+      <div class="cap" style="margin-top:8px">线程</div>
+      <div class="br"><span class="sw" style="background:#3B4250;height:3px;width:12px"></span><span class="mono" style="font-size:12px">sensor_task</span><span class="n">P2</span></div>
+      <div class="br"><span class="sw" style="background:#3B4250;height:3px;width:12px"></span><span class="mono" style="font-size:12px">uart_task</span><span class="n">P3</span></div>
+      <div class="br"><span class="sw" style="background:#3B4250;height:3px;width:12px"></span><span class="mono" style="font-size:12px">led_task</span><span class="n">P1</span></div>
+      <div class="br"><span class="sw" style="background:#FB923C;height:3px;width:12px"></span><span class="mono" style="font-size:12px">USART1_IRQ</span><span class="n">ISR</span></div>
+    </div>
+    <div class="stage">
+      <div class="stage-tools"><button class="chipbtn on"><i data-lucide="activity" class="ic"></i>线程时间轴</button><button class="chipbtn"><i data-lucide="share-2" class="ic"></i>调用</button><button class="chipbtn"><i data-lucide="database" class="ic"></i>数据</button><button class="chipbtn"><i data-lucide="git-pull-request" class="ic"></i>只看 #3 的改动</button></div>
+      <!-- 画布：每个线程是一条横向“分支轨道”，函数是轨道上的提交式节点 -->
+      <svg width="100%" height="100%" viewBox="0 0 900 620" preserveAspectRatio="xMidYMid meet">
+        <defs><filter id="glow"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+        <g font-family="JetBrains Mono,Consolas,monospace" font-size="12">
+          <!-- 轨道 -->
+          <g fill="#7F8695" font-size="11"><text x="40" y="126">sensor_task</text><text x="40" y="226">uart_task</text><text x="40" y="326">led_task</text><text x="40" y="426">key_task</text><text x="40" y="526" fill="#FB923C">USART1_IRQ</text></g>
+          <g stroke-width="3" stroke-linecap="round"><line x1="140" y1="122" x2="860" y2="122" stroke="#3B4250"/><line x1="140" y1="222" x2="860" y2="222" stroke="#3B4250"/><line x1="140" y1="322" x2="860" y2="322" stroke="#3B4250"/><line x1="140" y1="422" x2="860" y2="422" stroke="#3B4250"/><line x1="140" y1="522" x2="860" y2="522" stroke="#FB923C" stroke-dasharray="2 8"/></g>
+          <!-- 数据总线：共享变量 -->
+          <g><rect x="470" y="158" width="92" height="26" rx="13" fill="#20242C" stroke="#4A5160"/><text x="482" y="175" fill="#AEB4C0">g_alarm</text>
+             <path d="M300 122 C 360 122, 400 171, 470 171" stroke="#7F8695" stroke-width="1.5" fill="none"/><path d="M562 171 C 640 171, 640 322, 700 322" stroke="#7F8695" stroke-width="1.5" fill="none" stroke-dasharray="4 4"/>
+             <rect x="300" y="462" width="96" height="26" rx="13" fill="#20242C" stroke="#4A5160"/><text x="312" y="479" fill="#AEB4C0">rxQueue</text>
+             <path d="M520 522 C 450 522, 430 475, 396 475" stroke="#7F8695" stroke-width="1.5" fill="none"/><path d="M300 475 C 230 475, 230 222, 300 222" stroke="#F472B6" stroke-width="2" fill="none" stroke-dasharray="4 4"/></g>
+          <!-- 节点 -->
+          <g>
+            <circle cx="300" cy="122" r="9" fill="#16181D" stroke="#22C3EE" stroke-width="3"/><text x="286" y="100" fill="#D7DAE0">sensor_task</text>
+            <circle cx="620" cy="122" r="6" fill="#3B4250"/><text x="560" y="100" fill="#7F8695">ADC1_ReadTempX10</text>
+            <circle cx="300" cy="222" r="11" fill="#F472B6" filter="url(#glow)"/><text x="320" y="214" fill="#fff" font-weight="700">uart_task</text><text x="320" y="240" fill="#F472B6" font-size="10.5">● PR 3-1 正在改</text>
+            <circle cx="560" cy="222" r="7" fill="#16181D" stroke="#F472B6" stroke-width="3"/><text x="580" y="226" fill="#D7DAE0">handle_line</text>
+            <path d="M311 222 L 553 222" stroke="#F472B6" stroke-width="3"/>
+            <circle cx="700" cy="322" r="7" fill="#3B4250"/><text x="716" y="326" fill="#AEB4C0">led_task</text>
+            <circle cx="420" cy="422" r="7" fill="#3B4250"/><text x="436" y="426" fill="#AEB4C0">key_task</text>
+            <circle cx="520" cy="522" r="7" fill="#16181D" stroke="#FB923C" stroke-width="3"/><text x="536" y="526" fill="#FB923C">USART1_IRQHandler</text>
+            <g transform="translate(700,535)"><rect width="18" height="18" rx="5" fill="rgba(248,113,113,.18)"/><text x="5" y="13" fill="#F87171" font-size="11" font-weight="700">!</text></g>
+          </g>
+        </g>
+      </svg>
+    </div>
+    <div class="right">
+      <div class="card">
+        <div class="sub" style="display:flex;align-items:center;gap:6px"><span class="sw" style="background:#F472B6;width:10px;height:10px;border-radius:50%"></span>uart_task 线程 · User/main.c:88</div>
+        <div class="fn" style="margin:6px 0 10px">uart_task</div>
+        <div class="aiq">从队列取字节拼成一行，识别 T? / V? 并回复。<div style="font-size:11px;color:#FACC15;margin-top:6px">● 说明已过期</div></div>
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="btn"><i data-lucide="sparkles" class="ic"></i>交给 AI 更新</button><button class="btn"><i data-lucide="code" class="ic"></i>源码</button></div>
+      </div>
+      <div class="card">
+        <div class="sub" style="margin-bottom:8px">正在改动它</div>
+        <div style="display:flex;align-items:center;gap:8px"><i data-lucide="git-pull-request" class="ic" style="color:#F472B6"></i><b style="font-weight:600">PR 3-1</b><span class="sub">超时复位接收状态</span></div>
+        <button class="btn p" style="margin-top:12px;width:100%;justify-content:center">去审阅</button>
+      </div>
+      <div class="card"><div class="sub" style="margin-bottom:6px">关系 · 事实</div><div class="mono" style="font-size:12px;line-height:22px;color:#AEB4C0">调用 → handle_line<br>读 ← rxQueue<br>由 main() 创建 · 优先级 3</div></div>
+    </div>
+  </div>
+  <div class="bar"><span><i data-lucide="git-branch" class="ic" style="width:12px;height:12px;vertical-align:-2px"></i> <b>main</b> · 2 处未提交</span><span>检查 <b style="color:#F87171">1</b></span><span>说明 <b>12/16</b></span><span style="margin-left:auto">线程时间轴：横轴 = 调用顺序，竖向 = 线程；颜色 = issue</span></div>
+</div>
+
+<!-- =========================================================== B -->
+<div class="dir" id="B">
+  <div class="tb">
+    <div class="tbi"><i data-lucide="book-marked" class="ic"></i><div style="min-width:0"><small>当前工程</small><b>vibec-loop-demo</b></div><i data-lucide="chevron-down" class="ic chev"></i></div>
+    <div class="tbi"><i data-lucide="git-branch" class="ic"></i><div style="min-width:0"><small>当前 issue · 分支</small><b>#3 串口超时恢复</b></div><i data-lucide="chevron-down" class="ic chev"></i></div>
+    <div class="tbi" style="color:#9198A1"><i data-lucide="search" class="ic"></i>搜索函数、文件、issue… <span style="margin-left:auto;font-size:11px">Ctrl K</span></div>
+    <div class="tbi ai"><i data-lucide="sparkles" class="ic" style="color:#FD8C73"></i><div><small>2 项待交</small><b>交给 AI</b></div><span style="margin-left:auto;background:#FD8C73;color:#24292F;font-weight:700;border-radius:999px;font-size:11px;padding:0 7px">2</span></div>
+  </div>
+  <div class="body">
+    <div class="left">
+      <div class="ltabs"><button>任务</button><button class="on">画布</button><button>文件</button></div>
+      <div style="padding:10px 14px;font-size:12px;color:#59636E;font-weight:600;border-bottom:1px solid #E7ECF0;background:#F6F8FA">线路（线程）</div>
+      <div class="item on"><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="#0969DA"/></svg><div><div class="t mono">uart_task</div><div class="s">3 站 · 优先级 3</div></div><span class="lbl" style="color:#BF3989;border-color:#F4C7E0;background:#FFEFF7">#3</span></div>
+      <div class="item"><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="#1A7F37"/></svg><div><div class="t mono">sensor_task</div><div class="s">2 站 · 500 ms</div></div><span></span></div>
+      <div class="item"><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="#9A6700"/></svg><div><div class="t mono">led_task</div><div class="s">2 站</div></div><span></span></div>
+      <div class="item"><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="#8250DF"/></svg><div><div class="t mono">key_task</div><div class="s">2 站</div></div><span></span></div>
+      <div class="item"><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="#CF222E" stroke-width="2" stroke-dasharray="3 2"/></svg><div><div class="t mono">USART1_IRQHandler</div><div class="s">中断 · 1 站</div></div><span class="lbl" style="color:#CF222E;border-color:#FFCECB;background:#FFEBE9">1 问题</span></div>
+      <div style="padding:10px 14px;font-size:12px;color:#59636E;font-weight:600;border-bottom:1px solid #E7ECF0;background:#F6F8FA">换乘站（共享变量）</div>
+      <div class="item"><svg width="16" height="16"><rect x="2" y="4" width="12" height="8" rx="4" fill="#fff" stroke="#1F2328" stroke-width="1.5"/></svg><div><div class="t mono">g_alarm</div><div class="s">sensor 写 · led、uart 读</div></div><span></span></div>
+      <div class="item"><svg width="16" height="16"><rect x="2" y="4" width="12" height="8" rx="4" fill="#fff" stroke="#1F2328" stroke-width="1.5"/></svg><div><div class="t mono">rxQueue</div><div class="s">中断写 · uart 读</div></div><span></span></div>
+    </div>
+    <div class="main">
+      <div class="mhead"><h2>线程地铁图</h2><span style="color:#59636E;font-size:12px">一条线 = 一个线程 · 站 = 函数 · 换乘站 = 共享变量</span><span style="flex:1"></span><div class="seg"><button class="on">地铁图</button><button>调用树</button><button>逻辑积木</button></div><button class="gbtn"><i data-lucide="git-pull-request" class="ic" style="color:#BF3989"></i>只看 #3</button></div>
+      <div class="stage">
+        <svg width="100%" height="100%" viewBox="0 0 980 600" preserveAspectRatio="xMidYMid meet" font-family="Inter,Segoe UI,Microsoft YaHei UI,sans-serif">
+          <!-- 线路 -->
+          <g fill="none" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M80 140 H 360 L 420 200 H 560" stroke="#1A7F37"/>
+            <path d="M80 300 H 300 L 360 240 H 560 L 620 300 H 880" stroke="#0969DA"/>
+            <path d="M560 200 L 620 140 H 880" stroke="#9A6700"/>
+            <path d="M80 460 H 520 L 580 400 H 880" stroke="#8250DF"/>
+            <path d="M80 540 H 300 L 360 480 L 360 300" stroke="#CF222E" stroke-dasharray="2 12"/>
+          </g>
+          <!-- #3 正在改动：粉色描边光晕 -->
+          <path d="M360 240 H 560 L 620 300 H 700" fill="none" stroke="#BF3989" stroke-width="15" stroke-opacity=".18" stroke-linecap="round"/>
+          <!-- 站点 -->
+          <g font-size="12.5">
+            <g><circle cx="200" cy="140" r="7" fill="#fff" stroke="#1A7F37" stroke-width="3"/><text x="180" y="122" fill="#1F2328" font-family="JetBrains Mono,Consolas">sensor_task</text><text x="180" y="166" fill="#59636E" font-size="11.5">采温 · 滑动平均</text></g>
+            <g><circle cx="300" cy="140" r="7" fill="#fff" stroke="#1A7F37" stroke-width="3"/><text x="282" y="166" fill="#9198A1" font-size="11.5" font-style="italic">ADC1_Read… 缺说明</text></g>
+            <!-- 换乘站 g_alarm -->
+            <g><rect x="540" y="186" width="40" height="28" rx="14" fill="#fff" stroke="#1F2328" stroke-width="2.5"/><text x="598" y="205" fill="#1F2328" font-weight="600" font-family="JetBrains Mono,Consolas">g_alarm</text></g>
+            <!-- 换乘站 rxQueue -->
+            <g><rect x="340" y="226" width="40" height="28" rx="14" fill="#fff" stroke="#1F2328" stroke-width="2.5"/><text x="282" y="274" fill="#1F2328" font-weight="600" font-family="JetBrains Mono,Consolas">rxQueue</text></g>
+            <g><circle cx="460" cy="240" r="10" fill="#BF3989" stroke="#fff" stroke-width="3"/><text x="440" y="222" fill="#1F2328" font-weight="700" font-family="JetBrains Mono,Consolas">uart_task</text><text x="476" y="262" fill="#BF3989" font-size="11.5" font-weight="600">PR 3-1 · 待审</text></g>
+            <g><circle cx="700" cy="300" r="7" fill="#fff" stroke="#0969DA" stroke-width="3"/><text x="682" y="326" fill="#1F2328" font-family="JetBrains Mono,Consolas">handle_line</text></g>
+            <g><circle cx="760" cy="140" r="7" fill="#fff" stroke="#9A6700" stroke-width="3"/><text x="740" y="122" fill="#1F2328" font-family="JetBrains Mono,Consolas">led_task</text><text x="740" y="166" fill="#59636E" font-size="11.5">报警时快闪</text></g>
+            <g><circle cx="300" cy="460" r="7" fill="#fff" stroke="#8250DF" stroke-width="3"/><text x="280" y="488" fill="#1F2328" font-family="JetBrains Mono,Consolas">key_task</text></g>
+            <g><circle cx="200" cy="540" r="7" fill="#fff" stroke="#CF222E" stroke-width="3"/><text x="160" y="568" fill="#CF222E" font-family="JetBrains Mono,Consolas">USART1_IRQHandler</text></g>
+            <g font-size="11" fill="#59636E" font-weight="600"><text x="30" y="144">sensor</text><text x="30" y="304">uart</text><text x="30" y="464">key</text><text x="30" y="544">IRQ</text><text x="890" y="144">led</text></g>
+          </g>
+        </svg>
+        <div class="pop">
+          <div class="pop-h"><div style="font:600 14px JetBrains Mono,Consolas">uart_task</div><div style="font-size:12px;color:#59636E">uart 线 · User/main.c:88</div></div>
+          <div class="pop-b">
+            <div style="padding:8px 10px;background:#F6F8FA;border:1px solid #D1D9E0;border-radius:6px;color:#1F2328">从队列取字节拼成一行，识别 T? / V? 并回复。<div style="color:#9A6700;font-size:11.5px;margin-top:4px">● 说明已过期</div></div>
+            <div style="display:flex;align-items:center;gap:8px;margin:12px 0"><span class="lbl" style="color:#BF3989;border-color:#F4C7E0;background:#FFEFF7">#3</span><b>PR 3-1</b><span style="color:#59636E">待审</span></div>
+            <div style="display:flex;gap:8px"><button class="gbtn p">去审阅 PR</button><button class="gbtn"><i data-lucide="sparkles" class="ic"></i>交给 AI</button></div>
+          </div>
+        </div>
+        <div class="legend"><span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="#0969DA" stroke-width="5" stroke-linecap="round"/></svg>线程</span><span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#fff" stroke="#0969DA" stroke-width="2.5"/></svg>函数</span><span><svg width="22" height="14"><rect x="1" y="1" width="20" height="12" rx="6" fill="#fff" stroke="#1F2328" stroke-width="2"/></svg>共享变量</span><span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="#CF222E" stroke-width="4" stroke-dasharray="2 5" stroke-linecap="round"/></svg>中断</span><span><svg width="22" height="12"><line x1="0" y1="6" x2="22" y2="6" stroke="#BF3989" stroke-width="10" stroke-opacity=".2" stroke-linecap="round"/></svg>#3 正在改</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- =========================================================== C -->
+<div class="dir" id="C">
+  <div class="top">
+    <div class="cell brand">VIBEC</div>
+    <div class="cell"><small>PRJ</small> vibec-loop-demo</div>
+    <div class="cell"><small>REV</small> main@88db7af <span style="color:#FFC857">· 2 未提交</span></div>
+    <div class="cell"><small>VIEW</small> <span style="color:#fff">原理图</span> / 任务 / 文件</div>
+    <div class="cell" style="color:#5C7C9C">⌕ 搜索 … CTRL+K</div>
+    <div class="cell ai">交给 AI [2]</div>
+  </div>
+  <div class="body">
+    <div class="left">
+      <div class="hdr">ISSUE 清单</div>
+      <table>
+        <tr class="on"><td style="color:#FF6FB5">#3</td><td>串口超时恢复</td><td style="color:#FF6FB5">待审</td></tr>
+        <tr><td style="color:#4FD1C5">#4</td><td>串口版本命令</td><td style="color:#FFC857">待验收</td></tr>
+        <tr><td style="color:#9AE66E">#5</td><td>低功耗待机</td><td style="color:#5C7C9C">等AI</td></tr>
+      </table>
+      <div class="hdr" style="margin-top:12px">元件（线程）</div>
+      <table>
+        <tr><td>U1</td><td>sensor_task</td><td style="color:#5C7C9C">P2</td></tr>
+        <tr class="on"><td>U2</td><td>uart_task</td><td style="color:#5C7C9C">P3</td></tr>
+        <tr><td>U3</td><td>led_task</td><td style="color:#5C7C9C">P1</td></tr>
+        <tr><td>U4</td><td>key_task</td><td style="color:#5C7C9C">P2</td></tr>
+        <tr><td style="color:#FF8A5B">IRQ</td><td>USART1</td><td style="color:#FF8A5B">ISR</td></tr>
+      </table>
+      <div class="hdr" style="margin-top:12px">网络（共享变量）</div>
+      <table><tr><td>N1</td><td>g_alarm</td><td style="color:#5C7C9C">1W 2R</td></tr><tr><td>N2</td><td>rxQueue</td><td style="color:#5C7C9C">1W 1R</td></tr></table>
+    </div>
+    <div class="stage">
+      <svg width="100%" height="100%" viewBox="0 0 900 640" preserveAspectRatio="xMidYMid meet" font-family="JetBrains Mono,Consolas,monospace">
+        <!-- 元件：线程 = 芯片，引脚 = 函数 -->
+        <g font-size="11.5">
+          <!-- U1 sensor -->
+          <g transform="translate(90,80)"><rect width="190" height="130" fill="#0B1522" stroke="#7FB3E0" stroke-width="1.5"/><text x="10" y="-8" fill="#7FB3E0" font-size="11">U1 · sensor_task</text>
+            <text x="14" y="34" fill="#CFE3F5">sensor_task</text><text x="14" y="54" fill="#5C7C9C">采温 · 8 点平均</text><text x="14" y="88" fill="#CFE3F5">ADC1_ReadTempX10</text><text x="14" y="108" fill="#FFC857">⚠ 缺说明</text>
+            <line x1="190" y1="30" x2="230" y2="30" stroke="#7FB3E0" stroke-width="1.5"/><circle cx="190" cy="30" r="3" fill="#7FB3E0"/></g>
+          <!-- U2 uart （#3 正在改） -->
+          <g transform="translate(470,250)"><rect x="-6" y="-6" width="222" height="162" fill="none" stroke="#FF6FB5" stroke-width="1" stroke-dasharray="6 4"/><text x="0" y="-14" fill="#FF6FB5" font-size="11">#3 · PR 3-1 正在改 ▸</text>
+            <rect width="210" height="150" fill="#0B1522" stroke="#FF6FB5" stroke-width="2"/><text x="10" y="-28" fill="#7FB3E0" font-size="11"></text>
+            <text x="14" y="34" fill="#fff" font-weight="700">uart_task</text><text x="14" y="54" fill="#5C7C9C">拼行 · 回复 T? V?</text><text x="14" y="94" fill="#CFE3F5">handle_line</text><text x="14" y="114" fill="#5C7C9C">解析一行命令</text>
+            <line x1="-40" y1="30" x2="0" y2="30" stroke="#7FB3E0" stroke-width="1.5"/><circle cx="0" cy="30" r="3" fill="#7FB3E0"/></g>
+          <text x="610" y="236" fill="#7FB3E0" font-size="11">U2 · uart_task</text>
+          <!-- U3 led -->
+          <g transform="translate(620,60)"><rect width="170" height="100" fill="#0B1522" stroke="#7FB3E0" stroke-width="1.5"/><text x="10" y="-8" fill="#7FB3E0" font-size="11">U3 · led_task</text><text x="14" y="34" fill="#CFE3F5">led_task</text><text x="14" y="54" fill="#5C7C9C">报警快闪</text><line x1="-40" y1="50" x2="0" y2="50" stroke="#7FB3E0" stroke-width="1.5"/><circle cx="0" cy="50" r="3" fill="#7FB3E0"/></g>
+          <!-- IRQ -->
+          <g transform="translate(90,440)"><path d="M0 0 L 150 0 L 180 40 L 150 80 L 0 80 Z" fill="#0B1522" stroke="#FF8A5B" stroke-width="1.5"/><text x="14" y="34" fill="#FF8A5B">USART1_IRQ</text><text x="14" y="54" fill="#5C7C9C">字节入队</text><rect x="120" y="-14" width="56" height="18" fill="#3A1414" stroke="#FF5C5C"/><text x="126" y="-1" fill="#FF8A8A" font-size="10.5">ERC ×1</text></g>
+          <!-- 网络线（共享变量） -->
+          <g stroke-width="1.5" fill="none">
+            <path d="M320 110 H 400 V 110 H 580 V 110 H 580" stroke="#7FB3E0"/><path d="M400 110 V 280 H 430" stroke="#7FB3E0"/>
+            <path d="M580 110 V 110" stroke="#7FB3E0"/>
+            <path d="M270 480 H 380 V 280" stroke="#4FD1C5" stroke-dasharray="6 4"/>
+          </g>
+          <g font-size="11"><circle cx="400" cy="110" r="4" fill="#7FB3E0"/><rect x="420" y="98" width="70" height="20" fill="#0E1A2B" stroke="#7FB3E0"/><text x="428" y="112" fill="#CFE3F5">g_alarm</text>
+            <rect x="330" y="372" width="70" height="20" fill="#0E1A2B" stroke="#4FD1C5"/><text x="338" y="386" fill="#4FD1C5">rxQueue</text></g>
+        </g>
+      </svg>
+      <div class="titleblock"><div><span style="color:#5C7C9C">TITLE</span><span>线程原理图</span></div><div><span style="color:#5C7C9C">DWG</span><span>vibec-loop-demo / main</span></div><div><span style="color:#5C7C9C">ISSUE</span><span style="color:#FF6FB5">#3 高亮</span></div></div>
+    </div>
+    <div class="right">
+      <div class="hdr">选中 · U2 / uart_task</div>
+      <div class="kv"><span>FILE</span>User/main.c:88<br><span>PRIO</span>3<br><span>READ</span>rxQueue<br><span>CALL</span>handle_line</div>
+      <div class="note">从队列取字节拼成一行，识别 T? / V? 并回复。<br><span style="color:#FFC857">● AI 说明已过期</span></div>
+      <div class="hdr">修订 · PR</div>
+      <div class="kv"><span style="color:#FF6FB5">PR 3-1</span>超时复位接收<br><span>STATE</span><span style="color:#FF6FB5;width:auto">待审</span></div>
+      <a class="cbtn">▸ 去审阅 PR 3-1</a>
+      <a class="cbtn" style="border-style:dashed">+ 交给 AI 更新说明</a>
+    </div>
+  </div>
+</div>
+
+<script>
+lucide.createIcons({attrs:{class:'ic'}});
+const h=location.hash.slice(1); if(h) setTimeout(()=>show(h,[...document.querySelectorAll('.switch button')]['ABC'.indexOf(h)]),0);
+function show(id,b){document.querySelectorAll('.dir').forEach(d=>d.classList.toggle('on',d.id===id));document.querySelectorAll('.switch button').forEach(x=>x.classList.toggle('on',x===b));}
+</script>
+</body>
+</html>

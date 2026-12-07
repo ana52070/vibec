@@ -1,3 +1,4 @@
+import { useComposer } from "./composer/ComposerContext";
 import { MI } from "./menuIcons";
 import { forwardRef, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState } from "react";
 import { Compartment, EditorState, RangeSet, StateEffect, StateField, Prec, type Range } from "@codemirror/state";
@@ -148,6 +149,7 @@ export function editorMenuItems(v: EditorView, onError: (message: string) => voi
 }
 
 const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref) {
+  const composer = useComposer();
   const settings = useSettings(), theme = useResolvedTheme();
   const settingsRef = useRef(settings); settingsRef.current = settings;
   const appearance = useRef(new Compartment());
@@ -471,7 +473,9 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       const fence = '`'.repeat(Math.max(3, ...Array.from(code.matchAll(/`+/g), m => m[0].length + 1)));
       const addNote = props.onAddToNotes && !selection.empty ? () => props.onAddToNotes?.(`${props.rel}:${line}\n\n${fence}\n${code}\n${fence}`) : undefined;
       const issueBody = selectionIssueBody(props.rel, line, endLine, code);
-      setEncodingMenu({ x: e.clientX, y: e.clientY, items: editorMenuItems(v, setError, addNote, () => newIssue(issueBody)) });
+      setEncodingMenu({ x: e.clientX, y: e.clientY, items: [
+        {label: "把选中代码加入提示词", icon: MI.copy, disabled: selection.empty, onClick: () => composer.add({kind: 'snippet', id: `${props.rel}:${line}:${endLine}:${code}`, label: `${props.rel}:${line}-${endLine}`, payload: {file: props.rel, line, endLine, code, name: currentFn(v)?.name}})},
+        "-", ...editorMenuItems(v, setError, addNote, () => newIssue(issueBody))] });
     }} />
     {encodingMenu && <ContextMenu {...encodingMenu} onClose={() => setEncodingMenu(null)} />}
     {candidates && <div className="ed-candidates" role="menu" style={{ left: candidates.x, top: candidates.y }} onPointerDown={e => e.stopPropagation()}>{candidates.list.map(f => <button key={f.id} role="menuitem" onClick={() => { props.onOpenFile(f.file, f.line); setCandidates(null); }}>{f.qual}<small>{f.file}:{f.line}</small></button>)}</div>}

@@ -1,3 +1,4 @@
+import StatusBadge, { prBadge } from '../ui/StatusBadge';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { AiBadge } from '../SourceBadge';
 
@@ -21,9 +22,7 @@ export function AiBlock({
 }
 
 export function PrStatus({ status, blocked = false }: { status: string; blocked?: boolean }) {
-  const tone = status === 'merged' ? 'is-green' : blocked || status === 'changes_requested' ? 'is-red' : 'is-accent';
-  const label = status === 'merged' ? '已合并' : blocked ? '被阻塞' : status === 'changes_requested' ? '已打回' : '待审';
-  return <span className={`lp-status ${tone}`}>{label}</span>;
+  return <StatusBadge status={prBadge({status: status as 'open' | 'merged' | 'changes_requested', blocked})} />;
 }
 
 export function Empty({ children, hint }: { children: ReactNode; hint?: ReactNode }) {

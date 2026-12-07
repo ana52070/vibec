@@ -1,5 +1,6 @@
 import { shortName, type Answer, type Finding, type Fn, type GEdge, type ProjectView } from "./api";
 import { FindingsSection } from "./Findings";
+import StatusBadge from "./ui/StatusBadge";
 import QuestionBox from "./QuestionBox";
 import CodePane from "./CodePane";
 import type { Index } from "./graph";
@@ -56,7 +57,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
 
 export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, findings, onFix }: Props) {
   const a = fn.annotation;
-  const [label, cls] = STATUS[fn.status];
+  const [label] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
   const inc = ix.inc.get(fn.id) ?? [];
   const out = ix.out.get(fn.id) ?? [];
@@ -67,11 +68,11 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
   return (
     <div className="inspector">
       <div className="ins-top">
-        <button className="ins-close" onClick={onClose} title="关闭">×</button>
+        <button className="ins-close" onClick={onClose} title="关闭" aria-label="关闭检查器">×</button>
         <div className="ins-class">{fn.class ?? fn.module}</div>
         <div className="ins-name">{shortName(fn)}</div>
         <div className="ins-meta">
-          <span className={`badge ${cls}`}>{label}</span>
+          <StatusBadge tone={fn.status === "fresh" ? "green" : fn.status === "stale" ? "amber" : "muted"}>{label}</StatusBadge>
           <span className="mono dim">
             {fn.file}:{fn.line}-{fn.endLine}
           </span>

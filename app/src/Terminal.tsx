@@ -57,9 +57,18 @@ function Session({ active, onReady, onError }: { active: boolean; onReady: (valu
     };
   }, []);
   useEffect(() => {
-    if (term.current) term.current.options.theme = theme === 'dark'
-      ? { background: '#242529', foreground: '#e3e3e7', cursor: '#e3e3e7', selectionBackground: '#545866' }
-      : { background: '#ffffff', foreground: '#242424', cursor: '#242424', selectionBackground: '#c8dbf3' };
+    if (!term.current) return;
+    const style = getComputedStyle(document.documentElement);
+    const token = (name: string) => style.getPropertyValue(`--${name}`).trim();
+    term.current.options.theme = {
+      background: token(theme === 'dark' ? 'side' : 'surface'), foreground: token('ink'),
+      cursor: token('accent'), cursorAccent: token('surface'), selectionBackground: token('accent-soft'),
+      black: token('ink-2'), red: token('red'), green: token('green'), yellow: token('amber'),
+      blue: token('ai'), magenta: token('purple'), cyan: token('ai'), white: token('mute'),
+      brightBlack: token('faint'), brightRed: token('red'), brightGreen: token('green'),
+      brightYellow: token('amber'), brightBlue: token('ai'), brightMagenta: token('purple'),
+      brightCyan: token('ai'), brightWhite: token('ink'),
+    };
   }, [theme]);
   useEffect(() => {
     if (!active) return;
