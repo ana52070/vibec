@@ -48,10 +48,9 @@ export function useProjectNotes(root: string | undefined) {
   return { text, status, ready, change, append, retry: () => loaded.current ? save(current.current) : setRetry(n => n + 1) };
 }
 export type ProjectNotes = ReturnType<typeof useProjectNotes>;
-export default function NotesPanel({ notes, attach, onAttach }: { notes: ProjectNotes; attach: boolean; onAttach: (value: boolean) => void }) {
+export default function NotesPanel({ notes }: { notes: ProjectNotes }) {
   return <div className="pn-panel">
     <header><strong>笔记</strong><span role="status">{notes.status}</span></header>
-    <label><input type="checkbox" checked={attach} onChange={e => onAttach(e.target.checked)} />附加到提示词</label>
     <textarea aria-label="工程笔记" disabled={!notes.ready} value={notes.text} onChange={e => notes.change(e.target.value)} placeholder="记录测试步骤、问题和待办事项，支持 Markdown 与 - [ ] 待办。" spellCheck={false} />
     {notes.status.includes('失败') && <button onClick={notes.retry}>重试</button>}
     <small>.vibec/notes.md · 输入后自动保存</small>

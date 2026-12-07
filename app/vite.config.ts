@@ -35,9 +35,9 @@ function vibecWeb(): Plugin {
           if (req.method === 'GET') {
             const q = (k: string) => url.searchParams.get(k) ?? '';
             if (op === 'state') return void run(['state', '--json']);
-            if (op === 'changes') return void run(['changes', '--', q('prId')]);
-            if (op === 'file') return void run(['file', '--', q('prId'), q('rel')]);
-            if (op === 'image') return void run(['image', '--', q('issueId'), q('name')]);
+            if (op === 'changes') return void run(['changes', '--json', '--', q('prId')]);
+            if (op === 'file') return void run(['file', '--json', '--', q('prId'), q('rel')]);
+            if (op === 'image') return void run(['image', '--json', '--', q('issueId'), q('name')]);
           }
           if (req.method !== 'POST' || !['act', 'prompt', 'save-image'].includes(op)) { res.statusCode = 405; return res.end('无效方法或循环接口'); }
           if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) { res.statusCode = 403; return res.end('禁止跨站循环操作'); }
@@ -50,7 +50,7 @@ function vibecWeb(): Plugin {
               const v = JSON.parse(body);
               if (op === 'act') run(['act', '--json'], body);
               else if (op === 'prompt') run(['prompt', '--json', ...(v.issues?.length ? ['--issues', v.issues.join(',')] : []), ...(v.comments?.length ? ['--comments', v.comments.join(',')] : []), `--extra=${v.extra ?? ''}`]);
-              else run(['save-image', String(v.issueId)], JSON.stringify({ name: v.name, dataBase64: v.dataBase64 }));
+              else run(['save-image', '--json', String(v.issueId)], JSON.stringify({ name: v.name, dataBase64: v.dataBase64 }));
             } catch (e) { res.statusCode = 400; res.end(String(e)); }
           });
           return;
@@ -303,16 +303,6 @@ function vibecWeb(): Plugin {
               fs.renameSync(tmp, f);
               res.end("ok");
             } catch (e) { res.statusCode = 400; res.end(String(e)); }
-          });
-        } else if (url.pathname === "/__vibec/reviewed") {
-          let body = "";
-          req.on("data", (c) => (body += c));
-          req.on("end", () => {
-            const f = path.join(root, ".vibec", "layout.json");
-            const l = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : { views: {} };
-            l.reviewed = JSON.parse(body).reviewed;
-            fs.writeFileSync(f, JSON.stringify(l, null, 2));
-            res.end("ok");
           });
         } else if (url.pathname === "/__vibec/notes") {
           let body = "";

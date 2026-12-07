@@ -463,15 +463,6 @@ async fn git_changes(window: WebviewWindow, st: State<'_, AppState>, target: Str
 }
 
 #[tauri::command]
-async fn save_reviewed(window: WebviewWindow, st: State<'_, AppState>, reviewed: BTreeMap<String, String>) -> R<()> {
-    let root = root_of(&st, &window)?;
-    let _write = LAYOUT_WRITE.lock().map_err(err)?;
-    let mut l = store::load_layout(&root).unwrap_or_default();
-    l.reviewed = reviewed;
-    store::save_layout(&root, &l).map_err(err)
-}
-
-#[tauri::command]
 async fn save_answers(window: WebviewWindow, st: State<'_, AppState>, answers: BTreeMap<String, store::Answer>) -> R<()> {
     let root = root_of(&st, &window)?;
     let mut l = store::load_layout(&root).map_err(err)?;
@@ -629,7 +620,6 @@ pub fn run() {
             git_unstage,
             git_commit,
             git_changes,
-            save_reviewed,
             save_answers,
             tools_status,
             install_cli

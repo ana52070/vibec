@@ -1,7 +1,8 @@
+import { loopCounts } from "./issueEntry";
 import { MI } from "./menuIcons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, reviewToken, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type Finding, type GitInfo, type GitStatus, type ProjectView, type Sticky } from "./api";
+import { api, inTauri, launcher, shortName, type Answer, type ChangedFn, type Changes, type Finding, type GitInfo, type GitStatus, type LoopState, type ProjectView, type Sticky } from "./api";
 import { createAnswerSaver } from "./answerSaver";
 import BlockView from "./BlockView";
 import CodePane from "./CodePane";
@@ -32,7 +33,7 @@ import { isExcluded } from './settingsModel';
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
-/** 右侧图标栏：检查 / 变更单 / 审阅 / 负责 / 笔记 / 详情 / 提交 / 未提交改动 */
+/** 右侧图标栏：检查 / 笔记 / 详情 / 提交 / 未提交改动 */
 type Rail = "checks" | "notes" | "info" | "commits" | "worktree";
 
 export default function App() {
@@ -40,9 +41,29 @@ export default function App() {
   const resize = useSidebarResize();
   const [project, setProject] = useState<ProjectView | null>(null);
   const projectNotes = useProjectNotes(project?.root);
-  const [attachNotes, setAttachNotes] = useState(() => localStorage.getItem('vibec.notes.attach') === 'true');
+  const [loopState, setLoopState] = useState<LoopState | null>(null);
+  const [loopError, setLoopError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!project) return;
+    let disposed = false, loading = false;
+    const refresh = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
+      try {
+        const state = await api.loopState();
+        if (!disposed) { setLoopState(state); setLoopError(null); }
+      } catch (e) { if (!disposed) { setLoopState(null); setLoopError(String(e)); } }
+      finally { loading = false; }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 4000);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('visibilitychange', refresh);
+    return () => { disposed = true; clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('visibilitychange', refresh); };
+  }, [project?.root]);
+  const loopSummary = loopCounts(loopState);
+
   const [terminalOpen, setTerminalOpen] = useState(() => localStorage.getItem('vibec.terminal.open') === 'true');
-  useEffect(() => { localStorage.setItem('vibec.notes.attach', String(attachNotes)); }, [attachNotes]);
   useEffect(() => { localStorage.setItem('vibec.terminal.open', String(terminalOpen)); }, [terminalOpen]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -158,7 +179,6 @@ export default function App() {
   cacheRef.current = cache;
   const [locked, setLocked] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
-  const [reviewed, setReviewed] = useState<Record<string, string>>({});
   const pickedTarget = useRef<string | null>(null);
   const [picked, setPicked] = useState<ChangedFn | null>(null);
   const loading = useRef(new Set<string>());
@@ -211,14 +231,6 @@ export default function App() {
     } catch (e) { if (refreshSequence.current === seq) setError(String(e)); }
   }, [loadInfo, load]);
 
-  const review = (c: ChangedFn, ok: boolean) => {
-    const n = { ...reviewed };
-    if (ok) n[c.id] = reviewToken(c);
-    else delete n[c.id];
-    setReviewed(n);
-    api.saveReviewed(n).catch((e) => setError(String(e)));
-  };
-
   const openPath = useCallback(
     async (path: string) => {
       setBusy(true);
@@ -229,7 +241,6 @@ export default function App() {
         setNotes(p.layout.notes ?? {});
         setAnswers(p.layout.answers ?? {});
         setStickies(p.layout.stickies ?? []);
-        setReviewed(p.layout.reviewed ?? {});
         if (p.skill === "created" || p.skill === "updated") {
           setFlash(p.skill === "created" ? "已在 .vibec/SKILL.md 放好 AI 规则" : "已把 .vibec/SKILL.md 更新到最新版");
           window.setTimeout(() => setFlash(null), 4000);
@@ -411,16 +422,16 @@ export default function App() {
   };
 
   // ---------- 高亮 ----------
-  // 悬停提交优先预览；其次审阅面板；再次锁定的提交；都没有时有未审改动就显示审阅高亮
+  // 悬停提交优先预览，其次显示锁定提交的改动。
   const active = hover ?? locked;
   const changes = active ? cache[active] : undefined;
   const lanes = useMemo(() => (project && ix ? buildLanes(project, ix, new Set(), new Set()) : null), [project, ix]);
   const changedMap = useMemo(() => {
     if (!changes) return undefined;
-    const m = new Map<string, { kind: ChangedFn["kind"]; reviewed: boolean }>();
-    for (const c of changes.functions) if (ix?.byId.has(c.id)) m.set(c.id, { kind: c.kind, reviewed: reviewed[c.id] === reviewToken(c) });
+    const m = new Map<string, { kind: ChangedFn["kind"] }>();
+    for (const c of changes.functions) if (ix?.byId.has(c.id)) m.set(c.id, { kind: c.kind });
     return m;
-  }, [changes, reviewed, ix]);
+  }, [changes, ix]);
   /** 函数逻辑视图里：这个函数改了哪几行（绝对行号） */
   const rangesOf = useCallback(
     (id: string): [number, number][] => {
@@ -454,10 +465,9 @@ export default function App() {
   const lockedChanges = locked ? cache[locked] : undefined;
   const diffFn = picked && (!focusId || picked.id === focusId) ? picked : focusId ? lockedChanges?.functions.find((c) => c.id === focusId) ?? null : null;
   const tab = infoTab === "diff" && diffFn ? "diff" : "info";
-  const done = lockedChanges ? lockedChanges.functions.filter((c) => reviewed[c.id] === reviewToken(c)).length : 0;
   const name = project?.root.split(/[\\/]/).pop();
   const lockedLabel = locked === "worktree" ? "未提交的改动" : locked === "branch" ? "本分支全部改动" : lockedChanges?.label ?? "提交";
-  const review_ = { reviewed, picked: diffFn?.id ?? null, groupOf, onPick: pickChange, onReview: review };
+  const changeList = { picked: diffFn?.id ?? null, groupOf, onPick: pickChange };
 
   const infoPane = () => {
     if (tab === "diff" && diffFn) return <DiffView key={diffFn.id + diffFn.hash} c={diffFn} />;
@@ -479,7 +489,7 @@ export default function App() {
   const appendProjectNote = (text: string) => { projectNotes.append(text); setRail('notes'); setRightOpen(true); };
   const rightPane = () => {
     if (rail === 'checks' && project && ix) return <ChecksPanel findings={project.findings} ix={ix} onLocate={id => { locate(id); }} onLocateVar={varKey => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(varKey); setRail('info'); setRightOpen(true); }} onOpenFile={openFile} />;
-    if (rail === 'notes') return <NotesPanel notes={projectNotes} attach={attachNotes} onAttach={setAttachNotes} />;
+    if (rail === 'notes') return <NotesPanel notes={projectNotes} />;
     if (rail === "commits")
       return (
         <CommitsPanel
@@ -493,10 +503,10 @@ export default function App() {
           onHover={setHover}
           onLoad={(t) => load(t)}
           onRefresh={refreshLive}
-          {...review_}
+          {...changeList}
         />
       );
-    if (rail === "worktree") return <WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setPicked(null); setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...review_} />;
+    if (rail === "worktree") return <WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setPicked(null); setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...changeList} />;
     return (
       <>
         {(diffFn || mode.mode === "blocks") && (
@@ -508,11 +518,6 @@ export default function App() {
               <button className={tab === "diff" ? "on" : ""} onClick={() => setInfoTab("diff")}>
                 改动
               </button>
-            )}
-            {diffFn && (
-              <label className="ptab-ok">
-                <input type="checkbox" checked={reviewed[diffFn.id] === reviewToken(diffFn)} onChange={(e) => review(diffFn, e.target.checked)} /> 已审
-              </label>
             )}
           </div>
         )}
@@ -563,7 +568,7 @@ export default function App() {
             <span className="crumb-review" title={lockedLabel}>
               <span onClick={() => openRail(locked === "worktree" ? "worktree" : "commits")}>
                 高亮：{lockedLabel.length > 18 ? lockedLabel.slice(0, 18) + "…" : lockedLabel}
-                {lockedChanges && ` · 已审 ${done}/${lockedChanges.functions.length}`}
+                {lockedChanges && ` · ${lockedChanges.functions.length} 个函数`}
               </span>
               <b onClick={() => lock(null)} title="清除高亮">
                 ×
@@ -658,8 +663,8 @@ export default function App() {
             </div>
           </section>
           <nav className="rail">
-            <button className={`review-rail ${rail === "checks" && rightOpen ? "on" : ""}`} title={`代码检查 · ${checkCounts.total} 个问题`} aria-label="代码检查" onClick={() => openRail("checks")}>
-              {Icon.checks}{checkCounts.total > 0 && <span className={`review-badge ${checkCounts.error > 0 ? "chk-rail-err" : "chk-rail-warn"}`}>{checkCounts.total}</span>}
+            <button className={`chk-rail ${rail === "checks" && rightOpen ? "on" : ""}`} title={`代码检查 · ${checkCounts.total} 个问题`} aria-label="代码检查" onClick={() => openRail("checks")}>
+              {Icon.checks}{checkCounts.total > 0 && <span className={`chk-rail-badge ${checkCounts.error > 0 ? "chk-rail-err" : "chk-rail-warn"}`}>{checkCounts.total}</span>}
             </button>
             <button className={rail === "notes" && rightOpen ? "on" : ""} title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
             <button className={rail === "info" && rightOpen ? "on" : ""} title="详情 / 源码" onClick={() => openRail("info")}>
@@ -709,6 +714,9 @@ export default function App() {
             title={checkCounts.total > 0 ? `错误 ${checkCounts.error} / 警告 ${checkCounts.warn} / 提示 ${checkCounts.info}，点击查看检查列表` : "确定性代码检查无问题，点击查看"}
           >
             检查 {checkCounts.total} 个问题
+          </button>
+          <button className="sb-i link" title={loopError ?? "打开循环"} onClick={() => window.dispatchEvent(new Event('vibec:open-loop'))}>
+            {loopError ? '循环 · 读取失败' : loopState ? `循环 · 待审 ${loopSummary.review} · 待验收 ${loopSummary.uat}` : '循环 · 读取中…'}
           </button>
           <button className="sb-term" aria-pressed={terminalOpen} title="切换终端（Ctrl+`）" onClick={() => setTerminalOpen(value => !value)}>终端</button>
           {flash && <span className="sb-i flash">{flash}</span>}

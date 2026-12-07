@@ -9,6 +9,7 @@ import { search, searchKeymap, openSearchPanel, gotoLine } from "@codemirror/sea
 import { api, inTauri, type Encoding, type FileMeta, type Fn, type LineChanges, type ProjectView } from "./api";
 import { resolveName, type Index } from "./graph";
 import ContextMenu, { type MenuItem, type MenuState } from "./ContextMenu";
+import { newIssue, selectionIssueBody, selectionLineRange } from './issueEntry';
 import { cppExtensions } from "./codeTheme";
 import { answerStatus } from "./answers";
 import { useSettings, useResolvedTheme } from './settings';
@@ -114,8 +115,8 @@ const keywords = "alignas alignof and and_eq asm auto bitand bitor bool break ca
 const completionTypes: Record<string, string> = { macro: "constant", function: "function", variable: "variable", type: "type", enum: "enum", namespace: "namespace" };
 
 
-/** 编辑器菜单独立构建，便于后续加入“提问…”等选区操作。 */
-export function editorMenuItems(v: EditorView, onError: (message: string) => void, onAddToNotes?: () => void): MenuItem[] {
+/** 编辑器菜单捕获右键时的选区及操作。 */
+export function editorMenuItems(v: EditorView, onError: (message: string) => void, onAddToNotes?: () => void, onNewIssue?: () => void): MenuItem[] {
   const state = v.state;
   const selected = state.selection.ranges.some(r => !r.empty);
   const text = state.selection.ranges.map(r => state.sliceDoc(r.from, r.to)).join(state.lineBreak);
@@ -141,6 +142,7 @@ export function editorMenuItems(v: EditorView, onError: (message: string) => voi
     "-",
     { label: "全选", icon: MI.selectAll, hint: "Ctrl+A", onClick: () => { v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } }); v.focus(); } },
   ];
+  if (onNewIssue && selected) items.unshift({ label: "以此新建 issue…", icon: MI.issue, onClick: onNewIssue }, "-");
   if (onAddToNotes && selected) items.push("-", { label: "加入笔记", icon: MI.note, onClick: onAddToNotes });
   return items;
 }
@@ -464,11 +466,12 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       if (!v || !selection) return;
       e.preventDefault(); e.stopPropagation();
       const code = v.state.sliceDoc(selection.from, selection.to);
-      const line = v.state.doc.lineAt(selection.from).number;
+      const [line, endLine] = selectionLineRange(v.state.doc, selection.from, selection.to);
       // 采用比选中源码中的反引号更长的围栏。
       const fence = '`'.repeat(Math.max(3, ...Array.from(code.matchAll(/`+/g), m => m[0].length + 1)));
       const addNote = props.onAddToNotes && !selection.empty ? () => props.onAddToNotes?.(`${props.rel}:${line}\n\n${fence}\n${code}\n${fence}`) : undefined;
-      setEncodingMenu({ x: e.clientX, y: e.clientY, items: editorMenuItems(v, setError, addNote) });
+      const issueBody = selectionIssueBody(props.rel, line, endLine, code);
+      setEncodingMenu({ x: e.clientX, y: e.clientY, items: editorMenuItems(v, setError, addNote, () => newIssue(issueBody)) });
     }} />
     {encodingMenu && <ContextMenu {...encodingMenu} onClose={() => setEncodingMenu(null)} />}
     {candidates && <div className="ed-candidates" role="menu" style={{ left: candidates.x, top: candidates.y }} onPointerDown={e => e.stopPropagation()}>{candidates.list.map(f => <button key={f.id} role="menuitem" onClick={() => { props.onOpenFile(f.file, f.line); setCandidates(null); }}>{f.qual}<small>{f.file}:{f.line}</small></button>)}</div>}

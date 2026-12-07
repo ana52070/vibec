@@ -29,6 +29,7 @@ import { varConflictInfo } from "./findingsModel";
 import type { Index } from "./graph";
 import { CARD_W, buildLanes, mergeFlowEdges, placeLanes, roundedPath, routeFlow, type LEdge, type Point, type RouteBox, type Size } from "./lanes";
 import ContextMenu, { type MenuState } from "./ContextMenu";
+import { functionIssueBody, newIssue } from './issueEntry';
 import { AI_FLOW_TOOLTIP, AiBadge, SourceLegend } from "./SourceBadge";
 import { CardStaleHints } from "./StaleHints";
 
@@ -36,7 +37,7 @@ import { CardStaleHints } from "./StaleHints";
 
 type HeadData = { title: string; sub: string; from?: string; color: string; root: string; hidden: number; expanded: boolean; onToggle: (r: string) => void };
 /** 线程入口卡片自带列标题，拖动时标题跟着走 */
-type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind; reviewed: boolean }; calm?: boolean; flowCount?: number; findings?: Finding[] };
+type CardData = { fn: Fn; color: string; entry: boolean; detail: boolean; via?: string[]; note?: string; answer?: Answer; head?: HeadData; change?: { kind: ChangeKind }; calm?: boolean; flowCount?: number; findings?: Finding[] };
 type StickyData = { s: Sticky; onChange: (s: Sticky | null) => void };
 type AnyNode = Node<CardData, "card"> | Node<StickyData, "sticky">;
 
@@ -69,7 +70,7 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
   return (
     <>
     {data.head && <LaneHead data={data.head} />}
-    <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.change ? data.change.reviewed ? "reviewed-card" : "unreviewed-card" : ""} ${data.calm ? "calm" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
+    <div className={`pcard st-${fn.status} ${selected ? "selected" : ""} ${data.entry ? "entry" : ""} ${data.change ? "chg-" + data.change.kind : ""} ${data.calm ? "calm" : ""}`} style={data.entry ? { borderTopColor: data.color } : undefined}>
       <Handle id="t" type="target" position={Position.Top} style={{ left: 40 }} />
       <Handle id="l" type="target" position={Position.Left} />
       <Handle id="tr" type="target" position={Position.Right} />
@@ -84,9 +85,8 @@ const CardNode = memo(({ data, selected }: NodeProps<Node<CardData, "card">>) =>
         {fn.isLoop && <span className="ptag">循环</span>}
         {fn.status === "stale" && <span className="ptag red">待重读</span>}
         {data.change && (
-          <span className={`ptag chg ${data.change.reviewed ? "ok" : ""}`}>
+          <span className="ptag chg">
             {data.change.kind === "added" ? "新增" : "修改"}
-            {data.change.reviewed ? " · 已审" : " · 未审"}
           </span>
         )}
       </div>
@@ -238,7 +238,7 @@ interface Props {
   stickies: Sticky[];
   onStickies: (s: Sticky[]) => void;
   /** git 审阅中：改动过的函数 */
-  changed?: Map<string, { kind: ChangeKind; reviewed: boolean }>;
+  changed?: Map<string, { kind: ChangeKind }>;
   onSelect: (id: string | null) => void;
   onPaneClick?: () => void;
   onOpen: (id: string) => void;
@@ -607,10 +607,14 @@ function Inner({ project, ix, selected, notes, stickies, changed, onStickies, on
         if (n?.type === "card") {
           const f = n.data.fn;
           setMenu({ x: e.clientX, y: e.clientY, items: [
+            { label: "以此新建 issue…", icon: MI.issue, onClick: () => newIssue(functionIssueBody(f)) },
+            "-",
             { label: "打开源码", icon: MI.code, disabled: !onOpenFile, onClick: () => onOpenFile?.(f.file, f.line) },
             { label: "看逻辑", icon: MI.logic, onClick: () => onOpen(n.id) },
           ] });
         } else if (!n) setMenu({ x: e.clientX, y: e.clientY, items: [
+          { label: "新建 issue…", icon: MI.issue, onClick: () => newIssue() },
+          "-",
           { label: "新建便签", icon: MI.sticky, onClick: () => addStickyAt({ x: e.clientX, y: e.clientY }) },
           "-", { label: "适应视图", icon: MI.fitView, onClick: () => { void rf.fitView({ padding: 0.08, duration: 250 }); } },
           { label: "重置此视图布局", icon: MI.refresh, onClick: reset },

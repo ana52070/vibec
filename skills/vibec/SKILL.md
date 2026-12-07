@@ -137,7 +137,7 @@ issue 是功能意图，每个 issue 自动建立 feat/<id>-<短述>，目标为
 
 ### 真实分支交付
 
-1. `vibec -C <主工程根目录> loop state --json` 获取 issue、feat 分支和待处理评论。
+1. 先运行 `vibec -C <主工程根目录> loop state` 查看 issue、名下 PR、未处理评论数和下一步建议。运行 `vibec -C <主工程根目录> pr show <prId>` 读取五段说明、未处理评论及其锚点、检查结果与登记的分支/head。先处理评论再推进需求。
 2. 独立 worktree 推荐目录为 `<工程目录>/../<工程名>-wt/<分支名>`：
 
 ```bash
@@ -163,6 +163,18 @@ git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短
 ```
 
 vibec 会在该提交的临时 detached worktree 上运行确定性 checks，结果作为自动证据保存。检查失败仍可登记，应在验证说明中解释。
+
+循环查询与动作命令默认输出简洁中文摘要。`issue new`、`pr submit` 等动作成功后只返回结果与告警；无需再次读取完整状态来确认成功。需要机器处理完整字段时追加 `--json`：
+
+```bash
+vibec -C <主工程根目录> loop state --json --no-graph  # 获取教程、报告、userSteps 等完整循环字段，省略 Git 树
+vibec -C <主工程根目录> loop state --json             # 同时需要 Git 树时使用
+vibec -C <主工程根目录> pr show <prId> --json          # 需要完整 diff、已处理评论或回复时使用
+vibec -C <主工程根目录> loop changes <prId> --json     # 按函数分组的新旧源码
+vibec -C <主工程根目录> loop file <prId> <相对路径> --json # 文件完整新旧源码
+```
+
+`issue list`、`pr list` 也默认返回摘要，按需加 `--json`。`loop act`、`loop summary`、`loop sync`、`uat tutorial` 及用户动作命令同样遵循此输出约定；输入的 JSON 格式保持不变。
 
 打回后继续在同一 PR 分支提交，逐条回应未处理评论，使用 replies 再次登记；同一分支更新原 PR、恢复待审。叠栈底层被打回时上层阻塞，需先修复底层。
 

@@ -123,7 +123,7 @@ export interface ProjectView {
   /** 打开时 .vibec/SKILL.md 的同步结果：created / updated / same */
   skill?: string;
   findings?: Finding[];
-  layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; reviewed?: Record<string, string>; answers?: Record<string, Answer> };
+  layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; answers?: Record<string, Answer> };
 }
 
 export interface Answer {
@@ -180,8 +180,6 @@ export interface ChangedFn {
   /** 改动的行，相对函数首行的偏移 */
   ranges: [number, number][];
 }
-/** 删除需要单独确认，不能继承旧函数体的已审记录。 */
-export const reviewToken = (c: ChangedFn) => c.kind === "deleted" ? `deleted:${c.hash}` : c.hash;
 
 export interface Changes {
   target: string;
@@ -312,9 +310,6 @@ const web = {
   },
   gitInfo: async (ref?: string, author?: string): Promise<GitInfo> => (await getJson(`/__vibec/git-info?ref=${encodeURIComponent(ref ?? "")}&author=${encodeURIComponent(author ?? "")}`)) as GitInfo,
   gitChanges: async (target: string): Promise<Changes> => (await getJson(`/__vibec/git-changes?target=${encodeURIComponent(target)}`)) as Changes,
-  saveReviewed: async (reviewed: Record<string, string>) => {
-    await fetch("/__vibec/reviewed", { method: "POST", body: JSON.stringify({ reviewed }) });
-  },
 };
 
 export const api = inTauri
@@ -360,7 +355,6 @@ export const api = inTauri
       saveNotes: (notes: Record<string, string>, stickies: Sticky[]) => invoke<void>("save_notes", { notes, stickies }),
       gitInfo: (ref?: string, author?: string) => invoke<GitInfo>("git_info", { logRef: ref || null, author: author || null }),
       gitChanges: (target: string) => invoke<Changes>("git_changes", { target }),
-      saveReviewed: (reviewed: Record<string, string>) => invoke<void>("save_reviewed", { reviewed }),
     }
   : web;
 
