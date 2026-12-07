@@ -84,18 +84,18 @@ export function useEditorGroups() {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       if (pending.current) { if (["w", "s", "Tab", "\\"].includes(e.key)) e.preventDefault(); return; }
       const s = latest.current, id = s.active[s.current];
-      if (e.key.toLowerCase() === "s" && !e.shiftKey) { e.preventDefault(); if (id && id !== "canvas") void actions.current.saveIds([id]); }
-      else if (e.key.toLowerCase() === "w" && !e.shiftKey) { e.preventDefault(); if (id && id !== "canvas") actions.current.requestClose([id]); }
+      if (e.key.toLowerCase() === "s" && !e.shiftKey) { e.preventDefault(); if (id && id !== "canvas" && id !== "loop") void actions.current.saveIds([id]); }
+      else if (e.key.toLowerCase() === "w" && !e.shiftKey) { e.preventDefault(); if (id && id !== "canvas" && id !== "loop") actions.current.requestClose([id]); }
       else if (e.key === "Tab") {
         e.preventDefault();
-        const ids = [...(s.current === 0 ? ["canvas"] : []), ...s.tabs.filter(t => t.group === s.current).map(t => t.id)];
+        const ids = [...(s.current === 0 ? ["loop", "canvas"] : []), ...s.tabs.filter(t => t.group === s.current).map(t => t.id)];
         const next = ids[(ids.indexOf(id ?? "") + (e.shiftKey ? ids.length - 1 : 1)) % ids.length];
         if (next) {
           actions.current.activate(s.current, next);
           requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-editor-id="${next}"] .cm-content`)?.focus());
         }
       } else if (e.key === "\\") {
-        e.preventDefault(); if (id !== "canvas" && id) dispatch({ type: "split", id, newId: crypto.randomUUID() });
+        e.preventDefault(); if (id !== "canvas" && id !== "loop" && id) dispatch({ type: "split", id, newId: crypto.randomUUID() });
       }
     };
     window.addEventListener("keydown", keydown, true);

@@ -14,8 +14,9 @@ interface Props {
   ranges: (rel: string) => [number, number][];
   onReveal: (rel: string) => void;
   children: ReactNode;
+  loop?: ReactNode;
 }
-export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, ranges, onReveal, children }: Props) {
+export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, ranges, onReveal, children, loop }: Props) {
   const { state: s } = g;
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [ratio, setRatio] = useState(50);
@@ -56,6 +57,7 @@ export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, r
           onActivate={id => g.activate(group, id)} onClose={id => g.requestClose([id])} onMenu={(id, x, y) => openMenu(group, id, x, y)}
           onMove={(id, group, index) => g.dispatch({ type: "move", id, group, index })} />
       </div>)}
+      <div className="ed-surface et-loop-surface" style={{ gridColumn: 1, gridRow: 2, display: s.active[0] === "loop" ? undefined : "none" }} onPointerDown={() => g.activate(0)}>{loop}</div>
       <div className="ed-surface et-canvas-surface" style={{ gridColumn: 1, gridRow: 2, display: s.active[0] === "canvas" ? undefined : "none" }} onPointerDown={() => g.activate(0)}>{children}</div>
       {s.tabs.map(t => <div className="ed-surface et-file-surface" key={t.id} data-editor-id={t.id} data-group={t.group} style={{ gridColumn: t.group === 0 ? 1 : 3, gridRow: 2, display: s.active[t.group] === t.id ? undefined : "none" }}
         onPointerDown={() => g.activate(t.group)} onFocusCapture={() => g.activate(t.group)}>
