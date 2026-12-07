@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/平台-Windows-0078D4?style=flat-square" alt="平台 Windows" />
 </p>
 <p align="center">简体中文 · <a href="README.en.md">English</a></p>
-<p align="center"><strong>读懂、审阅、敢负责：AI 写的代码，用线程画布看懂，用变更单驱动下一轮。</strong></p>
+<p align="center"><strong>vibec 得越多，你对 AI 代码负责的能力越强：issue → 小 PR → 审阅 → UAT，全部长在 Git 上。</strong></p>
 <p align="center">
   <a href="https://github.com/ana52070/vibec/releases/latest">下载</a> ·
   <a href="examples/stm32-freertos-demo">示例工程</a>
@@ -25,20 +25,20 @@
 
 vibec 是给 vibecoding 用的 Windows 桌面客户端。代码是 AI 写的，你可能解释不清、看不懂、不敢负责——vibec 就是为这种焦虑做的。
 
-你在 Claude Code、Codex 等 harness 里让 AI 写代码，再用 vibec 打开同一个工程：从线程关系读到函数逻辑，再回到源码核对和编辑；在画布上直接提出下一轮修改、新增或疑问，汇总成**变更单**复制给 harness；AI 改完后按函数**审阅**，确定性**检查**和**负责清单**告诉你哪些已经可以放心、哪些还需要你验证。
+你在 Claude Code、Codex 等 harness 里让 AI 写代码，vibec 把协作组织成一条基于 Git 的循环：你提 **issue**，vibec 开 feat 分支；AI 在独立 worktree 里交回一个个**小 PR**，每个都带五段说明（改了什么 / 为什么 / 原理 / 影响哪儿 / 怎么验证）；你逐个**审阅**，看懂就合并、不懂就评论打回；全部合完后照教程做 **UAT 人工验收**、贴图留证，验收通过才合进主干。线程画布和编辑器是审阅时的背景地图。
 
 <table>
   <tr>
     <td width="50%">🧵 <strong>先读线程，再读代码</strong><br />用线程泳道、调用卡片和数据流理解工程，从全局逐层进入函数。</td>
-    <td width="50%">💬 <strong>说明有时效，问题有回路</strong><br />代码变化后说明标红；直接回答 AI 的提醒，下轮提示词自动带上答案。</td>
+    <td width="50%">💬 <strong>批量往返，不来回横跳</strong><br />提示词生成器一次勾选多个 issue 和未处理评论，AI 一批干完再回来。</td>
   </tr>
   <tr>
     <td>⌨️ <strong>读写在同一个工作区</strong><br />标签页编辑器、全工程补全、跳转定义、GBK 编码、快速搜索与内置终端。</td>
-    <td>🔍 <strong>聚焦自己的改动</strong><br />库代码保留索引，业务代码进入画布；只看“上次审阅以来” AI 改了什么。</td>
+    <td>🔍 <strong>一次只审一件事</strong><br />小 PR 按函数分组展示新旧对比，评论锚在具体行上，确定性检查结果作为自动证据。</td>
   </tr>
   <tr>
-    <td>🔁 <strong>在画布上提需求</strong><br />改函数、加草稿卡片、拖线、改规格、提问，汇总成变更单，一个出口复制给 harness。</td>
-    <td>🛡️ <strong>分清事实与 AI 说法</strong><br />解析出的事实和 AI 的解读分开显示；确定性检查、意图核对和负责清单让“敢负责”可检查。</td>
+    <td>🌳 <strong>Git 树是首页</strong><br />main 主干、每个 issue 的 feat 环、小 PR 节点、UAT 标记，项目全貌一眼看完。</td>
+    <td>🛡️ <strong>负责靠行为，不靠自报</strong><br />合过哪些 PR、提过什么评论、UAT 报告填得多细，就是你负责的证据。</td>
   </tr>
 </table>
 
@@ -79,18 +79,20 @@ vibec 是给 vibecoding 用的 Windows 桌面客户端。代码是 AI 写的，�
   </tr>
 </table>
 
-### 循环与可信度
+### v0.2.0：基于 Git 的协作循环
 
 <table>
   <tr>
-    <td width="50%" valign="top"><h3>🔁 变更单：画布即需求</h3><p>右键卡片「改这个函数」「在下面新增调用的函数」「提问」；右键空白新增函数 / 线程草稿（紫色虚线卡片）；从一张卡片拖线到另一张表示新的调用或通知；在详情里「改说明」把白话说明当规格改。</p><p>变更单面板是唯一的提示词出口：⚠ 回答、各类变更、补写说明、笔记都在这里逐项勾选，支持可视化 / 原文预览。AI 每完成一条执行 <code>vibec requests --done</code>，vibec 再按类型做<b>确定性意图核对</b>：新函数是否真的被调用、拖的线是否真的出现。</p></td>
-    <td width="50%" valign="top"><h3>👀 审阅：只看本轮改了什么</h3><p>以你上次点「审阅完成」时的快照为基准，不依赖 feat 分支、不动暂存区。每个改动的函数列出白话说明、AI 写的<b>审阅要点</b>（改了什么、要确认什么、怎么测）和新旧对比，逐个勾“已审”。</p><p>提交面板显示全部本地分支的 Git 树；鼠标侧键 / Alt+← → 在画布、逻辑和源码之间后退前进。</p></td>
+    <td width="50%" valign="top"><h3>🌳 循环首页</h3><p>工程窗口默认打开「循环」：左栏收件箱按 issue 分组列出小 PR，被打回的标红置顶；中间是 Git 树，main 是主干，每个 issue 的 feat 分支分叉出去、合并时回到主干形成一个环，小 PR 是环上的节点，通过 UAT 的合并点带勾；右栏是选中项的摘要和“下一步该做什么”。</p></td>
+    <td width="50%" valign="top"><h3>🔍 小 PR 审阅</h3><p>五段说明默认只展开「改了什么」，其余折叠，统一标为 AI 说法；右侧按函数分组的新旧对比，可跳到线程画布看函数在哪条线程。点行号旁的 + 写锚定评论，「评论打回」「追问」「合并到 feat」三个动作；有依赖的小 PR 叠成一摞，整摞合并。合并时校验你审过的就是当前版本。</p></td>
   </tr>
   <tr>
-    <td valign="top"><h3>🛡️ 事实 vs AI 说法</h3><p>调用、开线程、读写全局变量是解析出的<b>事实</b>；白话说明、步骤、提醒、审阅要点、AI 登记的数据流是<b>AI 的说法</b>，统一带紫灰色 AI 标记，数据流画成点线。详情分为「代码事实」与「AI 的解读」两区。</p><p>被调用函数或共享变量变了，调用方说明标成<b>可能过期</b>；函数指针、回调、函数表这类无法静态确定目标的调用标成<b>间接调用</b>，提醒你图上没画出来。</p></td>
-    <td valign="top"><h3>✅ 确定性检查与负责清单</h3><p><code>vibec check</code> 用可插拔规则包做静态检查（当前：FreeRTOS / 嵌入式、通用并发）：中断里调用非 FromISR 接口或阻塞函数、中断与任务共写变量却没保护等，一键「让 AI 修复」进变更单。</p><p>每个函数可标「读懂 / 审过 / 实机验证（附验证记录）」，与函数体哈希绑定，代码一变自动失效；「负责」面板显示负责度和线程 / 中断入口的验证覆盖。</p></td>
+    <td valign="top"><h3>✅ 最终 PR 与 UAT</h3><p>小 PR 全部合完后生成 feat → main 的最终 PR：功能汇总、小 PR 清单、UAT 区。照 AI 写的教程逐步实测（做什么 / 应该看到 / 算失败），勾对错、写现象、贴照片或日志截图。报告绑定 feat 的提交号，代码或教程一变就失效；没有有效的通过报告，「合并到 main」点不了。你增补的步骤会被记住，下次写教程时带上。</p></td>
+    <td valign="top"><h3>📝 提示词生成器</h3><p>勾选这次要做的 issue、未处理评论，UAT 不过的报告（含图片路径）自动带入；固定段把规矩说给 AI 听：独立 worktree 开真分支、一个意图一个 PR、一轮最多 3 个、五段说明、先回应评论、全部合完先同步主干再写教程。可视化 / 原文两种预览，一键复制。</p></td>
   </tr>
 </table>
+
+确定性检查（<code>vibec check</code>，FreeRTOS / 嵌入式与通用并发规则包）、事实与 AI 说法分区、说明过期传播和间接调用标注都保留，并作为审阅时的证据。循环数据（issue、评论、UAT 报告与图片）存在仓库的 <code>.git/vibec/</code>，所有 worktree 共享、切分支不受影响。
 
 当前支持 C/C++，包含 pthread、RTOS 任务、中断入口和全局变量读写。调用关系采用启发式解析：能推断对象类型时连接成员调用，虚函数候选以虚线表示；复杂动态调用仍需结合源码判断。
 
@@ -98,13 +100,14 @@ vibec 是给 vibecoding 用的 Windows 桌面客户端。代码是 AI 写的，�
 
 ```mermaid
 flowchart LR
-    A[在 harness 中让 AI 写代码] --> B[vibec 打开同一工程]
-    B --> C[读画布、逻辑和源码\n审阅本轮改动 · 看检查结果]
-    C --> D[在画布上提需求\n回答提醒 · 提问]
-    D --> E[变更单预览并复制提示词]
-    E --> F[AI 读 .vibec/SKILL.md\n实现 · requests --done · check]
-    F --> G[文件变化，画布自动刷新\n意图核对 · 说明过期]
-    G --> C
+    A[提 issue\n自动开 feat 分支] --> B[提示词生成器\n勾选 issue 与评论]
+    B --> C[harness 里的 AI\nworktree 开 pr 分支 · 提交 · pr submit]
+    C --> D{{逐个审阅小 PR}}
+    D -->|看懂| E[合并进 feat]
+    D -->|不懂 / 有想法| B
+    E --> F[最终 PR\n照教程 UAT · 贴图]
+    F -->|通过| G[合并进 main · issue 关闭]
+    F -->|不过| B
 ```
 
 初始化及以后每次打开工程时，vibec 自动写入或更新工程级 `.vibec/SKILL.md`。AI 在 harness 中按规则读源码、补说明、处理回答；`scope` 的库代码调整需要先获得用户确认。命令行初始化也可用 `vibec init`。
@@ -116,10 +119,9 @@ flowchart LR
 | 结构层 | 函数、调用、线程启动、成员变量、行号 | tree-sitter 自动解析源码 | 打开工程或文件变化时重算 |
 | 语义层 | 函数的 summary / steps / note / choices、逻辑块标签、AI 推断的数据流 | AI 用 `vibec annotate` 写入 `.vibec/annotations.json` | 以忽略空白和注释的函数体哈希判断过期，变化后标红 |
 | 用户层 | 卡片位置、备注、便签、问题回答、审阅记录 | 用户操作，保存在 `.vibec/layout.json` | 用户维护，AI 通过 CLI 读取备注和待处理回答 |
-| 循环层 | 变更单（修改 / 新增 / 关系 / 规格 / 提问）、笔记 | 画布操作，保存在 `.vibec/requests.json`、`.vibec/notes.md` | AI 用 `vibec requests` 读取并标记完成，vibec 按类型核对 |
-| 负责层 | 每个函数的读懂 / 审过 / 实机验证与验证记录 | 用户确认，保存在 `.vibec/ownership.json` | 与函数体哈希绑定，代码变化后自动失效；AI 只读 |
+| 循环层 | issue、小 PR 的五段说明与评论、UAT 教程 / 报告 / 图片 | 界面操作与 AI 的 `vibec pr submit` 等命令，保存在仓库 `.git/vibec/` | 代码在 Git 分支上；报告绑定 feat 提交号与教程版本，任何变化即失效 |
 
-结构自动生成，语义按需更新，自己的阅读记录保留下来，不用人工维护两份代码。建议将 `.vibec/` 提交进 Git，让说明和阅读记录随代码一起演进。
+结构自动生成，语义按需更新，自己的阅读记录保留下来，不用人工维护两份代码。建议将 `.vibec/` 提交进 Git，让说明和阅读记录随代码一起演进；循环数据在 `.git/vibec/`，不随提交走。
 
 ## 🚀 快速开始
 
@@ -127,7 +129,7 @@ flowchart LR
 2. 下载本仓库源码或克隆仓库，在启动器选择“打开工程文件夹…”，打开 [examples/stm32-freertos-demo](examples/stm32-freertos-demo)。可以看到四个任务、串口中断、白话说明和可回答的问题。
 3. 打开自己的工程时，勾选需要扫描的目录并确认库代码标记，完成初始化。启动器保留最近工程；每个工程在独立窗口打开。
 4. 在启动器点击“vibec 命令行 → 加入 PATH”，重新打开终端或 harness，让 AI 能调用 `vibec`。
-5. 点状态栏「变更单」，预览并复制提示词，交给 Claude Code、Codex 等 harness。AI 改完后在「审阅」面板逐个确认，再在画布上提下一轮需求。
+5. 在「循环」首页点「+ 新建 issue」，再点「生成提示词」，复制给 Claude Code、Codex 等 harness。AI 交回小 PR 后逐个审阅，全部合完做 UAT，通过后合并到主干。
 
 ## 命令行
 
@@ -155,10 +157,13 @@ flowchart LR
 | `vibec stage <相对路径>...` | 暂存指定文件。 |
 | `vibec unstage <相对路径>...` | 取消指定文件的暂存。 |
 | `vibec commit -m "提交说明"` | 提交暂存区。 |
-| `vibec review [--mark]` | 列出上次审阅以来改动的函数及 AI 审阅要点；`--mark` 设为新的审阅基准（由用户操作）。 |
-| `vibec requests [--json] [--all]` | 查看变更单；`--done <id> --note "做了什么"` 标记完成。 |
 | `vibec check [--json]` | 确定性检查（规则包：FreeRTOS / 嵌入式、通用并发），按严重度输出。 |
-| `vibec owner [--json]` | 查看函数负责清单与负责度；`owner set` 仅供用户使用，AI 不得设置。 |
+| `vibec loop state [--json] [--no-graph]` | 循环总览：每个 issue 的状态、名下小 PR、未处理评论与下一步建议。 |
+| `vibec issue new <标题> [--slug ..]` / `issue list` / `issue cancel <id>` | 新建 issue（自动开 feat 分支，不动工作区）、列出、取消（删分支）。 |
+| `vibec pr submit --issue <id> --branch <pr分支> --title <标题> --file desc.json` | AI 在 worktree 里提交后登记小 PR（五段说明、对评论的 replies）；同一分支再提交即更新。 |
+| `vibec pr list` / `pr show <id>` | 查看小 PR、五段说明、未处理评论与检查结果。合并、打回由用户在界面操作。 |
+| `vibec uat tutorial <issueId>` / `vibec loop summary <issueId>` | AI 写 UAT 教程与最终 PR 功能汇总。UAT 报告提交与最终合并由用户操作。 |
+| `vibec loop prompt [--issues 1,2] [--comments 3-1]` | 生成与界面一致的提示词。 |
 
 ## 从源码构建
 
