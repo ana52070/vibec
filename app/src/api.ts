@@ -125,7 +125,7 @@ export interface ProjectView {
   /** 打开时 .vibec/SKILL.md 的同步结果：created / updated / same */
   skill?: string;
   findings?: Finding[];
-  layout: { views: Record<string, Record<string, [number, number]>> & { 'framework.v3'?: Record<string, import('./canvas/programPages').PageState> }; notes?: Record<string, string>; stickies?: Sticky[]; answers?: Record<string, Answer> };
+  layout: { views: Record<string, Record<string, [number, number]>> & { 'framework.v4'?: Record<string, import('./canvas/programPages').PageState> }; notes?: Record<string, string>; stickies?: Sticky[]; answers?: Record<string, Answer> };
 }
 
 export interface Answer {
@@ -256,7 +256,7 @@ const web = {
   loopInitPreview: (gitignoreText?: string): Promise<InitPreview> => loopPost('init-preview', { gitignoreText }),
   loopInitRepo: (gitignoreText: string, message: string, previewFingerprint: string): Promise<LoopState> => loopPost('init-repo', { gitignoreText, message, previewFingerprint }),
   loopAct: (action: LoopAction): Promise<LoopState> => loopPost('act', action),
-  loopPrompt: (options: PromptOptions): Promise<string> => loopPost('prompt', options),
+  loopPrompt: (options: PromptOptions): Promise<string> => loopPost('prompt', { ...options, includeDrafts: options.includeDrafts ?? false }),
   loopChanges: (prId: string): Promise<Changes> => getJson(`/__vibec/loop/changes?prId=${encodeURIComponent(prId)}`),
   loopFile: (prId: string, rel: string): Promise<PrFile> => getJson(`/__vibec/loop/file?prId=${encodeURIComponent(prId)}&rel=${encodeURIComponent(rel)}`),
   loopSaveImage: (issueId: number, name: string, dataBase64: string): Promise<string> => loopPost('save-image', { issueId, name, dataBase64 }),
@@ -341,7 +341,7 @@ export const api = inTauri
       loopInitPreview: (gitignoreText?: string) => invoke<InitPreview>('loop_init_preview', { gitignoreText: gitignoreText ?? null }),
       loopInitRepo: (gitignoreText: string, message: string, previewFingerprint: string) => invoke<LoopState>('loop_init_repo', { gitignoreText, message, previewFingerprint }),
       loopAct: (action: LoopAction) => invoke<LoopState>('loop_act', { action }),
-      loopPrompt: (options: PromptOptions) => invoke<string>('loop_prompt', { issues: options.issues ?? [], comments: options.comments ?? [], extra: options.extra ?? '', annotate: options.annotate ?? null }),
+      loopPrompt: (options: PromptOptions) => invoke<string>('loop_prompt', { issues: options.issues ?? [], comments: options.comments ?? [], extra: options.extra ?? '', annotate: options.annotate ?? null, includeDrafts: options.includeDrafts ?? false }),
       loopChanges: (prId: string) => invoke<Changes>('loop_changes', { prId }),
       loopFile: (prId: string, rel: string) => invoke<PrFile>('loop_file', { prId, rel }),
       loopSaveImage: (issueId: number, name: string, dataBase64: string) => invoke<string>('loop_save_image', { issueId, name, dataBase64 }),
@@ -440,6 +440,7 @@ export const launcher = inTauri
       show: () => invoke<void>("open_launcher"),
       tools: () => invoke<Tools>("tools_status"),
       installCli: () => invoke<string>("install_cli"),
+      reveal: (path: string) => invoke<void>("launcher_reveal", { path }),
     }
   : {
       recent: async (): Promise<RecentItem[]> => [
@@ -455,6 +456,10 @@ export const launcher = inTauri
       show: async () => {},
       tools: async (): Promise<Tools> => ({ cliOnPath: false, cliDir: "C:/Program Files/vibec", }),
       installCli: async () => "",
+      reveal: async (path: string) => {
+        const r = await fetch("/__vibec/launcher-reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+        if (!r.ok) throw new Error(await r.text());
+      },
     };
 
 /** 显示用短名：匿名线程 `<线程@251>` → `线程@251` */
@@ -516,7 +521,7 @@ export interface InitPreview {
   largest: { path: string; size: number }[];
 }
 export interface PrFile { file: string; old: string | null; new: string | null; baseCommit: string; head: string }
-export interface PromptOptions { annotate?:AnnotateTask; issues?: number[]; comments?: string[]; extra?: string }
+export interface PromptOptions { annotate?:AnnotateTask; issues?: number[]; comments?: string[]; extra?: string; includeDrafts?: boolean }
 export interface PrReplyInput { agent?: string | null; commentId: string; text: string }
 export interface CommentAnchor { file?: string; line?: number; fnName?: string }
 export type LoopAction =

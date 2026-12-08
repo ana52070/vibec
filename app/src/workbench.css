@@ -42,8 +42,6 @@
 .app .et-dialog,.app .exm-dialog { border-radius:var(--r-lg); box-shadow:var(--shadow-3); }
 @media(max-width:1100px) {
  .titlebar .wb-command { width:200px; left:56%; } .titlebar .crumbs { max-width:40%; }
- .app .body.l-on.r-off { grid-template-columns:var(--rz-left-width) 5px minmax(0,1fr) 0 0 44px; }
- .app .body.l-on.r-on { grid-template-columns:var(--rz-left-width) 5px minmax(0,1fr) 0 0 44px; }
  .app .body .pane-left { position:static; width:auto; box-shadow:none; }
  .app .body.l-off .pane-left { display:none; }
  .app .body .rz-left { position:relative; left:auto; }

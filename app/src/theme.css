@@ -116,25 +116,4 @@ button.btn-primary:hover:not(:disabled),button.ce-primary:hover:not(:disabled),.
  .app .function-detail > .code-pane { border-left:0;border-top:1px solid var(--rule); }
 }
 
-/* AI 任务独立工作页。 */
-.app .et-ai-surface { overflow:auto;background:var(--bg); }
-.app .ai-task-page { width:100%;min-width:0;padding:30px 40px 60px;overflow:auto; }
-.app .ai-task-content { max-width:1100px;margin:0 auto; }
-.app .ai-task-content h1 { font-size:26px;margin:0 0 8px;font-weight:600; }
-.app .ai-task-content h2 { font-size:14px;font-weight:600;margin:24px 0 12px; }
-.app .ai-task-content .composer-bar { padding:0 0 20px;border-bottom:1px solid var(--rule);justify-content:space-between; }
-.app .ai-task-content .composer-bar > .btn-primary { display:block; }
-.app .ai-task-content .composer-body { border:0;padding:0;overflow:visible; }
-.app .ai-task-content .composer-items { max-height:none;border:1px solid var(--rule);border-radius:4px; }
-.app .ai-task-content .composer-chip { padding:12px 16px; }
-.app .ai-task-content .composer-suggestions { justify-content:flex-start;flex-wrap:wrap;padding:12px 0; }
-.app .ai-task-content .composer-extra { padding:16px;background:var(--head);margin-top:24px; }
-.app .ai-task-content .composer-extra textarea { width:100%;box-sizing:border-box; }
-.app .ai-task-content .composer-actions { padding:16px 0;background:transparent; }
-.app .ai-draft-summary { border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding-bottom:12px; }
-.app .ai-draft-summary ul { margin:0;padding:0;list-style:none; }
-.app .ai-draft-summary li { display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr);gap:16px;padding:8px 0;border-bottom:1px solid var(--rule2);font-size:12px;overflow-wrap:anywhere; }
-.app .ai-draft-summary p { font-size:12px;overflow-wrap:anywhere; }
-.app .ai-history { display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;white-space:normal; }
-.app .ai-history span { font-size:11px;color:var(--mute); }
-@media(max-width:900px) { .app .ai-task-page { padding:24px 20px 48px; } }
+

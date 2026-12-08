@@ -12,7 +12,8 @@ export interface QuickOpenProps {
   files: string[];
   project: ProjectView;
   onOpenFile: (rel: string, line?: number) => void;
-  onOpenFn: (id: string) => void;
+  onOpenFn?: (id: string) => void;
+  onLocate?: (id: string) => void;
 }
 
 export interface FuzzyMatch { score: number; indices: number[] }
@@ -57,6 +58,7 @@ interface QuickItem {
   key: string;
   rel: string;
   id?: string;
+  library?: boolean;
   line?: number;
   label: string;
   detail: string;
@@ -87,7 +89,7 @@ export function rankQuickOpen(files: string[], project: ProjectView, value: stri
     const label = shortName(f);
     // 匿名函数短名去掉尖括号，字符位置随之平移。
     const indices = name?.indices.map(i => f.name.startsWith("<") ? i - 1 : i).filter(i => i >= 0 && i < Array.from(label).length) ?? [];
-    items.push({ kind: "fn", key: `fn:${f.id}`, id: f.id, rel: f.file, line: f.line, label, detail: `${f.file}:${f.line}`, summary: f.annotation?.summary ?? "", indices, summaryIndices: summary?.indices ?? [], score: Math.max(name ? name.score + 110 : -Infinity, qual ? qual.score + 50 : -Infinity, summary ? summary.score - 30 : -Infinity) });
+    items.push({ kind: "fn", key: `fn:${f.id}`, id: f.id, library: f.library, rel: f.file, line: f.line, label, detail: `${f.file}:${f.line}`, summary: f.annotation?.summary ?? "", indices, summaryIndices: summary?.indices ?? [], score: Math.max(name ? name.score + 110 : -Infinity, qual ? qual.score + 50 : -Infinity, summary ? summary.score - 30 : -Infinity) });
   }
   return items.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key)).slice(0, 50);
 }
@@ -115,7 +117,7 @@ function Matched({ text, indices }: { text: string; indices: number[] }) {
   return <>{Array.from(text).map((c, i) => hits.has(i) ? <b key={i}>{c}</b> : <span key={i}>{c}</span>)}</>;
 }
 
-export function QuickOpen({ open, onClose, files, project, loopState, onOpenFile, onOpenFn }: QuickOpenProps) {
+export function QuickOpen({ open, onClose, files, project, loopState, onOpenFile, onOpenFn, onLocate }: QuickOpenProps) {
   const composer = useComposer();
   const [content, setContent] = useState<SearchResult | null>(null), [searchError,setSearchError] = useState('');
   const [options,setOptions]=useState({caseSensitive:false,wholeWord:false,regex:false,includeExcluded:false});
@@ -165,13 +167,10 @@ export function QuickOpen({ open, onClose, files, project, loopState, onOpenFile
   function activate(item: QuickItem) {
     onClose();
     if(item.run) {item.run();return;}
-    if (item.kind === "fn" && parsed.line === undefined) onOpenFn(item.id!);
-    else {
-      const next = [item.rel, ...recentFiles(storageKey).filter(rel => rel !== item.rel)].slice(0, 10);
-      try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* 存储不可用时仍可正常打开文件。 */ }
-      setRecents(next);
-      onOpenFile(item.rel, parsed.line ?? item.line);
-    }
+    const next = [item.rel, ...recentFiles(storageKey).filter(rel => rel !== item.rel)].slice(0, 10);
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* 存储不可用时仍可正常打开文件。 */ }
+    setRecents(next);
+    onOpenFile(item.rel, parsed.line ?? item.line);
   }
 
   if (!open) return null;
@@ -191,6 +190,9 @@ export function QuickOpen({ open, onClose, files, project, loopState, onOpenFile
         {items.map((item, i) => <div key={item.key}>{(i===0 || items[i-1].kind!==item.kind) && <div className="qo-caption">{{fn:'函数',task:'Issue · PR',file:'文件',code:'代码内容',command:'命令'}[item.kind]}</div>}<div id={`qo-item-${i}`} data-index={i} role="option" aria-selected={index === i} className={`qo-item${index === i ? " qo-selected" : ""}`} onMouseMove={() => setSelected(i)} onMouseDown={e => e.preventDefault()} onClick={() => activate(item)} title={`${item.label}\n${item.detail}\n${item.summary}`}>
           <span className={`qo-icon qo-${item.kind}`} aria-hidden="true">{item.kind === "fn" ? MI.code : MI.spec}</span>
           <div className="qo-content"><div className="qo-row"><span className="qo-name"><Matched text={item.label} indices={item.indices} /></span><span className="qo-detail"><Matched text={item.detail} indices={item.detailIndices ?? []} /></span></div>{item.summary && <div className="qo-summary"><Matched text={item.summary} indices={item.summaryIndices ?? []} /></div>}</div>
+          {item.kind === "fn" && item.id && !item.library && (onLocate ?? onOpenFn) && (
+            <button type="button" className="qo-locate-btn" title="在画布中定位该函数" onMouseDown={e => e.preventDefault()} onClick={e => { e.stopPropagation(); onClose(); (onLocate ?? onOpenFn)!(item.id!); }}>画布</button>
+          )}
         </div></div>)}
         {items.length === 0 && <p className="qo-empty">{query ? "没有匹配的文件或函数" : "尚无最近文件，输入名称开始查找"}</p>}
       </div>

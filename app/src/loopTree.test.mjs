@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTree } from './loop/treeModel.ts';
+import { buildTree, graphWidth } from './loop/treeModel.ts';
 
 // 主干 m1 → 开 issue#1（feat 提交 f1，PR 1-1 合并 p1）→ 合并到主干 m2；issue#2 有一个待审 PR（头 q1）
 const commits = [
@@ -67,4 +67,11 @@ test('已合并 PR 的原提交头仍显示为空心 PR 节点，并能进入审
  assert.deepEqual(row.select,{kind:'pr',prId:'1-1'});
  const edge=buildTree(state).rows.find(r=>r.commit.sha==='q1').segments.find(s=>s.half==='bottom');
  assert.equal(edge.issueId,2);
+});
+
+test('graphWidth 动态收窄左列空白并随车道扩展', () => {
+  assert.equal(graphWidth(1), 52);
+  assert.equal(graphWidth(2), 52);
+  assert.equal(graphWidth(3), 68);
+  assert.equal(graphWidth(4), 88);
 });

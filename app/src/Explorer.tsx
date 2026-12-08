@@ -12,7 +12,7 @@ export interface ExplorerProps {
   reveal?: { rel: string; key: number };
   selectedFn: string | null;
   onOpenFile: (rel: string, line?: number) => void;
-  onOpenFn: (id: string) => void;
+  onOpenFn?: (id: string) => void;
   onLocate: (id: string) => void;
   onRenamed: (from: string, to: string) => void;
   onBeforeRename: (rel: string) => void;
@@ -33,7 +33,7 @@ function save(key: string, value: unknown) {
 
 const Dot = ({ fn }: { fn: Fn }) => <i className={`ex-dot ex-dot-${fn.status}`} title={{ fresh: "说明最新", stale: "待重读", missing: "未说明" }[fn.status]} />;
 
-export default function Explorer({ project, version, currentFile, reveal, selectedFn, onOpenFile, onOpenFn, onLocate, onRenamed, onBeforeRename, onBeforeDelete, onDeleted, onRefresh }: ExplorerProps) {
+export default function Explorer({ project, version, currentFile, reveal, selectedFn, onOpenFile, onLocate, onRenamed, onBeforeRename, onBeforeDelete, onDeleted, onRefresh }: ExplorerProps) {
   const expandedKey = `vibec.explorer.expanded:${project.root}`;
   const [expanded, setExpanded] = useState(() => new Set(savedStrings(expandedKey)));
   const [closed, setClosed] = useState(() => new Set(savedStrings("vibec.explorer.closed")));
@@ -174,10 +174,24 @@ export default function Explorer({ project, version, currentFile, reveal, select
       {!closed.has(id) && <div id={`ex-${id}-content`} className="ex-content" onContextMenu={id === "files" ? e => showMenu(e, null) : undefined}>{content}</div>}
     </section>
   );
-  const fnRow = (fn: Fn, thread = false) => (
+  const fnRow = (fn: Fn) => (
     <button key={fn.id} className={`ex-row ex-fn ${selectedFn === fn.id ? "ex-selected" : ""}`}
       title={`${fn.qual} · ${fn.file}:${fn.line}${fn.annotation?.summary ? `\n${fn.annotation.summary}` : ""}`}
-      onClick={() => thread ? onOpenFn(fn.id) : onOpenFile(fn.file, fn.line)} onDoubleClick={() => { if (!thread) onOpenFn(fn.id); }}>
+      onClick={() => onOpenFile(fn.file, fn.line)}
+      onContextMenu={e => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({
+          x: e.clientX,
+          y: e.clientY,
+          items: [
+            { label: "打开源码", icon: MI.open, onClick: () => onOpenFile(fn.file, fn.line) },
+            { label: "在画布中定位", icon: MI.locate, disabled: fn.library, onClick: () => onLocate(fn.id) },
+            "-",
+            { label: "复制函数 ID", icon: MI.copy, onClick: () => { void run(navigator.clipboard.writeText(fn.id)); } },
+          ],
+        });
+      }}>
       <Dot fn={fn} /><span className="ex-label">{shortName(fn)}</span>{fn.library && <span className="sc-badge">库</span>}
       <span className="ex-summary">{fn.annotation?.summary ?? "未说明"}</span>
     </button>
@@ -223,7 +237,7 @@ export default function Explorer({ project, version, currentFile, reveal, select
       {files.length === 20000 && <div className="ex-empty">文件列表已达 20000 项上限</div>}
     </>)}
     {section("outline", "大纲", outline.length, outline.length ? outline.map((f) => fnRow(f)) : <div className="ex-empty">{currentFile ? "当前文件没有函数" : "选择文件查看大纲"}</div>)}
-    {section("threads", "线程", threads.length, threads.length ? threads.map((f) => fnRow(f, true)) : <div className="ex-empty">没有线程入口</div>)}
+    {section("threads", "线程", threads.length, threads.length ? threads.map((f) => fnRow(f)) : <div className="ex-empty">没有线程入口</div>)}
     {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
     {deleting && <div className="exm-backdrop" onKeyDown={e => { if (e.key === "Escape" && !working) setDeleting(null); }}>
       <div className="exm-dialog" role="alertdialog" aria-modal="true" aria-label="确认删除">

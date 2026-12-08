@@ -6,7 +6,17 @@ import type { LoopIssue, LoopState, ProjectView, SmallPr } from '../api';
 import type { LoopRoute } from './route';
 import { useComposer } from '../composer/ComposerContext';
 export function TaskHeader({state,onCreate}:{state:LoopState;onCreate:()=>void}) {
- return <><h1>任务</h1><div className="v3-sub"><span>主干</span><code className="ref">{state.graph.branches.find(b=>b.kind==='main')?.name ?? 'main'}</code><span>· {state.graph.commits.length} 个提交 · {state.issues.filter(i=>i.status!=='closed' && i.status!=='cancelled').length} 个 issue 进行中</span><span className="v3-spacer"/><button onClick={()=>window.dispatchEvent(new Event('vibec:show-canvas'))}>从画布新建</button><button className="btn-primary" disabled={!state.isRepo || !state.mainHead} onClick={onCreate}>新建 issue</button></div></>;
+ return <div className="v3-task-bar">
+  <div className="v3-sub">
+   <span>主干</span>
+   <code className="ref">{state.graph.branches.find(b=>b.kind==='main')?.name ?? 'main'}</code>
+   <span>· {state.graph.commits.length} 个提交 · {state.issues.filter(i=>i.status!=='closed' && i.status!=='cancelled').length} 个 issue 进行中</span>
+  </div>
+  <div className="v3-task-actions">
+   <button type="button" onClick={()=>window.dispatchEvent(new Event('vibec:show-canvas'))}>从画布新建</button>
+   <button type="button" className="btn-primary" disabled={!state.isRepo || !state.mainHead} onClick={onCreate}>+ 新建 issue</button>
+  </div>
+ </div>;
 }
 export function FunctionThumb({project, ids, onLocate}:{project:ProjectView|null; ids:string[]; onLocate?:(id:string)=>void}) {
  return project && ids.length ? <Framework project={project} focusIds={ids} readOnly thumbnail height={180} onOpenFull={onLocate}/> : <p className="loop-muted">尚未记录函数改动</p>;
