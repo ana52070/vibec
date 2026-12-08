@@ -26,6 +26,8 @@ import { type FrameworkSelection } from "./canvas/Framework";
 import FrameworkInspector from "./canvas/FrameworkInspector";
 import CanvasSidebar from "./canvas/CanvasSidebar";
 import CanvasEditor, { type CanvasDraftBridge } from './canvas/CanvasEditor';
+import HiddenCardsPanel from './canvas/HiddenCardsPanel';
+import { HIDDEN_FUNCTIONS_VIEW, hideFunctionId, listHiddenFunctions, readHiddenIds, restoreFunctionId, writeHiddenIds } from './canvas/hiddenCards';
 import type { FrameworkFilter } from "./canvas/frameworkModel";
 import { pageForFunction, programPages } from "./canvas/programPages";
 import Explorer from "./Explorer";
@@ -115,6 +117,8 @@ export default function App() {
   const [canvasOnly, setCanvasOnly] = useState<FrameworkFilter["only"]>("all");
   const [canvasPageKey, setCanvasPageKey] = useState<string | null>(null);
   const [canvasTools, setCanvasTools] = useState<string[]>([]);
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
+  const hiddenIdsRef = useRef(hiddenIds);
   const toggleCanvasTool = useRef<((id: string) => void) | null>(null);
   const [canvasDrafts, setCanvasDrafts] = useState<CanvasDraftBridge | null>(null);
   const [version, setVersion] = useState(0);
@@ -213,6 +217,45 @@ export default function App() {
     setCanvasOnly("all");
     selectCanvasFunction(id);
   };
+
+  const persistHiddenIds = useCallback((next: Set<string>) => {
+    hiddenIdsRef.current = next;
+    setHiddenIds(next);
+    void api.saveLayout(HIDDEN_FUNCTIONS_VIEW, writeHiddenIds(next)).catch(e => setError(String(e)));
+  }, []);
+
+  const hideCanvasFunction = useCallback((fnId: string) => {
+    const current = hiddenIdsRef.current;
+    if (!current.has(fnId)) persistHiddenIds(hideFunctionId(current, fnId));
+    if (selected === fnId || (canvasSelection && canvasSelection.kind !== 'variable' && canvasSelection.fnId === fnId)) {
+      setSelected(null);
+      setCanvasSelection(null);
+      setPicked(null);
+    }
+    setRail('info');
+    setRightOpen(true);
+  }, [persistHiddenIds, selected, canvasSelection]);
+
+  const restoreCanvasFunction = useCallback((fnId: string) => {
+    const current = hiddenIdsRef.current;
+    if (current.has(fnId)) persistHiddenIds(restoreFunctionId(current, fnId));
+  }, [persistHiddenIds]);
+
+  const restoreAllCanvasFunctions = useCallback(() => {
+    if (hiddenIdsRef.current.size) persistHiddenIds(new Set<string>());
+  }, [persistHiddenIds]);
+
+  const hiddenFunctionItems = useMemo(
+    () =>
+      project
+        ? listHiddenFunctions(
+            canvasProject?.root === project.root ? canvasProject.functions : project.functions,
+            hiddenIds,
+            activeCanvasPage?.ids,
+          )
+        : [],
+    [project, canvasProject, hiddenIds, activeCanvasPage],
+  );
 
   const locateCanvasVariable = (key: string) => {
     setActiveTab('canvas');
@@ -366,6 +409,8 @@ export default function App() {
       try {
         const p = await api.open(path);
         setProject(p);
+        hiddenIdsRef.current = readHiddenIds(p.layout);
+        setHiddenIds(hiddenIdsRef.current);
         setNotes(p.layout.notes ?? {});
         setStickies(p.layout.stickies ?? []);
         if (p.skill === "created" || p.skill === "updated") {
@@ -648,7 +693,7 @@ export default function App() {
       );
     }
     if (activeTab === 'canvas') {
-      return <div className="empty-right">在画布上单击一张卡片或共享变量，这里显示它的详情、步骤与备注。</div>;
+      return <div className="empty-right">在画布上单击一张卡片，或从左侧栏选择函数或共享变量，这里显示它的详情、步骤与备注。</div>;
     }
     if (currentEditor && project && ix) {
       if (selectedFileVar) {
@@ -741,6 +786,13 @@ export default function App() {
         <div className="pane-right-in" key={tab + (diffFn?.id ?? activeFileFn?.id ?? selectedFileVar ?? currentEditor?.rel ?? "")}>
           {infoPane()}
         </div>
+        {rail === 'info' && activeTab === 'canvas' && project && (
+          <HiddenCardsPanel
+            items={hiddenFunctionItems}
+            onRestore={restoreCanvasFunction}
+            onRestoreAll={restoreAllCanvasFunctions}
+          />
+        )}
       </>
     );
   };
@@ -759,11 +811,13 @@ export default function App() {
             <div className="tb-r">
               <button
                 className={`icon-btn ${rightToggleActive ? "on" : ""}`}
+                style={{ position: 'relative' }}
                 aria-label="右侧栏"
-                title={activeTab === 'loop' ? '切换任务详情预览栏' : '切换右侧检查器'}
+                title={activeTab === 'loop' ? '切换任务详情预览栏' : hiddenIds.size ? `切换右侧检查器（已隐藏 ${hiddenIds.size} 张卡片）` : '切换右侧检查器'}
                 onClick={toggleRight}
               >
                 {Icon.right}
+                {activeTab === 'canvas' && hiddenIds.size > 0 && <i className="rail-dot" aria-hidden="true" />}
               </button>
             </div>
           )
@@ -1141,6 +1195,8 @@ export default function App() {
                   loopState={loopState}
                   selected={selected}
                   selection={canvasSelection}
+                  hiddenIds={hiddenIds}
+                  onHideFunction={hideCanvasFunction}
                   pageKey={activeCanvasPage?.key ?? null}
                   onPageChange={key => { setCanvasPageKey(key); setCanvasThreads([]); }}
                   filter={{ threads: canvasThreads, only: canvasOnly }}
@@ -1149,7 +1205,7 @@ export default function App() {
                     setSelected(selection ? (selection.kind === 'variable' ? `g:${selection.name}` : selection.fnId) : null);
                     setPicked(null);
                     if (selection) { setRail('info'); setRightOpen(true); }
-                    else if (rail === 'info') setRightOpen(false);
+                    else if (rail === 'info' && hiddenIds.size === 0) setRightOpen(false);
                   }}
                 />
               )}

@@ -1,13 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Background, BaseEdge, ConnectionMode, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useNodesState, type Connection, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
+import { Background, BaseEdge, ConnectionMode, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useNodesState, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
 import { api, type Block, type Draft, type Fn, type LoopState, type ProjectView } from '../api';
 import PrBadges from './PrBadges';
 import { functionProgress, type FunctionPr } from './progress';
-import { roundedPath } from './routing';
-import { finishPositions, snapAlignment, type AlignmentGuide, type Positions } from './interaction';
-import { blockSteps, BOX_WIDTH, frameworkModel, functionSummary, orderedCallIds, routeCall, FRAMEWORK_VIEW, entryLabel, variableAccess, variableAccessSteps, type FrameworkFilter, type Step } from './frameworkModel';
+import { computeCallEdgePoints, roundedPath, type RouteBox, type RouteSide } from './routing';
+import { finishPositions, RIGHT_PAN_THRESHOLD_PX, shouldOpenContextMenuAfterPan, snapAlignment, type AlignmentGuide, type Positions } from './interaction';
+import { blockSteps, BOX_WIDTH, frameworkModel, functionSummary, orderedCallIds, FRAMEWORK_VIEW, entryLabel, type FrameworkFilter, type Step } from './frameworkModel';
 import { createBlockLoader } from './blockLoader';
-import type { RouteBox } from './routing';
 import './framework.css';
 import FlowContents from './FlowContents';
 import FreeCard, {type FreeCardNode} from './FreeCard';
@@ -17,12 +16,16 @@ import {updateSetting, useSettings} from '../settings';
 import { buildCallForest, DEFAULT_CARD_HEIGHT, protectedFunctionIds, instanceCallEdge, type ForestLayout } from './callTree';
 import { createElkLayout } from './elkLayout';
 import { createLayoutGate } from './layoutGate';
-import { applyStepDrafts, callDraft, draftLabels, type ReconcileColor } from './draftModel';
-import { autoSides, edgeDash, EDGE_SIDES_VIEW, handleSide, readSides, reconnectedSides, SIDES, vectors, writeSides } from './edgeSides';
+import { applyStepDrafts, callDraft, type ReconcileColor } from './draftModel';
+import { autoSides, edgeDash, EDGE_SIDES_VIEW, handleSide, readSides, reconnectedSides, SIDES, writeSides } from './edgeSides';
 import { pageForFunction, pageProject, programPages, readPageState, type PageState } from './programPages';
 import { expandedStepBox } from './edgeSides';
 import { resolveExpandCollisions } from './expandPush';
+import { filterCanvasElements } from './hiddenCards';
+import ContextMenu, { type MenuState } from '../ContextMenu';
+import { MI } from '../menuIcons';
 
+const EMPTY_HIDDEN_IDS = new Set<string>();
 const blockKey = (fn: Fn) => `${fn.id}:${fn.hash}`;
 const loadBlocks = createBlockLoader(id => api.blocks(id));
 export const loadFunctionBlocks = (root: string, fn: Fn) => loadBlocks(`${root}:${fn.id}:${fn.hash}`, fn.id);
@@ -34,6 +37,7 @@ export interface FrameworkProps {
   project: ProjectView; focusIds?: string[]; readOnly?: boolean; thumbnail?: boolean; height?: number | string;
   pageKey?: string | null; onPageChange?: (key: string) => void;
   filter?: FrameworkFilter; loopState?: LoopState | null; selected?: string | null; selection?: FrameworkSelection | null;
+  hiddenIds?: ReadonlySet<string>; onHideFunction?: (fnId: string) => void;
   onCreate?: (kind: 'new_thread' | 'new_var') => void;
   onSelect?: (selection: FrameworkSelection | null) => void; onOpenFull?: (id: string) => void;
   onExpandedToolsChange?: (ids: string[]) => void;
@@ -48,8 +52,7 @@ type FunctionData = {
   load: () => void; pick: (step?: Step) => void; hover: (step?: Step | null) => void;
 };
 type FunctionNode = Node<FunctionData, 'function'>;
-type VariableData = { draftKind?: Draft['kind']; name: string; users: string; pick: () => void; hover: (on: boolean) => void; active: boolean };
-type AnyNode = FreeCardNode | FunctionNode | Node<VariableData, 'variable'>;
+type AnyNode = FreeCardNode | FunctionNode;
 
 const FunctionBox = memo(({ data: d, selected }: NodeProps<FunctionNode>) => (
  <div className={`fw-box ${d.expanded ? 'is-expanded' : ''} ${selected ? 'selected' : ''} ${d.focus ? 'focus' : ''} ${d.colorState ? 'reconcile-'+d.colorState : ''}`}
@@ -66,24 +69,22 @@ const FunctionBox = memo(({ data: d, selected }: NodeProps<FunctionNode>) => (
  </div>
 ));
 
-const VariableBox = memo(({ data: d }: NodeProps<Node<VariableData, 'variable'>>) => (
-  <div className={`fw-variable ${d.active ? 'selected' : ''} ${d.draftKind ? 'draft-' + d.draftKind : ''}`} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') d.pick(); }} onClick={d.pick} onMouseEnter={() => d.hover(true)} onMouseLeave={() => d.hover(false)}>
-    <Handle type="target" position={Position.Left} />
-    {d.draftKind && <span className="fw-draft-label">{draftLabels[d.draftKind]}</span>}
-    <strong>{d.name}</strong>
-    <small>{d.users}</small>
-  </div>
-));
-
-type RouteData = { kind?: 'call' | 'then'; straight?: boolean; dragging?: boolean; points?: { x: number; y: number }[]; boxes: RouteBox[]; mode?: 'read' | 'write'; offset: number; highlight?: boolean; dim?: boolean; shared?: boolean; draft?: boolean };
+type RouteData = { kind?: 'call' | 'then'; points?: { x: number; y: number }[]; boxes: RouteBox[]; mode?: 'read' | 'write'; offset: number; highlight?: boolean; dim?: boolean; shared?: boolean; draft?: boolean };
 function CallEdge(p: EdgeProps<Edge<RouteData>>) {
   const d = p.data!;
   const local = d.boxes;
   const points = useMemo(
-    () => d.straight || d.dragging
-      ? [{ x: p.sourceX, y: p.sourceY }, { x: p.targetX, y: p.targetY }]
-      : d.points ?? routeCall({ x: p.sourceX, y: p.sourceY }, { x: p.targetX, y: p.targetY }, local, (p.sourceX + p.targetX) / 2, vectors[p.sourcePosition], vectors[p.targetPosition], d.offset),
-    [d.straight, d.dragging, p.sourceX, p.sourceY, p.targetX, p.targetY, p.sourcePosition, p.targetPosition, local, d.offset, d.points],
+    () =>
+      d.points ??
+      computeCallEdgePoints(
+        { x: p.sourceX, y: p.sourceY },
+        { x: p.targetX, y: p.targetY },
+        local,
+        p.sourcePosition as RouteSide,
+        p.targetPosition as RouteSide,
+        d.offset,
+      ),
+    [p.sourceX, p.sourceY, p.targetX, p.targetY, p.sourcePosition, p.targetPosition, local, d.offset, d.points],
   );
   const isThen = d.kind === 'then';
   const stroke = d.draft ? '#477dc0' : d.mode === 'write' ? '#4b739d' : d.mode === 'read' ? '#87709e' : isThen ? (d.highlight || p.selected ? '#647990' : '#9aa8b8') : (d.highlight || p.selected ? '#526b86' : '#8291a3');
@@ -93,10 +94,11 @@ function CallEdge(p: EdgeProps<Edge<RouteData>>) {
   return <BaseEdge id={p.id} path={roundedPath(points, 6)} markerEnd={p.markerEnd} style={{ stroke, opacity, strokeWidth, strokeDasharray }} />;
 }
 
-const nodeTypes = { free: FreeCard, function: FunctionBox, variable: VariableBox }, edgeTypes = { call: CallEdge };
+const nodeTypes = { free: FreeCard, function: FunctionBox }, edgeTypes = { call: CallEdge };
 
 function Inner(p: FrameworkProps) {
-  const { project, readOnly = false } = p, thumbnail = p.thumbnail ?? (readOnly && !!p.focusIds), rf = useReactFlow<AnyNode>();
+  const { project, readOnly = false } = p, thumbnail = p.thumbnail ?? (readOnly && !!p.focusIds), rf = useReactFlow<AnyNode>(), updateNodeInternals = useUpdateNodeInternals();
+  const hiddenIds = p.hiddenIds ?? EMPTY_HIDDEN_IDS;
   const paginated = !p.focusIds && !thumbnail;
   const pages = useMemo(() => paginated ? programPages(project) : [], [paginated, project]);
   const [internalPageKey, setInternalPageKey] = useState<string | null>(null);
@@ -114,7 +116,10 @@ function Inner(p: FrameworkProps) {
   const activeProject = useMemo(() => activePage ? pageProject(project, activePage) : project, [project, activePage]);
   const initialPageState = useMemo(() => paginated && pageKey ? readPageState(project, pageKey) : { positions: {}, expanded: [], expandedTools: [] }, []);
   const frameRef = useRef<HTMLDivElement>(null);
-  const pan = useRef<{ pointer: number; x: number; y: number; viewport: { x: number; y: number; zoom: number } } | null>(null);
+  const pan = useRef<{ pointer: number; x: number; y: number; viewport: { x: number; y: number; zoom: number }; moved: boolean } | null>(null);
+  const suppressContextMenu = useRef(false);
+  const comboPanned = useRef(false);
+  const [cardMenu, setCardMenu] = useState<MenuState | null>(null);
   const progress = useMemo(() => functionProgress(p.loopState ?? null), [p.loopState]);
   const model = useMemo(() => frameworkModel(activeProject, { ...p.filter, focusIds: p.focusIds, touched: new Set(progress.keys()) }), [activeProject, p.filter, p.focusIds, progress]);
   const [expanded,setExpanded] = useState<Set<string>>(()=>new Set(initialPageState.expanded));
@@ -122,7 +127,7 @@ function Inner(p: FrameworkProps) {
   const [deepOpen,setDeepOpen] = useState<Set<string>>(new Set());
   const fitCanvas=()=>rf.fitView({padding:thumbnail ? .1 : {top:'64px',left:'30px',right:'70px',bottom:'28px'},maxZoom:1});
   const [snap,setSnap] = useState(true), [dots,setDots] = useState(true), [foldTools,setFoldTools] = useState(false), [menu,setMenu] = useState<'settings'|'help'|null>(null), [showArchived,setShowArchived] = useState(false);
-  const [ready,setReady] = useState(false), [isDragging,setIsDragging] = useState(false);
+  const [ready,setReady] = useState(false);
   const [guides,setGuides] = useState<AlignmentGuide[]>([]);
   const ownHistory = useRef(createCanvasHistory()), history = p.history ?? ownHistory.current;
   const [,historyVersion] = useState(0);
@@ -176,7 +181,6 @@ function Inner(p: FrameworkProps) {
     void Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker)).then(() => { if (!cancelled && Object.keys(result).length) setBlocks(old => ({ ...old, ...result })); });
     return () => { cancelled = true; };
   }, [model, root]);
-  useEffect(() => { if (pin?.kind !== 'variable') return; for (const f of activeProject.functions) if (f.globals.includes(pin.name) || f.writes.includes(pin.name)) read(f); }, [pin, activeProject, read]);
   const lastSelected = useRef<string | null>(null);
   const pick = (s: FrameworkSelection) => {
     if (s.kind !== 'variable') lastSelected.current = s.fnId;
@@ -235,6 +239,7 @@ function Inner(p: FrameworkProps) {
     setLaid(null);
     setNodes([]);
     setSelectedEdge(null);
+    setCardMenu(null);
     setHover(null);
     setPin(null);
     pendingViewport.current = nextState.viewport ?? null;
@@ -286,13 +291,15 @@ function Inner(p: FrameworkProps) {
   }, [layoutKey]);
   useEffect(() => {
     if (!laid) return;
-    const used = new Set(model.functions.flatMap(f => [...f.globals, ...f.writes]));
-    const variables = thumbnail?[]:activeProject.globals.filter(v => used.has(v.name) || p.drafts?.some(d => d.name === v.name));
-    const basePositions = { ...laid.positions, ...savedRef.current };
-    const positions = resolveExpandCollisions(basePositions, actualSizes, new Set(forest.nodes.filter(n=>expanded.has(n.fn.id)).map(n=>n.id)));
+    const visibleForestNodes = forest.nodes.filter(n => !hiddenIds.has(n.fn.id));
+    const basePositions = Object.fromEntries(
+      visibleForestNodes
+        .map(n => [n.id, savedRef.current[n.id] ?? laid.positions[n.id]] as const)
+        .filter((entry): entry is [string, [number, number]] => !!entry[1]),
+    );
+    const positions = resolveExpandCollisions(basePositions, actualSizes, new Set(visibleForestNodes.filter(n => expanded.has(n.fn.id)).map(n => n.id)));
     const byId = new Map(activeProject.functions.map(f => [f.id, f]));
-    const maxY = laid.trees.length ? Math.max(...laid.trees.map(t => t.y + t.height)) : 0;
-    const fresh: AnyNode[] = forest.nodes.filter(n => positions[n.id]).map(instance => {
+    const fresh: AnyNode[] = visibleForestNodes.filter(n => positions[n.id]).map(instance => {
       const f = instance.fn;
       const [x, y] = positions[instance.id], owner = model.colors.has(instance.tree) ? instance.tree : 'other';
       return {
@@ -317,27 +324,39 @@ function Inner(p: FrameworkProps) {
       };
     });
 
-    variables.forEach(v => {
-      const [x, y] = savedRef.current[`g:${v.name}`] ?? [16 + (variables.indexOf(v) % 4) * 248, maxY + 80 + Math.floor(variables.indexOf(v) / 4) * 116];
-      const users = model.functions.filter(f => f.globals.includes(v.name) || f.writes.includes(v.name));
-      fresh.push({
-        id: `g:${v.name}`, type: 'variable', position: { x, y }, width: 224, initialHeight: 92, draggable: false,
-        data: {
-          draftKind: p.drafts?.filter(d => (d.kind === 'new_var' || d.kind === 'del_var') && d.name === v.name).at(-1)?.kind,
-          name: v.name, users: users.map(f => `${f.name} ${f.writes.includes(v.name) ? '写' : '读'}`).join(' · '),
-          active: active?.kind === 'variable' && active.name === v.name,
-          pick: () => pick({ kind: 'variable', name: v.name }), hover: on => setHover(on ? { kind: 'variable', name: v.name } : null),
-        },
-      });
-    });
     for(const d of (thumbnail?[]:[...(p.drafts??[]),...(showArchived?p.archivedDrafts??[]:[])]).filter(d=>d.kind==='free_card')) {
       const editable=!readOnly&&!thumbnail&&!(p.archivedDrafts??[]).some(a=>a.id===d.id)&&(!p.editableDraftIds||p.editableDraftIds.includes(d.id));
       fresh.push({id:d.id,type:'free',position:{x:d.x??0,y:d.y??0},style:{width:d.w??280,height:d.h??160},width:d.w??280,height:d.h??160,draggable:editable,
        data:{draft:d,editing:editable,save:d=>p.onDraft?.(d)}});
     }
-    setNodes(old => fresh.map(n => { const previous = old.find(x => x.id === n.id); return previous ? { ...previous, ...n, position: drag.current ? previous.position : n.position, selected: previous.selected, measured: previous.measured } : n; }));
+    setNodes(old => fresh.map(n => {
+      const previous = old.find(x => x.id === n.id);
+      if (!previous) return n;
+      const sizeChanged =
+        previous.width !== n.width ||
+        (previous.type === 'function' && n.type === 'function' && previous.data.expanded !== n.data.expanded);
+      return {
+        ...previous,
+        ...n,
+        position: drag.current ? previous.position : n.position,
+        selected: previous.selected,
+        ...(sizeChanged ? {} : { measured: previous.measured }),
+      };
+    }));
     setReady(true);
-  }, [laid, forest, actualSizes, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, persistPage]);
+  }, [laid, forest, actualSizes, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, persistPage, hiddenIds]);
+
+  const expandedHandleKey = forest.nodes
+    .filter(n => !hiddenIds.has(n.fn.id))
+    .map(n => `${n.id}:${expanded.has(n.fn.id)}:${actualSizes[n.id]?.width ?? BOX_WIDTH}`)
+    .join('|');
+  useEffect(() => {
+    const ids = forest.nodes.filter(n => !hiddenIds.has(n.fn.id)).map(n => n.id);
+    if (!ids.length) return;
+    const raf = requestAnimationFrame(() => updateNodeInternals(ids));
+    return () => cancelAnimationFrame(raf);
+  }, [expandedHandleKey, deepOpen, hiddenIds, updateNodeInternals]);
+
   useEffect(() => {
     setHeights(old => {
       const changed = nodes.filter(n => n.type === 'function' && n.measured?.height && old.get(n.id) !== n.measured.height);
@@ -394,9 +413,9 @@ function Inner(p: FrameworkProps) {
   };
   const dragBefore=useRef<Positions>({});
   const startNodeDrag = () => {
+    setCardMenu(null);
     userView.current = true;
     drag.current = true;
-    setIsDragging(true);
     dragBefore.current = { ...savedRef.current, ...Object.fromEntries(nodes.map(n => [n.id, [n.position.x, n.position.y] as [number, number]])) };
     layoutGate.current.freeze();
     setHover(null);
@@ -417,24 +436,26 @@ function Inner(p: FrameworkProps) {
     const functions=final.filter(n=>n.type!=='free');
     if(functions.length){savePositions(functions);const before=dragBefore.current,after={...savedRef.current};history.push({undo:()=>restorePositions(before),redo:()=>restorePositions(after)});}
     for(const n of final)if(n.type==='free')p.onDraft?.({...n.data.draft,x:n.position.x,y:n.position.y});
-    history.end();setGuides([]);drag.current = false; setIsDragging(false); layoutGate.current.release();
+    history.end();setGuides([]);drag.current = false; layoutGate.current.release();
   };
   const routeBoxes = useMemo(() => nodes.map(n => ({ id:n.id, ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT })), [obstacleGeometry]);
   const edges = useMemo(() => {
     const result: Edge<RouteData>[] = [], ids = new Set(nodes.map(n => n.id));
+    const treeOf = new Map(forest.nodes.map(n => [n.id, n.tree]));
     const obstacles = (from: string, to: string) => routeBoxes.filter(box=>box.id!==from&&box.id!==to);
     const pushCall = (e: typeof forest.edges[number]) => {
       const { from, to, id, kind = 'call' } = e;
       if (!ids.has(from) || !ids.has(to)) return;
       const source = nodes.find(n => n.id === from)!, targetNode = nodes.find(n => n.id === to)!;
       if (source.type !== 'function' || targetNode.type !== 'function') return;
-      const box = (n: AnyNode) => ({ ...n.position, width: n.measured?.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT });
+      const box = (n: AnyNode) => ({ ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT });
       const manual = readSides(edgeLayout, id), automatic = autoSides(box(source), box(targetNode));
       const sourceSide = manual.source ?? automatic.source, targetSide = manual.target ?? automatic.target;
       const manualRoute = !!manual.source || !!manual.target;
       const originalSource = laid?.positions[from], originalTarget = laid?.positions[to];
       const moved = !!originalSource && !!originalTarget && (source.position.x !== originalSource[0] || source.position.y !== originalSource[1] || targetNode.position.x !== originalTarget[0] || targetNode.position.y !== originalTarget[1]);
-      const straight = !manualRoute && !moved;
+      const sameTree = treeOf.get(from) === treeOf.get(to);
+      const useDefaultPorts = !manualRoute && !moved && sameTree;
       const callerFnId = e.callerFnId ?? source.data.fn.id;
       const draft = !!e.draft || !!p.drafts?.some(d => d.kind === 'add_call' && d.fnId === callerFnId && d.after === targetNode.data.fn.id);
       const highlight = !!hoveredId && (source.data.fn.id === hoveredId || targetNode.data.fn.id === hoveredId || (kind === 'then' && callerFnId === hoveredId));
@@ -444,11 +465,11 @@ function Inner(p: FrameworkProps) {
       const markerColor = draft ? '#477dc0' : isThen ? (highlight || selectedEdge === id ? '#647990' : '#9aa8b8') : (highlight || selectedEdge === id ? '#526b86' : '#8291a3');
       result.push({
         id, source: from, target: to,
-        sourceHandle: straight ? defaultSourceHandle : `source:${sourceSide}`,
-        targetHandle: straight ? defaultTargetHandle : `target:${targetSide}`,
+        sourceHandle: useDefaultPorts ? defaultSourceHandle : `source:${sourceSide}`,
+        targetHandle: useDefaultPorts ? defaultTargetHandle : `target:${targetSide}`,
         type: 'call', selected: selectedEdge === id, reconnectable: !readOnly && !thumbnail,
         markerEnd: { type: MarkerType.ArrowClosed, width: isThen ? 7 : 10, height: isThen ? 7 : 10, color: markerColor },
-        data: { kind, straight, dragging:isDragging, boxes: obstacles(from, to), offset: 0, draft, highlight, dim: !!p.filter?.threads?.length && !p.filter.threads.some(r=>r===source.data.fn.id||project.threadMap.groups[r]?.includes(source.data.fn.id)) },
+        data: { kind, boxes: obstacles(from, to), offset: 0, draft, highlight, dim: !!p.filter?.threads?.length && !p.filter.threads.some(r=>r===source.data.fn.id||project.threadMap.groups[r]?.includes(source.data.fn.id)) },
       });
     };
     forest.edges.forEach(pushCall);
@@ -463,8 +484,8 @@ function Inner(p: FrameworkProps) {
         const stepBox=expandedStepBox({...from.position,width:from.measured?.width??from.width??BOX_WIDTH,height:from.measured?.height??from.initialHeight??DEFAULT_CARD_HEIGHT},step);
         const targetBox={...target.position,width:target.measured?.width??target.width??BOX_WIDTH,height:target.measured?.height??target.initialHeight??DEFAULT_CARD_HEIGHT};
         const sides=autoSides(stepBox,targetBox,true);
-        if(existing){existing.sourceHandle=`step-source:${step.id}`;existing.targetHandle=`target:${sides.target}`;existing.zIndex=5;existing.data={...existing.data!,straight:false};}
-        else result.push({id:`expanded-call:${from.id}:${target.id}`,source:from.id,target:target.id,sourceHandle:`step-source:${step.id}`,targetHandle:`target:${sides.target}`,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#8291a3'},data:{kind:'call',dragging:isDragging,boxes:obstacles(from.id,target.id),offset:0}});
+        if(existing){existing.sourceHandle=`step-source:${step.id}`;existing.targetHandle=`target:${sides.target}`;existing.zIndex=5;}
+        else result.push({id:`expanded-call:${from.id}:${target.id}`,source:from.id,target:target.id,sourceHandle:`step-source:${step.id}`,targetHandle:`target:${sides.target}`,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#8291a3'},data:{kind:'call',boxes:obstacles(from.id,target.id),offset:0}});
       }
     }
     const endpoint=(id:string|undefined,source:boolean)=>{
@@ -479,32 +500,8 @@ function Inner(p: FrameworkProps) {
 
     for(const d of [...(p.drafts??[]),...(showArchived?p.archivedDrafts??[]:[])])if(d.kind==='free_link'){const a=endpoint(d.from,true),b=endpoint(d.to,false);if(a&&b)result.push({id:d.id,source:a.node,target:b.node,sourceHandle:a.handle,targetHandle:b.handle,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#477dc0'},data:{boxes:routeBoxes,offset:0,draft:true}});}
 
-    for (const draft of p.drafts ?? []) {
-      if (!active || draft.kind !== 'new_var' || !draft.name) continue;
-      const target = `g:${draft.name}`; if (!ids.has(target)) continue;
-      for (const n of nodes) {
-        if (n.type !== 'function' || !Array.isArray(draft.meta?.fnIds) || !draft.meta.fnIds.includes(n.data.fn.id) || (active.kind === 'variable' ? active.name !== draft.name : active.fnId !== n.data.fn.id)) continue;
-        result.push({ id: `draft-access:${draft.id}:${n.id}`, source: n.id, target, sourceHandle: 'access', type: 'call', data: { boxes: obstacles(n.id, target), mode: draft.meta?.access === 'write' ? 'write' : 'read', offset: 0 } });
-      }
-    }
-    if (active) {
-      const names = active.kind === 'variable' ? [active.name] : activeProject.globals.map(v => v.name);
-      for (const name of names) {
-        const target = `g:${name}`; if (!ids.has(target)) continue;
-        for (const n of nodes) {
-          if (n.type !== 'function' || (active.kind !== 'variable' && n.data.fn.id !== active.fnId)) continue;
-          const accesses = active.kind === 'step' ? [{ step: active.step, ...variableAccess(active.step.block.code, name) }] : variableAccessSteps(steps[n.data.fn.id] ?? [], name);
-          for (const { step: _s, ...access } of accesses) {
-            for (const mode of ['read', 'write'] as const) {
-              if (!access[mode]) continue;
-              result.push({ id: `${mode}:${n.id}:${_s.id}:${name}`, source: n.id, target, sourceHandle: 'access', type: 'call', data: { boxes: obstacles(n.id, target), mode, offset: 0 }, markerEnd: { type: MarkerType.ArrowClosed, width: 10, height: 10, color: mode === 'write' ? 'var(--accent)' : 'var(--ai)' } });
-            }
-          }
-        }
-      }
-    }
-    return result;
-  }, [activeProject, nodes, steps, active, p.drafts, model, forest, laid, edgeLayout, selectedEdge, readOnly, thumbnail, routeBoxes, hoveredId, expanded, flowGraphs, p.filter, showArchived, p.archivedDrafts, isDragging]);
+    return filterCanvasElements(nodes, result, hiddenIds).edges;
+  }, [activeProject, nodes, p.drafts, forest, laid, edgeLayout, selectedEdge, readOnly, thumbnail, routeBoxes, hoveredId, expanded, flowGraphs, p.filter, showArchived, p.archivedDrafts, hiddenIds, project.threadMap.groups]);
   const newFreeCard=useCallback(()=>{
     if(readOnly||thumbnail||!p.onDraft)return;
     const rect=frameRef.current?.getBoundingClientRect();
@@ -523,6 +520,9 @@ function Inner(p: FrameworkProps) {
     };
     const startPan = (event: MouseEvent) => {
       lastPoint = { x: event.clientX, y: event.clientY };
+      comboPanned.current = true;
+      suppressContextMenu.current = true;
+      setCardMenu(null);
       userView.current = true;
       setHover(null);
       frameRef.current?.classList.add('is-panning');
@@ -567,37 +567,63 @@ function Inner(p: FrameworkProps) {
     };
   }, [paginated, readOnly, thumbnail, rf]);
 
+  const visibleFnCount = nodes.filter(n => n.type === 'function').length;
+
   return (
     <div
       ref={frameRef}
       className={`framework ${thumbnail ? 'thumbnail' : ''} ${ready ? 'is-ready' : ''}`}
       style={{ height: p.height ?? '100%' }}
-      onContextMenu={e => e.preventDefault()}
+      onContextMenu={e => {
+        e.preventDefault();
+        suppressContextMenu.current = false;
+        comboPanned.current = false;
+        setCardMenu(null);
+      }}
       onPointerDownCapture={e => {
         if(e.button===0&&!(e.target as HTMLElement).closest('input,textarea,button,[contenteditable=true]'))e.currentTarget.focus({preventScroll:true});
         if (e.button !== 2 || drag.current) return;
         e.preventDefault();
-        userView.current = true;
-        setHover(null);
-        pan.current = { pointer: e.pointerId, x: e.clientX, y: e.clientY, viewport: rf.getViewport() };
-        e.currentTarget.setPointerCapture(e.pointerId);
-        e.currentTarget.classList.add('is-panning');
+        suppressContextMenu.current = false;
+        comboPanned.current = false;
+        pan.current = { pointer: e.pointerId, x: e.clientX, y: e.clientY, viewport: rf.getViewport(), moved: false };
       }}
       onPointerMoveCapture={e => {
         const start = pan.current;
         if (!start || start.pointer !== e.pointerId) return;
+        const dx = e.clientX - start.x;
+        const dy = e.clientY - start.y;
+        if (!start.moved) {
+          if (Math.hypot(dx, dy) <= RIGHT_PAN_THRESHOLD_PX) return;
+          start.moved = true;
+          userView.current = true;
+          setHover(null);
+          setCardMenu(null);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            /* 指针已释放时忽略 */
+          }
+          e.currentTarget.classList.add('is-panning');
+        }
         e.preventDefault();
-        void rf.setViewport({ ...start.viewport, x: start.viewport.x + e.clientX - start.x, y: start.viewport.y + e.clientY - start.y });
+        void rf.setViewport({ ...start.viewport, x: start.viewport.x + dx, y: start.viewport.y + dy });
       }}
       onPointerUpCapture={e => {
-        if (pan.current?.pointer !== e.pointerId) return;
+        const current = pan.current;
+        if (!current || current.pointer !== e.pointerId) return;
         pan.current = null;
+        if (current.moved) {
+          suppressContextMenu.current = true;
+          if (paginated && !readOnly && !thumbnail) persistPage({ viewport: rf.getViewport() });
+        }
         if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
         e.currentTarget.classList.remove('is-panning');
-        if (paginated && !readOnly && !thumbnail) persistPage({ viewport: rf.getViewport() });
       }}
       onLostPointerCapture={e => {
-        if (pan.current?.pointer !== e.pointerId) return;
+        const current = pan.current;
+        if (!current || current.pointer !== e.pointerId) return;
+        if (current.moved) suppressContextMenu.current = true;
         pan.current = null;
         e.currentTarget.classList.remove('is-panning');
       }}
@@ -618,10 +644,35 @@ function Inner(p: FrameworkProps) {
         isValidConnection={c => reconnecting.current ? c.source === reconnecting.current.source && c.target === reconnecting.current.target : c.source !== c.target && nodes.some(n => n.id === c.source && (n.type === 'function'||n.type==='free')) && nodes.some(n => n.id === c.target && (n.type === 'function'||n.type==='free'))}
         onConnectEnd={(event, state) => { if (reconnecting.current || state.isValid || !state.fromNode) return; const point = 'clientX' in event ? event : event.changedTouches[0]; const id = document.elementFromPoint(point.clientX, point.clientY)?.closest('.react-flow__node-function')?.getAttribute('data-id'); if (id) connect({ source: state.fromNode.id, target: id, sourceHandle: state.fromHandle?.id ?? null, targetHandle: null }); }}
         onEdgeClick={(_, edge) => setSelectedEdge(edge.id)} onEdgeDoubleClick={(_, edge) => { if (!readOnly && !thumbnail) restoreEdge(edge.id); }}
+        onNodeContextMenu={(event, node) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const allow = shouldOpenContextMenuAfterPan({
+            distancePx: suppressContextMenu.current ? RIGHT_PAN_THRESHOLD_PX + 1 : 0,
+            comboPanned: comboPanned.current,
+          });
+          suppressContextMenu.current = false;
+          comboPanned.current = false;
+          if (!allow || readOnly || thumbnail || node.type !== 'function' || !p.onHideFunction) {
+            setCardMenu(null);
+            return;
+          }
+          setCardMenu({
+            x: event.clientX,
+            y: event.clientY,
+            items: [
+              {
+                label: '隐藏卡片',
+                icon: MI.eyeOff,
+                onClick: () => p.onHideFunction!(node.data.fn.id),
+              },
+            ],
+          });
+        }}
         deleteKeyCode={null} zoomOnDoubleClick={false} panOnDrag={false} selectionOnDrag={!readOnly && !thumbnail} selectionMode={SelectionMode.Partial} paneDragThreshold={4}
-        onMoveStart={e => { if (e) userView.current = true; }}
+        onMoveStart={e => { if (e) userView.current = true; setCardMenu(null); }}
         onMoveEnd={(e, viewport) => { if (e && paginated && !readOnly && !thumbnail) persistPage({ viewport }); }}
-        onPaneClick={() => { setSelectedEdge(null); setPin(null); p.onSelect?.(null); }}
+        onPaneClick={() => { setSelectedEdge(null); setCardMenu(null); setPin(null); p.onSelect?.(null); }}
         onNodeDragStart={startNodeDrag} onNodeDrag={alignNode} onNodeDragStop={finishNodeDrag}
       >
         {dots&&<Background gap={20} size={.6} color="#e9e9e9"/>}
@@ -648,6 +699,10 @@ function Inner(p: FrameworkProps) {
       </ReactFlow>
       {!!guides.length&&<svg className="fw-alignment" aria-hidden="true">{guides.map((g,i)=>{const a=rf.flowToScreenPosition(g.axis==='x'?{x:g.value,y:g.from}:{x:g.from,y:g.value}),b=rf.flowToScreenPosition(g.axis==='x'?{x:g.value,y:g.to}:{x:g.to,y:g.value}),r=frameRef.current!.getBoundingClientRect();return <line key={i} x1={a.x-r.left} y1={a.y-r.top} x2={b.x-r.left} y2={b.y-r.top}/>;})}</svg>}
       {!model.functions.length && <div className="fw-empty">当前筛选没有匹配的函数</div>}
+      {model.functions.length > 0 && visibleFnCount === 0 && ready && (
+        <div className="fw-empty">当前视图卡片已全部隐藏，可在右侧栏「已隐藏卡片」中恢复</div>
+      )}
+      {cardMenu && <ContextMenu {...cardMenu} onClose={() => setCardMenu(null)} />}
     </div>
   );
 }

@@ -81,6 +81,44 @@ test('并发读写同一个 layout.json 串行执行且不互相覆盖', async (
   }
 });
 
+test('framework.v4.hidden 与其他视图并发保存互不覆盖、空对象删除且项目间隔离', async () => {
+  const dirA = tempDir();
+  const dirB = tempDir();
+  try {
+    const fileA = path.join(dirA, '.vibec', 'layout.json');
+    const fileB = path.join(dirB, '.vibec', 'layout.json');
+    const applyLayoutView = (file, view, positions) =>
+      atomicUpdateJson(file, (layout) => {
+        if (!layout.views || typeof layout.views !== 'object' || Array.isArray(layout.views)) layout.views = {};
+        if (Object.keys(positions).length === 0) delete layout.views[view];
+        else layout.views[view] = positions;
+      });
+
+    await Promise.all([
+      applyLayoutView(fileA, 'framework.v4', { 'page:main': { positions: { 'main@root': [16, 36] }, expanded: [], expandedTools: [] } }),
+      applyLayoutView(fileA, 'framework.v4.edgeSides', { 'edge:1': [2, 0] }),
+      applyLayoutView(fileA, 'framework.v4.hidden', { 'src/main.c#Key_Init': true }),
+      applyLayoutView(fileB, 'framework.v4.hidden', { 'src/other.c#Helper': true }),
+    ]);
+
+    const savedA = readJsonFile(fileA, {});
+    const savedB = readJsonFile(fileB, {});
+    assert.deepEqual(savedA.views['framework.v4.hidden'], { 'src/main.c#Key_Init': true });
+    assert.deepEqual(savedA.views['framework.v4.edgeSides'], { 'edge:1': [2, 0] });
+    assert.ok(savedA.views['framework.v4']['page:main']);
+    assert.deepEqual(savedB.views['framework.v4.hidden'], { 'src/other.c#Helper': true });
+
+    await applyLayoutView(fileA, 'framework.v4.hidden', {});
+    const afterRestoreA = readJsonFile(fileA, {});
+    assert.equal('framework.v4.hidden' in afterRestoreA.views, false);
+    assert.deepEqual(afterRestoreA.views['framework.v4.edgeSides'], { 'edge:1': [2, 0] });
+    assert.deepEqual(readJsonFile(fileB, {}).views['framework.v4.hidden'], { 'src/other.c#Helper': true });
+  } finally {
+    fs.rmSync(dirA, { recursive: true, force: true });
+    fs.rmSync(dirB, { recursive: true, force: true });
+  }
+});
+
 test('串行队列里前一个任务失败不影响后续任务', async () => {
   const order = [];
   const failing = serializeWrite(() => {

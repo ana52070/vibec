@@ -1,6 +1,12 @@
 export type Positions = Record<string, [number, number]>;
 export interface SnapBox { id: string; x: number; y: number; width: number; height: number }
 export interface AlignmentGuide { axis: 'x' | 'y'; value: number; from: number; to: number }
+export const RIGHT_PAN_THRESHOLD_PX = 4;
+
+export function shouldOpenContextMenuAfterPan(state: { distancePx: number; comboPanned: boolean }): boolean {
+  return !state.comboPanned && state.distancePx <= RIGHT_PAN_THRESHOLD_PX;
+}
+
 export function snapAlignment(moving: SnapBox, others: SnapBox[], zoom: number, threshold = 6) {
  const position = { x: moving.x, y: moving.y }, guides: AlignmentGuide[] = [];
  for (const axis of ['x', 'y'] as const) {

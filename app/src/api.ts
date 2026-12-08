@@ -125,7 +125,7 @@ export interface ProjectView {
   /** 打开时 .vibec/SKILL.md 的同步结果：created / updated / same */
   skill?: string;
   findings?: Finding[];
-  layout: { views: Record<string, Record<string, [number, number]>> & { 'framework.v4'?: Record<string, import('./canvas/programPages').PageState> }; notes?: Record<string, string>; stickies?: Sticky[]; answers?: Record<string, Answer> };
+  layout: { views: Record<string, Record<string, [number, number]>> & { 'framework.v4'?: Record<string, import('./canvas/programPages').PageState>; 'framework.v4.hidden'?: Record<string, true> }; notes?: Record<string, string>; stickies?: Sticky[]; answers?: Record<string, Answer> };
 }
 
 export interface Answer {
@@ -247,6 +247,8 @@ const loopPost = async <T,>(op: string, data: object): Promise<T> => {
   const r = await fetch(`/__vibec/loop/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   if (!r.ok) throw new Error(await r.text()); return r.json();
 };
+export type LayoutViewPayload = Record<string, [number, number]> | Record<string, import('./canvas/programPages').PageState> | Record<string, true>;
+
 const web = {
   aiConfig: (): Promise<AiConfig> => getJson('/__vibec/ai/config'),
   aiSave: (config: AiSave): Promise<AiConfig> => aiPost('set', config),
@@ -320,7 +322,7 @@ const web = {
     if (!r.ok) throw new Error(await r.text());
     return (await r.json()) as Block[];
   },
-  saveLayout: async (view: string, positions: Record<string, [number, number]> | Record<string, import('./canvas/programPages').PageState>) => {
+  saveLayout: async (view: string, positions: LayoutViewPayload) => {
     const r = await fetch("/__vibec/layout", { method: "POST", body: JSON.stringify({ view, positions }) });
     if (!r.ok) throw new Error(await r.text());
   },
@@ -377,12 +379,21 @@ export const api = inTauri
       fileLineChanges: (rel: string) => invoke<LineChanges>("file_line_changes", { rel }),
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),
-      saveLayout: (view: string, positions: Record<string, [number, number]> | Record<string, import('./canvas/programPages').PageState>) => invoke<void>("save_layout", { view, positions }),
+      saveLayout: (view: string, positions: LayoutViewPayload) => invoke<void>("save_layout", { view, positions }),
       saveNotes: (notes: Record<string, string>, stickies: Sticky[]) => invoke<void>("save_notes", { notes, stickies }),
       gitInfo: (ref?: string, author?: string) => invoke<GitInfo>("git_info", { logRef: ref || null, author: author || null }),
       gitChanges: (target: string) => invoke<Changes>("git_changes", { target }),
     }
   : web;
+
+// 串行化布局写入，避免不同模块并发 saveLayout 时发生写乱序。
+let layoutSaveQueue: Promise<void> = Promise.resolve();
+const rawSaveLayout = api.saveLayout;
+api.saveLayout = (view, positions) => {
+  const task = layoutSaveQueue.catch(() => {}).then(() => rawSaveLayout(view, positions));
+  layoutSaveQueue = task.catch(() => {});
+  return task;
+};
 
 // 外壳、任务页与草稿托盘共用请求队列；变更后不复用旧的状态读取。
 const loopRequests=createLoopRequests<LoopState>();

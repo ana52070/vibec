@@ -16,6 +16,7 @@ import {
 } from './frameworkModel';
 import { loadFunctionBlocks, type FrameworkSelection } from './Framework';
 import { applyStepDrafts, draftLabels, type DraftStep } from './draftModel';
+import { scrollSourceContainerToHighlight } from './sourceScroll';
 
 const THREAD_DOT_COLORS = [
   '#4f83c7',
@@ -43,6 +44,7 @@ function Source({
   hiFrom,
   hiTo,
   version,
+  open,
 }: {
   file: string;
   from: number;
@@ -50,6 +52,7 @@ function Source({
   hiFrom?: number;
   hiTo?: number;
   version: number;
+  open: boolean;
 }) {
   const [source, setSource] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -92,13 +95,12 @@ function Source({
   }, [source, from, to]);
 
   useEffect(() => {
-    if (!parsed || !hiFrom || hiFrom <= 0) return;
+    if (!open || !parsed || !hiFrom || hiFrom <= 0) return;
     const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    boxRef.current?.querySelector('.hi')?.scrollIntoView({
-      block: 'nearest',
-      behavior: reduce ? 'auto' : 'smooth',
-    });
-  }, [parsed, hiFrom, hiTo]);
+    const container = boxRef.current;
+    const hiEl = container?.querySelector('.hi');
+    scrollSourceContainerToHighlight(container, hiEl, { open, reduceMotion: !!reduce });
+  }, [open, parsed, hiFrom, hiTo]);
 
   if (from <= 0) return <p className="fw-ins-muted">草稿函数，尚未写入源码</p>;
   if (error) return <p className="fw-ins-error" role="alert">读取失败：{error}</p>;
@@ -619,7 +621,7 @@ export default function FrameworkInspector(p: Props) {
             </summary>
             <div className="fw-ins-source-body">
               {file ? (
-                <Source file={file} from={line} to={fn.endLine} hiFrom={hiFrom} hiTo={hiTo} version={version} />
+                <Source file={file} from={line} to={fn.endLine} hiFrom={hiFrom} hiTo={hiTo} version={version} open={sourceOpen} />
               ) : (
                 <p className="fw-ins-muted">草稿函数，尚未写入源码</p>
               )}

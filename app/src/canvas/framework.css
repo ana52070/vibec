@@ -81,7 +81,7 @@
  background:var(--thread-bg);
  box-shadow:var(--shadow-1);
  cursor:grab;
- transition:width 220ms cubic-bezier(.2,.8,.2,1),box-shadow 160ms ease-out,border-color 160ms ease-out;
+ transition:box-shadow 160ms ease-out,border-color 160ms ease-out;
 }
 .fw-box:hover { box-shadow:0 4px 12px #26364a1c; }
 .fw-box:active,.framework:has(.react-flow__node.dragging) .fw-box,.framework .react-flow__node.dragging>.fw-box { cursor:grabbing; }
@@ -452,3 +452,106 @@
 .fw-commit-code>section { min-width:0;background:var(--surface);padding:16px; }
 .fw-commit-code pre { font:11px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:54vh;overflow:auto; }
 .fw-commit-dialog>footer { display:flex;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--rule); }
+
+/* ===================== 7. 右栏底部「已隐藏卡片」区（HiddenCardsPanel） ===================== */
+.fw-hidden-panel {
+ flex:none;
+ border-top:1px solid var(--rule);
+ background:var(--surface);
+ color:var(--ink);
+ padding:10px 14px 12px;
+ display:flex;
+ flex-direction:column;
+ gap:8px;
+ max-height:220px;
+ min-height:0;
+}
+.fw-hidden-head {
+ display:flex;
+ align-items:center;
+ gap:6px;
+ font-size:11.5px;
+ font-weight:600;
+ color:var(--mute);
+}
+.fw-hidden-all {
+ margin-left:auto;
+ min-height:0;
+ padding:2px 8px;
+ border:1px solid var(--rule);
+ border-radius:var(--r-sm);
+ background:transparent;
+ color:var(--ink-2);
+ font-size:11px;
+ line-height:18px;
+}
+.fw-hidden-all:hover:not(:disabled) {
+ border-color:var(--accent);
+ color:var(--accent);
+ background:var(--acc-bg);
+}
+.fw-hidden-list {
+ list-style:none;
+ margin:0;
+ padding:0;
+ display:flex;
+ flex-direction:column;
+ gap:5px;
+ overflow-y:auto;
+ min-height:0;
+}
+.fw-hidden-item {
+ display:flex;
+ align-items:center;
+ gap:8px;
+ min-width:0;
+ padding:5px 8px;
+ border:1px solid var(--rule2);
+ border-radius:var(--r-sm);
+ background:var(--bg);
+}
+.fw-hidden-meta {
+ flex:1;
+ min-width:0;
+ display:flex;
+ flex-direction:column;
+ gap:1px;
+}
+.fw-hidden-meta strong {
+ font:600 11.5px/16px var(--mono);
+ color:var(--ink);
+ overflow:hidden;
+ text-overflow:ellipsis;
+ white-space:nowrap;
+}
+.fw-hidden-meta small {
+ font:10.5px/14px var(--mono);
+ color:var(--mute);
+ overflow:hidden;
+ text-overflow:ellipsis;
+ white-space:nowrap;
+}
+.fw-hidden-restore {
+ flex:none;
+ min-height:0;
+ padding:3px 9px;
+ border:1px solid var(--rule-strong);
+ border-radius:var(--r-sm);
+ background:var(--surface);
+ color:var(--ink-2);
+ font-size:11px;
+ line-height:16px;
+}
+.fw-hidden-restore:hover:not(:disabled) {
+ border-color:var(--accent);
+ color:var(--accent);
+ background:var(--acc-bg);
+}
+.fw-hidden-empty {
+ margin:0;
+ font-size:11.5px;
+ line-height:1.5;
+ color:var(--mute);
+}
+
+.pane-right-in { overflow:hidden; }
