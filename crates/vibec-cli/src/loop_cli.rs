@@ -21,13 +21,16 @@ pub enum LoopCmd {
         #[arg(long, requires = "json")]
         no_graph: bool,
     },
-    /// 从标准输入读取动作 JSON（界面共用协议）
+    /// 从标准输入读取动作 JSON：save_drafts {drafts}、create_issue {title,needs}、append_needs {issueId,needs} 等（界面共用协议）
     Act {
         #[arg(long)]
         json: bool,
     },
     /// 生成本轮 AI 提示词
     Prompt {
+        #[arg(long)]
+        /// 补写说明范围 JSON：{fnIds?:[],allMissing?:bool,stale?:bool}，按 skill 写 annotations.json，不走 PR
+        annotate: Option<String>,
         #[arg(long, value_delimiter = ',')]
         issues: Vec<u32>,
         #[arg(long, value_delimiter = ',')]
@@ -39,6 +42,8 @@ pub enum LoopCmd {
     },
     /// 写入最终 PR 功能汇总，输入 JSON 字符串或 {summary}（支持 Markdown 分点排版）
     Summary {
+        #[arg(long)]
+        agent: Option<String>,
         issue_id: u32,
         #[arg(long)]
         file: Option<PathBuf>,
@@ -110,10 +115,12 @@ pub enum IssueCmd {
 }
 #[derive(Subcommand)]
 pub enum PrCmd {
-    /// 登记真实 PR 分支；同一分支更新原 PR，stdin 或 --file 读取五段 Markdown 说明和 replies
+    /// 登记真实 PR 分支；同一分支更新原 PR，stdin 或 --file 读取五段 Markdown 说明、replies 与 fulfills:[needId,...]
     Submit {
         #[arg(long)]
         issue: u32,
+        #[arg(long)]
+        agent: Option<String>,
         #[arg(long)]
         branch: String,
         #[arg(long)]
@@ -182,6 +189,8 @@ pub enum PrCmd {
 pub enum UatCmd {
     /// 写入轻量验收行为清单（建议 2–4 条、上限 6 条）：stdin 或 --file JSON 数组或 {steps:[{do,expect,fail?,source?}]}，支持 Markdown
     Tutorial {
+        #[arg(long)]
+        agent: Option<String>,
         issue_id: u32,
         #[arg(long)]
         file: Option<PathBuf>,
@@ -468,12 +477,13 @@ pub fn run_loop(root: &Path, cmd: LoopCmd) -> Result<()> {
         }
         LoopCmd::Act { json } => act(root, input(None)?, json),
         LoopCmd::Prompt {
+            annotate,
             issues,
             comments,
             extra,
             json,
         } => {
-            let text = flow::build_prompt(root, issues, comments, extra)?;
+            let text = flow::build_prompt_with_annotate(root, issues, comments, extra, annotate.map(|s|serde_json::from_str(&s)).transpose()?)?;
             if json {
                 print(text)
             } else {
@@ -482,6 +492,7 @@ pub fn run_loop(root: &Path, cmd: LoopCmd) -> Result<()> {
             }
         }
         LoopCmd::Summary {
+            agent,
             issue_id,
             file,
             json,
@@ -493,7 +504,7 @@ pub fn run_loop(root: &Path, cmd: LoopCmd) -> Result<()> {
                 .context("需要 summary 字符串")?;
             act(
                 root,
-                json!({"type":"set_final_summary","issueId":issue_id,"summary":summary}),
+                json!({"type":"set_final_summary","issueId":issue_id,"summary":summary,"agent":agent.or_else(|| v.get("agent").and_then(Value::as_str).map(String::from))}),
                 json,
             )
         }
@@ -596,6 +607,7 @@ pub fn run_issue(root: &Path, cmd: IssueCmd) -> Result<()> {
 pub fn run_pr(root: &Path, cmd: PrCmd) -> Result<()> {
     match cmd {
         PrCmd::Submit {
+            agent,
             issue,
             branch,
             title,
@@ -607,6 +619,7 @@ pub fn run_pr(root: &Path, cmd: PrCmd) -> Result<()> {
             if !v.is_object() {
                 anyhow::bail!("PR 说明应为 JSON 对象");
             }
+            if let Some(agent) = agent { v["agent"] = json!(agent); }
             v["type"] = json!("submit_pr");
             v["issueId"] = json!(issue);
             v["branch"] = json!(branch);
@@ -699,15 +712,17 @@ pub fn run_pr(root: &Path, cmd: PrCmd) -> Result<()> {
 pub fn run_uat(root: &Path, cmd: UatCmd) -> Result<()> {
     match cmd {
         UatCmd::Tutorial {
+            agent,
             issue_id,
             file,
             json,
         } => {
             let v = input(file)?;
+            let agent = agent.or_else(|| v.get("agent").and_then(Value::as_str).map(String::from));
             let steps = if v.is_array() { v } else { v["steps"].clone() };
             act(
                 root,
-                json!({"type":"set_tutorial","issueId":issue_id,"steps":steps}),
+                json!({"type":"set_tutorial","issueId":issue_id,"steps":steps,"agent":agent}),
                 json,
             )
         }

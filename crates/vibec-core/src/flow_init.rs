@@ -505,7 +505,8 @@ pub fn init_repo_checked(
     {
         bail!("暂存时工程文件发生变化，请重新计算并确认预览；原暂存区已保留");
     }
-    let out = git_command(&root, &["commit", "--allow-empty", "-m", message])
+    let marked_message = format!("{message}\n\nVibec-Actor: vibec");
+    let out = git_command(&root, &["commit", "--allow-empty", "-m", &marked_message])
         .env("GIT_INDEX_FILE", &temporary.0)
         .envs(ident_env(&root))
         .output()?;

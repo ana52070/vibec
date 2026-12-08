@@ -38,6 +38,9 @@ fn git_s(root: &Path, args: &[&str]) -> Result<String> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileStatus {
+    /// 相对 HEAD 的整体工作区统计；二进制为 None。
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
     pub path: String,
     pub status: String,
     pub original_path: Option<String>,
@@ -87,17 +90,56 @@ pub fn status(root: &Path) -> Result<GitStatus> {
         };
         let conflict = x == 'U' || y == 'U' || matches!((x, y), ('A', 'A') | ('D', 'D'));
         if x == '?' || conflict {
-            result.unstaged.push(FileStatus { path, status: "U".into(), original_path: original });
+            result.unstaged.push(FileStatus { additions: None, deletions: None, path, status: "U".into(), original_path: original });
             continue;
         }
         if x != ' ' && x != '!' {
-            result.staged.push(FileStatus { path: path.clone(), status: x.to_string(), original_path: original.clone() });
+            result.staged.push(FileStatus { additions: None, deletions: None, path: path.clone(), status: x.to_string(), original_path: original.clone() });
         }
         if y != ' ' && y != '!' {
-            result.unstaged.push(FileStatus { path, status: y.to_string(), original_path: if matches!(y, 'R' | 'C') { original } else { None } });
+            result.unstaged.push(FileStatus { additions: None, deletions: None, path, status: y.to_string(), original_path: if matches!(y, 'R' | 'C') { original } else { None } });
         }
     }
+    let base = if git(root, &["rev-parse", "--verify", "HEAD"]).is_ok() { "HEAD" } else { EMPTY_TREE };
+    let raw = git(root, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", base, "--", "."])?;
+    let mut stats = HashMap::new();
+    for record in raw.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let fields: Vec<_> = record.splitn(3, |b| *b == b'\t').collect();
+        if fields.len() != 3 { continue; }
+        let full = String::from_utf8_lossy(fields[2]);
+        if let Some(path) = full.strip_prefix(&prefix) {
+            let count = |b: &[u8]| String::from_utf8_lossy(b).parse::<u64>().ok();
+            stats.insert(path.to_string(), (count(fields[0]), count(fields[1])));
+        }
+    }
+    for file in result.staged.iter_mut().chain(result.unstaged.iter_mut()) {
+        let stat = if let Some(stat) = stats.get(&file.path) { *stat }
+        else if file.status == "U" {
+            let bytes = std::fs::read(root.join(&file.path)).unwrap_or_default();
+            if bytes.contains(&0) { (None, None) } else { (Some(crate::text::decode(&bytes).0.lines().count() as u64), Some(0)) }
+        } else { (Some(0), Some(0)) };
+        file.additions = stat.0; file.deletions = stat.1;
+    }
     Ok(result)
+}
+
+/// 相对 HEAD 的已保存内容（包含暂存、删除和未跟踪文件）。
+pub fn file_patch(root: &Path, rel: &str) -> Result<String> {
+    validate_paths(root, &[rel.to_string()])?;
+    let base = if git(root, &["rev-parse", "--verify", "HEAD"]).is_ok() { "HEAD" } else { EMPTY_TREE };
+    let full = root.join(rel);
+    let known = git(root, &["ls-files", "--error-unmatch", "--", rel]).is_ok()
+        || git(root, &["cat-file", "-e", &format!("{base}:{}", git_s(root, &["rev-parse", "--show-prefix"])? + rel)]).is_ok();
+    if known {
+        return Ok(String::from_utf8_lossy(&git(root, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U3", base, "--", rel])?).into_owned());
+    }
+    let bytes = std::fs::read(&full)?;
+    if bytes.contains(&0) { return Ok("Binary files differ\n".into()); }
+    let (text, _) = crate::text::decode(&bytes);
+    let mut patch = format!("--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1,{} @@\n", text.lines().count());
+    for line in text.lines() { patch.push('+'); patch.push_str(line); patch.push('\n'); }
+    if !text.is_empty() && !text.ends_with('\n') { patch.push_str("\\ No newline at end of file\n"); }
+    Ok(patch)
 }
 
 fn validate_paths(root: &Path, paths: &[String]) -> Result<()> {
@@ -164,6 +206,7 @@ pub fn commit(root: &Path, message: &str) -> Result<String> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Commit {
+    pub actor: String,
     pub sha: String,
     pub short: String,
     pub subject: String,
@@ -220,7 +263,7 @@ pub fn info(root: &Path, log_ref: Option<&str>, author: Option<&str>) -> GitInfo
     let head = git_s(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok();
     if let Some(sha) = &head { refs.entry(sha.clone()).or_default().insert(0, "HEAD".into()); }
     let au = author.filter(|a| !a.is_empty()).map(|a| format!("--author={a}"));
-    let mut args = vec!["log", "--topo-order", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct%x1f%P", "-n", "300"];
+    let mut args = vec!["log", "--topo-order", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct%x1f%P%x1f%(trailers:key=Vibec-Actor,valueonly,separator=%x20)%x1f%ae", "-n", "300"];
     if let Some(rf) = log_ref.filter(|r| !r.is_empty()) { args.push(rf); }
     else {
         args.push("--branches");
@@ -234,7 +277,7 @@ pub fn info(root: &Path, log_ref: Option<&str>, author: Option<&str>) -> GitInfo
         .lines()
         .filter_map(|l| {
             let p: Vec<&str> = l.split('\x1f').collect();
-            (p.len() == 6).then(|| Commit { sha: p[0].into(), short: p[1].into(), subject: p[2].into(), author: p[3].into(), time: p[4].parse().unwrap_or(0), parents: p[5].split_whitespace().map(String::from).collect(), refs: refs.remove(p[0]).unwrap_or_default() })
+            (p.len() == 8).then(|| Commit { actor: commit_actor(p[6], p[3], p[7]), sha: p[0].into(), short: p[1].into(), subject: p[2].into(), author: p[3].into(), time: p[4].parse().unwrap_or(0), parents: p[5].split_whitespace().map(String::from).collect(), refs: refs.remove(p[0]).unwrap_or_default() })
         })
         .collect();
     let branches = git_s(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads"]).unwrap_or_default().lines().map(String::from).collect();
@@ -575,3 +618,23 @@ pub fn file_line_changes(root: &Path, rel: &str) -> Result<LineChanges> {
 #[cfg(test)]
 #[path = "git_workflow_tests.rs"]
 mod workflow_tests;
+
+/// 只根据明确 trailer 或旧版兜底身份判定，不猜测普通用户的提交说明。
+pub(crate) fn commit_actor(trailer: &str, author: &str, email: &str) -> String {
+    let actor = trailer.trim();
+    if !actor.is_empty() { return actor.to_string(); }
+    if author == "vibec" && email == "vibec@localhost" { "vibec".into() } else { "user".into() }
+}
+
+#[cfg(test)]
+mod actor_tests {
+    use super::commit_actor;
+    #[test]
+    fn 显式执行身份优先且旧版兜底必须匹配完整身份() {
+        assert_eq!(commit_actor("vibec", "张三", "user@example.com"), "vibec");
+        assert_eq!(commit_actor("codex", "张三", "user@example.com"), "codex");
+        assert_eq!(commit_actor("", "vibec", "vibec@localhost"), "vibec");
+        assert_eq!(commit_actor("", "vibec", "user@example.com"), "user");
+        assert_eq!(commit_actor("", "张三", "user@example.com"), "user");
+    }
+}

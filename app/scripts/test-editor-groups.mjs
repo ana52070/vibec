@@ -26,6 +26,6 @@ assert.equal(s.current,0);
 assert.equal(s.active[1],null);
 assert.equal(s.active[0],"c");
 run({type:"close",ids:["a","c"]});
-assert.equal(s.active[0],"canvas");
+assert.equal(s.active[0],"loop");
 assert.equal(s.tabs.length,0);
 console.log("通过：排序、批量关闭筛选、双组拆分、重复保护、跨组身份与关闭回退");

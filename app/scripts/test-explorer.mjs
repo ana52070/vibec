@@ -11,7 +11,7 @@ try {
   assert.equal(visibleRows(tree, new Set(), "src").length, 0, "过滤匹配文件名而非父目录名");
   assert.deepEqual(visibleRows(tree, new Set(["src"]), "").map((r) => r.node.path), ["build", "src", "src/nested", "src/z.cpp", "a.c", "z.txt"]);
   assert.deepEqual(fileCounts([{ file: "a.c", status: "stale" }, { file: "a.c", status: "missing" }, { file: "a.c", status: "fresh" }]).get("a.c"), { stale: 1, missing: 1 });
-  for (const [side, min, max, fallback] of [["left", 180, 560, 264], ["right", 300, 900, 460]]) {
+  for (const [side, min, max, fallback] of [["left", 180, 560, 240], ["right", 300, 900, 320]]) {
     assert.equal(sidebarWidth(side, "bad"), fallback);
     assert.equal(sidebarWidth(side, null), fallback);
     assert.equal(sidebarWidth(side, ""), fallback);

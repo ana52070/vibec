@@ -61,3 +61,10 @@ test('车道颜色：PR 分支在最新时也不会把主干染色；已完成 i
   assert.equal(row('m1').tone, 'main');
   assert.equal(row('f1').tone, 'purple');
 });
+test('已合并 PR 的原提交头仍显示为空心 PR 节点，并能进入审阅记录', () => {
+ const row=buildTree(state).rows.find(r=>r.commit.sha==='f1');
+ assert.equal(row.node,'pr');
+ assert.deepEqual(row.select,{kind:'pr',prId:'1-1'});
+ const edge=buildTree(state).rows.find(r=>r.commit.sha==='q1').segments.find(s=>s.half==='bottom');
+ assert.equal(edge.issueId,2);
+});

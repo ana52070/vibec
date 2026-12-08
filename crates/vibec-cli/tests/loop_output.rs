@@ -88,6 +88,40 @@ fn state_and_actions_default_to_summary_and_json_is_explicit() {
 }
 
 #[test]
+fn ai_records_accept_agent_json_and_cli_override() {
+    let r = Repo::new();
+    r.run(&["issue", "new", "身份", "--slug", "agent"]);
+    git(&r.0, &["checkout", "-b", "pr/1-agent", "feat/1-agent"]);
+    std::fs::write(r.0.join("main.c"), "int main(void) { return 1; }\n").unwrap();
+    git(&r.0, &["commit", "-am", "身份测试"]);
+    git(&r.0, &["checkout", "main"]);
+    let desc = r.0.join("desc.json");
+    std::fs::write(&desc, json!({"agent":"codex","sections":{"what":"测试","why":"测试","principle":"测试","impact":"测试","verify":"测试"}}).to_string()).unwrap();
+    r.run(&["pr","submit","--issue","1","--branch","pr/1-agent","--title","身份","--file",desc.to_str().unwrap(),"--agent","claude-code"]);
+    let state: Value = serde_json::from_str(&r.run(&["loop","state","--json"])).unwrap();
+    assert_eq!(state["prs"][0]["agent"], "claude-code");
+    let tutorial = r.0.join("tutorial.json");
+    std::fs::write(&tutorial, json!({"agent":"gemini-cli","steps":[{"do":"打开","expect":"看到"}]}).to_string()).unwrap();
+    r.run(&["uat","tutorial","1","--file",tutorial.to_str().unwrap()]);
+    let state: Value = serde_json::from_str(&r.run(&["loop","state","--json"])).unwrap();
+    assert_eq!(state["uats"][0]["tutorial"][0]["agent"], "gemini-cli");
+    let summary = r.0.join("summary.json");
+    std::fs::write(&summary, json!({"agent":"codex","summary":"功能汇总"}).to_string()).unwrap();
+    r.run(&["loop","summary","1","--file",summary.to_str().unwrap(),"--agent","opencode"]);
+    let state: Value = serde_json::from_str(&r.run(&["loop","state","--json"])).unwrap();
+    assert_eq!(state["issues"][0]["finalSummaryAgent"], "opencode");
+    let ann = r.0.join("annotate.json");
+    std::fs::write(&ann, json!({"agent":"codex","functions":[{"id":"main","summary":"程序入口"}]}).to_string()).unwrap();
+    r.run(&["annotate","--file",ann.to_str().unwrap()]);
+    let project = vibec_core::Project::open(&r.0).unwrap();
+    assert_eq!(project.ann.functions.values().next().unwrap().agent.as_deref(), Some("codex"));
+    std::fs::write(&ann, json!({"agent":"codex","functions":[{"id":"main","summary":"更新程序入口","agent":"future-harness"}]}).to_string()).unwrap();
+    r.run(&["annotate","--file",ann.to_str().unwrap()]);
+    let project = vibec_core::Project::open(&r.0).unwrap();
+    assert_eq!(project.ann.functions.values().next().unwrap().agent.as_deref(), Some("future-harness"));
+}
+
+#[test]
 fn pr_summary_includes_sections_anchors_checks_and_registered_version() {
     let r = Repo::new();
     flow::act(

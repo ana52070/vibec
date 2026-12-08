@@ -6,7 +6,7 @@ export type TreeSelection = { kind: 'issue' | 'final'; issueId: number } | { kin
 export type Owner = { kind: 'main' } | { kind: 'issue'; issueId: number } | { kind: 'other' };
 export type PillTone = 'main' | 'active' | 'good' | 'bad' | 'muted' | 'purple';
 export interface RowPill { text: string; tone: PillTone; select?: TreeSelection; title?: string }
-export interface TreeSegment { from: number; to: number; half: 'top' | 'bottom'; tone: PillTone }
+export interface TreeSegment { issueId?: number; from: number; to: number; half: 'top' | 'bottom'; tone: PillTone }
 export interface TreeRow {
   commit: GraphCommit;
   lane: number;
@@ -62,20 +62,20 @@ export function buildTree(state: LoopState): TreeModel {
   const edgeTone = (child: string, parent: string, index: number): PillTone => toneOf(owner(index > 0 ? parent : child));
 
   // ---- 车道布局：空列复用，活跃列不平移；每条活跃车道记住“等待的父提交”和自己的颜色 ----
-  const active: ({ sha: string; tone: PillTone } | null)[] = [];
+  const active: ({ sha: string; tone: PillTone; issueId?: number } | null)[] = [];
   const vacant = () => { const i = active.indexOf(null); return i < 0 ? active.length : i; };
   let width = 1;
   const layout = commits.map(commit => {
     let lane = active.findIndex(l => l?.sha === commit.sha);
     const incoming = lane >= 0;
-    if (!incoming) { lane = vacant(); active[lane] = { sha: commit.sha, tone: toneOf(owner(commit.sha)) }; }
+    if (!incoming) { lane = vacant(); active[lane] = { sha: commit.sha, tone: toneOf(owner(commit.sha)), issueId: ownerOf.get(commit.sha) }; }
     const segments: TreeSegment[] = [];
     // 等着同一个父提交的其他车道（多个子提交指向它）在这里汇入
     active.forEach((l, i) => {
       if (!l) return;
-      if (l.sha === commit.sha && i !== lane) { segments.push({ from: i, to: lane, half: 'top', tone: l.tone }); active[i] = null; return; }
-      if (i !== lane || incoming) segments.push({ from: i, to: i, half: 'top', tone: l.tone });
-      if (i !== lane) segments.push({ from: i, to: i, half: 'bottom', tone: l.tone });
+      if (l.sha === commit.sha && i !== lane) { segments.push({ from: i, to: lane, half: 'top', tone: l.tone, issueId:l.issueId }); active[i] = null; return; }
+      if (i !== lane || incoming) segments.push({ from: i, to: i, half: 'top', tone: l.tone, issueId:l.issueId });
+      if (i !== lane) segments.push({ from: i, to: i, half: 'bottom', tone: l.tone, issueId:l.issueId });
     });
     active[lane] = null;
     const parents = [...new Set(commit.parents)].filter(p => bySha.has(p));
@@ -84,9 +84,9 @@ export function buildTree(state: LoopState): TreeModel {
       let target = active.findIndex(l => l?.sha === sha);
       if (target < 0) {
         target = i === 0 && active[lane] === null ? lane : vacant();
-        active[target] = { sha, tone };
+        active[target] = { sha, tone, issueId:ownerOf.get(i > 0 ? sha : commit.sha) };
       }
-      segments.push({ from: lane, to: target, half: 'bottom', tone });
+      segments.push({ from: lane, to: target, half: 'bottom', tone, issueId:ownerOf.get(i > 0 ? sha : commit.sha) });
     });
     width = Math.max(width, lane + 1, active.length);
     while (active.length && active[active.length - 1] === null) active.pop();
@@ -119,7 +119,7 @@ export function buildTree(state: LoopState): TreeModel {
       }
     }
     for (const pr of state.prs) {
-      const hit = pr.status === 'merged' ? pr.mergedSha === commit.sha : pr.head === commit.sha;
+      const hit = pr.head === commit.sha || (pr.status === 'merged' && pr.mergedSha === commit.sha);
       if (!hit) continue;
       if (node === 'commit') node = 'pr';
       const open = pr.comments.filter(c => !c.resolved).length;

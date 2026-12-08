@@ -9,6 +9,9 @@ use std::process::Command;
 
 #[path = "flow_init.rs"]
 mod init;
+#[path = "flow_canvas.rs"]
+mod canvas;
+pub use canvas::{Draft, Need, Reconcile, ReconcileItem, AnnotateTask, reconcile_needs, read_drafts, save_drafts, build_prompt_with_annotate};
 pub use init::{InitFile, InitPreview, init_preview, init_repo, init_repo_checked};
 
 // ---------- git 基础（与 git.rs 同款写法） ----------
@@ -132,6 +135,8 @@ fn unique() -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Issue {
+    #[serde(default)]
+    pub needs: Vec<Need>,
     pub id: u32,
     pub title: String,
     #[serde(default)]
@@ -143,6 +148,8 @@ pub struct Issue {
     pub created: i64,
     #[serde(default)]
     pub final_summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_summary_agent: Option<String>,
     #[serde(default)]
     pub fork_commit: String,
     #[serde(default)]
@@ -194,6 +201,8 @@ pub struct Comment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommentReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub text: String,
     pub at: i64,
 }
@@ -215,6 +224,12 @@ pub struct FileDiff {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SmallPr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub fulfills: Vec<String>,
+    #[serde(default)]
+    pub reconcile: Option<Reconcile>,
     pub id: String,
     pub issue_id: u32,
     pub branch: String,
@@ -257,6 +272,8 @@ fn de_opt_string<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UatStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     #[serde(rename = "do")]
     pub do_text: String,
     #[serde(default)]
@@ -328,6 +345,10 @@ pub struct UatEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphCommit {
+    #[serde(default)]
+    pub actor: String,
+    #[serde(default)]
+    pub author: String,
     pub sha: String,
     pub short: String,
     pub subject: String,
@@ -357,6 +378,10 @@ pub struct GraphData {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlowState {
+    #[serde(default)]
+    pub user_name: String,
+    #[serde(default)]
+    pub drafts: Vec<Draft>,
     pub is_repo: bool,
     pub current_branch: Option<String>,
     pub main_head: Option<String>,
@@ -681,7 +706,8 @@ fn merge_branch(
         ],
     )?;
     let result = (|| -> Result<String> {
-        let mut c = git_command(&wt, &["merge", "--no-ff", "-m", message, source_sha]);
+        let marked_message = format!("{message}\n\nVibec-Actor: vibec");
+        let mut c = git_command(&wt, &["merge", "--no-ff", "-m", &marked_message, source_sha]);
         for (k, v) in ident_env(root) {
             c.env(k, v);
         }
@@ -858,7 +884,7 @@ fn cleanup_branches(root: &Path, issue: &Issue) -> Result<Vec<String>> {
     Ok(warnings)
 }
 
-fn build_graph(root: &Path, prs: &[SmallPr]) -> GraphData {
+fn build_graph(root: &Path, prs: &[SmallPr], issues: &[Issue]) -> GraphData {
     // sha → 分支名（给提交标 refs）
     let mut refs: HashMap<String, Vec<String>> = HashMap::new();
     for line in git_s(
@@ -899,7 +925,7 @@ fn build_graph(root: &Path, prs: &[SmallPr]) -> GraphData {
     let mut args = vec![
         "log",
         "--topo-order",
-        "--format=%H%x1f%h%x1f%s%x1f%P%x1f%ct",
+        "--format=%H%x1f%h%x1f%s%x1f%P%x1f%ct%x1f%an%x1f%ae%x1f%(trailers:key=Vibec-Actor,valueonly,separator=%x20)%x1fend",
         "-n",
         "400",
     ];
@@ -913,7 +939,16 @@ fn build_graph(root: &Path, prs: &[SmallPr]) -> GraphData {
         .lines()
         .filter_map(|l| {
             let p: Vec<&str> = l.split('\x1f').collect();
-            (p.len() == 5).then(|| GraphCommit {
+            (p.len() == 9).then(|| GraphCommit {
+                actor: if prs.iter().any(|pr| pr.merged_sha.as_deref() == Some(p[0])) || issues.iter().any(|i| i.merged_sha.as_deref() == Some(p[0])) {
+                    "vibec".into()
+                } else if p[3].split_whitespace().count() > 1 && issues.iter().any(|i| p[2] == format!("同步主干最新提交进 {}", i.branch)) {
+                    "vibec".into()
+                } else {
+                    let actor = crate::git::commit_actor(p[7], p[5], p[6]);
+                    if actor == "user" { prs.iter().find(|pr| pr.head == p[0]).and_then(|pr| pr.agent.clone()).unwrap_or(actor) } else { actor }
+                },
+                author: p[5].into(),
                 refs: refs.get(p[0]).cloned().unwrap_or_default(),
                 sha: p[0].into(),
                 short: p[1].into(),
@@ -981,7 +1016,9 @@ fn classify_branch(name: &str) -> (String, Option<u32>) {
 fn build_state(root: &Path) -> Result<FlowState> {
     if !is_repo(root) {
         return Ok(FlowState {
+            user_name: git_s(root, &["config", "user.name"]).unwrap_or_default(),
             is_repo: false,
+            drafts: vec![],
             current_branch: None,
             main_head: None,
             issues: vec![],
@@ -1069,10 +1106,16 @@ fn build_state(root: &Path) -> Result<FlowState> {
         }
         out_issues.push(issue);
     }
-    let graph = build_graph(root, &prs);
+    for pr in &mut prs {
+        pr.touched_functions = touched_functions(root, pr);
+        pr.reconcile = issues_reconcile(root, pr, &out_issues)?;
+    }
+    let graph = build_graph(root, &prs, &out_issues);
     let main_head = main_branch(root).and_then(|b| branch_head(root, &b));
     Ok(FlowState {
+        user_name: git_s(root, &["config", "user.name"]).unwrap_or_default(),
         is_repo: true,
+        drafts: canvas::load_drafts(root)?,
         current_branch: current_branch(root),
         main_head,
         issues: out_issues,
@@ -1253,7 +1296,16 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
     let mut warnings = vec![];
     let ty = req_str(&action, "type")?;
     match ty.as_str() {
-        "create_issue" => act_create_issue(root, &action)?,
+        "create_issue" => {
+            let needs = canvas::parse_needs(&action)?;
+            act_create_issue(root, &action)?;
+            if !needs.is_empty() { canvas::clear_submitted(root, &needs)?; }
+        },
+        "append_needs" => canvas::append_needs(root, &action)?,
+        "save_drafts" => {
+            let drafts: Vec<Draft> = serde_json::from_value(action.get("drafts").cloned().context("缺少 drafts")?)?;
+            canvas::write_drafts(root, &drafts)?;
+        },
         "submit_pr" => {
             warnings = act_submit_pr(root, &action)?;
         }
@@ -1292,7 +1344,8 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
         "set_tutorial" => {
             let issue_id = req_u32(&action, "issueId")?;
             ensure_open(&find_issue(&load_issues(root)?, issue_id)?)?;
-            let steps = parse_tutorial(action.get("steps").unwrap_or(&Value::Null))?;
+            let mut steps = parse_tutorial(action.get("steps").unwrap_or(&Value::Null))?;
+            inherit_step_agent(&mut steps, &action);
             save_tutorial(root, issue_id, steps)?;
         }
 
@@ -1303,6 +1356,7 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
                 serde_json::from_value(action.get("step").cloned().unwrap_or(Value::Null))
                     .context("教程步骤格式不对")?;
             step.source = "user".into();
+            step.agent = None;
             let mut data = load_uat(root, issue_id)?;
             if data.tutorial.len() >= MAX_TUTORIAL_STEPS {
                 bail!("UAT 教程最多 {MAX_TUTORIAL_STEPS} 条，当前已达上限，请先精简再添加");
@@ -1334,6 +1388,7 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
             for i in &mut issues {
                 if i.id == id {
                     i.final_summary = summary.clone();
+                    i.final_summary_agent = action.get("agent").and_then(Value::as_str).map(String::from);
                 }
             }
             save_issues(root, &issues)?;
@@ -1372,6 +1427,7 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
 }
 
 fn act_create_issue(root: &Path, action: &Value) -> Result<()> {
+    let needs = canvas::parse_needs(action)?;
     let title = req_str(action, "title")?;
     if title.trim().is_empty() {
         bail!("issue 标题不能为空");
@@ -1393,6 +1449,7 @@ fn act_create_issue(root: &Path, action: &Value) -> Result<()> {
     // 只建分支引用，不切换用户当前分支
     git(root, &["branch", &branch, &base_sha])?;
     issues.push(Issue {
+        needs,
         id,
         title,
         body: opt_str(action, "body"),
@@ -1401,6 +1458,7 @@ fn act_create_issue(root: &Path, action: &Value) -> Result<()> {
         base,
         created: now(),
         final_summary: String::new(),
+        final_summary_agent: None,
         fork_commit: base_sha.clone(),
         accepted_commit: None,
         needs_sync: false,
@@ -1421,6 +1479,15 @@ fn validate_step(s: &UatStep) -> Result<()> {
     }
     Ok(())
 }
+fn inherit_step_agent(steps: &mut [UatStep], action: &Value) {
+    for step in steps {
+        if step.source != "user" && step.agent.is_none() {
+            step.agent = action.get("agent").and_then(Value::as_str).map(String::from);
+        }
+        if step.source == "user" { step.agent = None; }
+    }
+}
+
 fn parse_tutorial(value: &Value) -> Result<Vec<UatStep>> {
     let steps: Vec<UatStep> = serde_json::from_value(value.clone()).context("教程步骤格式不对")?;
     if steps.is_empty() {
@@ -1485,7 +1552,8 @@ fn act_submit_pr(root: &Path, action: &Value) -> Result<Vec<String>> {
             bail!("PR 必须填写完整五段说明");
         }
     }
-    let tutorial = action.get("tutorial").map(parse_tutorial).transpose()?;
+    let mut tutorial = action.get("tutorial").map(parse_tutorial).transpose()?;
+    if let Some(steps) = &mut tutorial { inherit_step_agent(steps, action); }
     let summary = action
         .get("summary")
         .map(|v| {
@@ -1567,7 +1635,7 @@ fn act_submit_pr(root: &Path, action: &Value) -> Result<Vec<String>> {
                 .iter_mut()
                 .find(|c| c.id == id)
                 .context("找不到被回应评论")?;
-            c.replies.push(CommentReply { text, at: now() });
+            c.replies.push(CommentReply { text, at: now(), agent: reply.get("agent").or_else(|| action.get("agent")).and_then(Value::as_str).map(String::from) });
             c.resolved = true;
         }
     }
@@ -1583,6 +1651,9 @@ fn act_submit_pr(root: &Path, action: &Value) -> Result<Vec<String>> {
     });
     let (check_findings, check_details) = compute_checks(root, &head);
     let pr = SmallPr {
+        agent: action.get("agent").and_then(Value::as_str).map(String::from).or_else(|| previous.and_then(|p| p.agent.clone())),
+        fulfills: serde_json::from_value(action.get("fulfills").cloned().unwrap_or_else(|| serde_json::json!([])))?,
+        reconcile: None,
         id,
         issue_id,
         branch: branch.clone(),
@@ -1611,6 +1682,7 @@ fn act_submit_pr(root: &Path, action: &Value) -> Result<Vec<String>> {
         for issue in &mut issues {
             if issue.id == issue_id {
                 issue.final_summary = summary.clone();
+                issue.final_summary_agent = action.get("agent").and_then(Value::as_str).map(String::from);
             }
         }
         save_issues(root, &issues)?;
@@ -1858,7 +1930,13 @@ pub fn render_prompt(
         "请先阅读工作规则 `{}`，再根据以下 issue、评论和 UAT 证据完成本轮协作，提交可供用户审阅的小 PR。\n\n## 固定规矩\n1. 先逐条回应评论，再做新需求。一个 PR 只装一个意图；每个 issue 一轮最多 3 个待审 PR。\n2. 真分支与独立 worktree：`git worktree add <工程目录>/../<工程名>-wt/<分支名> -b pr/<issue>-<短述> feat/<issue>-<短述>`，叠栈基于被依赖 PR 分支。正常修改、编译、测试、git commit。\n3. 用 `vibec -C \"{project_root}\" pr submit --issue <id> --branch <pr分支> --title <标题> --file desc.json` 登记。五段 sections{{what,why,principle,impact,verify}}：改什么、真实取舍、原理锚定代码行并给数值例子、线程/中断/共享数据影响、自动证据与手动验证方法。\n4. 打回后在同一分支继续提交并重新 submit，用 replies:[{{commentId,text}}] 逐条回应未处理评论。\n5. AI 不得执行合并、打回、UAT 提交、最终合并；这些由用户操作。不得直接改 main/master。\n6. issue 第一轮就写 UAT 教程草稿和 Markdown 功能汇总草稿；之后每交一个小 PR 都判断教程是否需要调整，在 desc.json 声明 uat:{{impact: none 或 updated, note: 一句话说明}}。推荐同一 desc.json 携带 tutorial:[{{do,expect,fail?,source?}}] 与 summary 字符串一并保存；impact=updated 时必须同步更新教程（也可先用 uat tutorial <issueId> --file steps.json）。系统会在合并后自动尝试同步主干；遇到冲突或 worktree 占用则在 feat 上处理并编译。needs_tutorial 为 true 时补写教程。UAT 教程写成 2–4 条轻量行为清单（上限 6 条，超出将报错要求精简），每条必填 do/expect（fail 可选，一般留空），用一句「操作 → 应看到」只写用户可直接观察的现象（上板现象、串口输出、界面表现），禁止让用户核对 git 历史、提交号、代码行号或源码内容。示例：{{\"do\":\"串口发送 T?\",\"expect\":\"回复 temp=xx.x,alarm=0/1\"}}。可参考 PR verify 与用户积累步骤。\n7. 表达格式：PR 五段说明（sections 的 what/why/principle/impact/verify）、功能汇总、评论回复、UAT 条目均使用 Markdown（标题、列表、表格、`行内代码`、代码块均可，可少量 HTML），段落要分行分点，不要写成一整段。\n8. 所有 vibec 命令带 `-C \"{project_root}\"`。完成后汇报 PR、issue、评论回应和剩余工作。\n\n## 本轮 issue\n",
         skill_path.display()
     );
+    out.push_str("所有 AI 提交必须填写 agent 为 harness 自己的小写短名：claude-code、codex、gemini-cli、opencode、cline、openclaw、qwen-code、cursor、antigravity（未知短名原样保留）。desc.json 顶层 agent 覆盖 PR、教程和汇总；replies 与 tutorial 条目可分别填写 agent。单独写教程与汇总也填写 agent；annotate 顶层或每个 functions 条目填写 agent。不要冒用其他代理。\n");
     for i in st.issues.iter().filter(|i| issues.contains(&i.id)) {
+        if !i.needs.is_empty() {
+            out.push_str("\n### 本 issue 的需求清单（来自用户画布）\n");
+            for n in &i.needs { out.push_str(&format!("- [{}] {}（函数 {}；步骤 {}；原文 {:?} → 新文 {:?}）\n", n.id, n.text, n.fn_id.as_deref().unwrap_or("新建"), n.step_key.as_deref().unwrap_or("无"), n.before, n.after)); }
+            out.push_str("在 pr submit 的 desc.json 中声明 fulfills: [\"needId\", ...]，只列本 PR 已实现的需求 ID；vibec 将核实函数 diff。\n");
+        }
         out.push_str(&format!(
             "- issue #{}：{}\n  feat：{}；base：{}\n  {}\n",
             i.id, i.title, i.branch, i.base, i.body
@@ -2008,6 +2086,10 @@ mod snapshot_tests {
         );
         assert!(merge_branch(&root, "feat/test", &base, &unreviewed, "拒绝旧目标").is_err());
         assert_eq!(branch_head(&root, "feat/test").unwrap(), merged);
+        assert!(git_s(&root, &["log", "-1", "--format=%B", &merged]).unwrap().contains("Vibec-Actor: vibec"));
+        assert_eq!(crate::git::info(&root, Some("feat/test"), None).commits[0].actor, "vibec");
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+fn issues_reconcile(root: &Path, pr: &SmallPr, issues: &[Issue]) -> Result<Option<Reconcile>> { canvas::cached_reconcile(root, pr, issues) }

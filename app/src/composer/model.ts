@@ -1,8 +1,8 @@
 export interface ContextItem {
-  kind: 'issue' | 'comment' | 'function' | 'snippet';
+  kind: 'issue' | 'comment' | 'function' | 'snippet' | 'annot';
   id: string | number;
   label: string;
-  payload: { prId?: string; file?: string; line?: number; endLine?: number; name?: string; code?: string; text?: string };
+  payload: { fnIds?:string[]; allMissing?:boolean; stale?:boolean; prId?: string; file?: string; line?: number; endLine?: number; name?: string; code?: string; text?: string };
 }
 export function addContextItem(items: ContextItem[], item: ContextItem): ContextItem[] {
   const index = items.findIndex(i => i.kind === item.kind && i.id === item.id);
@@ -14,7 +14,9 @@ export function promptOptions(items: ContextItem[], extra: string, globalExtra: 
     const fence = '`'.repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map(m => m[0].length + 1)));
     return `### ${i.label}\n${p.file ?? ''}:${p.line ?? 1}${p.endLine ? `-${p.endLine}` : ''}${p.name ? ` · ${p.name}` : ''}\n${p.text ?? ''}${code ? `\n${fence}\n${code}\n${fence}` : ''}`;
   });
+  const tasks=items.filter(i=>i.kind==='annot');
   return {
+    ...(tasks.length?{annotate:{fnIds:[...new Set(tasks.flatMap(i=>i.payload.fnIds??[]))],allMissing:tasks.some(i=>i.payload.allMissing),stale:tasks.some(i=>i.payload.stale)}}:{}),
     issues: [...new Set(items.filter(i => i.kind === 'issue').map(i => Number(i.id)))],
     // loopPrompt 的 comments 参数是 PR ID 列表，服务端会带入其中未解决的评论。
     comments: [...new Set(items.filter(i => i.kind === 'comment').map(i => i.payload.prId ?? String(i.id)))],

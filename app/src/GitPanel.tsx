@@ -1,3 +1,6 @@
+import AgentAvatar from './ui/AgentAvatar';
+import UserAvatar from './ui/UserAvatar';
+import {commitIdentity} from './ui/avatarModel';
 // 右栏 Git：提交列表（像 codeg：分支 / 作者筛选，悬停预览、单击锁定、› 展开改动的函数）和未提交改动
 import { useMemo, useRef, useState } from "react";
 import { api, type ChangedFn, type Changes, type FileStatus, type GitInfo, type GitStatus } from "./api";
@@ -166,7 +169,7 @@ export function CommitsPanel(p: CommitsProps) {
           c.sha,
           c.subject,
           <>
-            {c.author} · {ago(c.time)}
+            {c.actor === 'vibec' ? <AgentAvatar agent="vibec" size={18}/> : c.actor && c.actor !== 'user' ? <AgentAvatar agent={c.actor} size={18}/> : <UserAvatar name={c.author} size={18}/>} {c.actor && c.actor !== 'user' ? commitIdentity(c).label : c.author} · {ago(c.time)}
           </>,
           c.short,
           false,

@@ -2,8 +2,10 @@ import Counter from '../ui/Counter';
 import { useComposer } from '../composer/ComposerContext';
 import StatusBadge, { issueBadge } from '../ui/StatusBadge';
 import { useEffect, useRef, useState } from 'react';
-import { api, type LoopAction, type LoopState, type UatEntry, type UatStep, type UatStepResult } from '../api';
-import { AiBadge } from '../SourceBadge';
+import { api, type LoopAction, type LoopState, type UatEntry, type UatStep, type UatStepResult, type ProjectView } from '../api';
+import { IssueAside } from './TaskParts';
+import UserAvatar from '../ui/UserAvatar';
+import AgentAvatar, {AgentIdentity} from '../ui/AgentAvatar';
 import type { LoopRoute } from './route';
 import { Empty, Modal, PrStatus, shortSha, timeText } from './PageParts';
 import { Markdown } from './Markdown';
@@ -11,6 +13,8 @@ import { finalMergeReason } from './pageModel';
 import './pages.css';
 
 type Props = {
+  project?: ProjectView | null;
+  onLocateFunction?: (id:string)=>void;
   state: LoopState;
   issueId: number;
   act: (a: LoopAction) => Promise<LoopState | null>;
@@ -102,6 +106,7 @@ export default function FinalPr(p: Props) {
 }
 
 function FinalPage(p: Props) {
+  const [tab,setTab]=useState('acceptance');
   const composer = useComposer();
   const issue = p.state.issues.find((i) => i.id === p.issueId)!;
   const uat = p.state.uats.find((u) => u.issueId === issue.id);
@@ -190,7 +195,7 @@ function FinalPage(p: Props) {
   };
 
   const editStep = (i: number, key: 'do' | 'expect' | 'fail', value: string) => {
-    setTutorial((steps) => steps.map((s, j) => (j === i ? { ...s, [key]: value, source: 'user' } : s)));
+    setTutorial((steps) => steps.map((s, j) => (j === i ? { ...s, [key]: value, source: 'user', agent: undefined } : s)));
   };
 
   const updateResult = (i: number, patch: Partial<UatStepResult>) => {
@@ -261,20 +266,20 @@ function FinalPage(p: Props) {
 
 
   return (
-    <div className="lp-page lp-final">
+    <div className="lp-page lp-final v3-page" data-tab={tab}>
       <header className="lp-page-head">
         <nav className="lp-breadcrumb" aria-label="面包屑导航">
           <button type="button" onClick={() => p.navigate({ page: 'home' })}>
-            循环
+            任务
           </button>
           <span>/</span>
-          <span>#{issue.id}</span>
+          <button onClick={()=>p.navigate({page:'issue',issueId:issue.id})}>#{issue.id}</button>
           <span>/</span>
           <span className="lp-crumb-cur">最终 PR</span>
         </nav>
 
         <div className="lp-title-row">
-          <h1>{issue.title}</h1>
+          <h1>{issue.title} <span>#{issue.id}</span></h1>
           <StatusBadge status={issueBadge(issue, p.state)} />
           <span className="lp-spacer" />
           {!readonly && (
@@ -296,7 +301,8 @@ function FinalPage(p: Props) {
 
         {issue.syncConflict && !readonly ? (
           <div className="lp-notice is-red" role="alert">
-            同步主干有冲突，已交给 AI 处理
+            同步主干有冲突，处理后重新验收
+            <button disabled={busy} onClick={()=>void run({type:'sync_main',issueId:issue.id})}>同步主干</button>
             <button type="button" className="btn-ghost" onClick={() => composer.add({ kind: 'issue', id: issue.id, label: `#${issue.id} 同步主干冲突`, payload: {} })}>加入提示词</button>
           </div>
         ) : issue.needsSync && !readonly && (
@@ -315,8 +321,10 @@ function FinalPage(p: Props) {
             {notice}
           </p>
         )}
+        <nav className="v3-tabs">{([['acceptance',`验收 · ${tutorial.length}`],['summary','功能汇总'],['prs',`PR · ${prs.length}`],['conversation','对话']] as const).map(([id,label])=><button key={id} className={tab===id?'on':''} onClick={()=>setTab(id)}>{label}</button>)}</nav>
       </header>
-
+      <div className="v3-cols"><div className="v3-final-main"><div className="v3-story-avatar"><AgentAvatar agent={issue.finalSummaryAgent ?? tutorial.find(s=>s.agent)?.agent} size={40}/></div>
+      {tab==='conversation' && <section className="v3-card"><header>对话</header><div className="v3-card-body"><Markdown text={issue.body}/><button onClick={()=>p.navigate({page:'issue',issueId:issue.id})}>打开 issue 时间线</button></div></section>}
       <div className="lp-final-scroll">
         <div className="lp-final-content">
           <section className="lp-final-section">
@@ -324,7 +332,7 @@ function FinalPage(p: Props) {
               <h2>
                 <span className="lp-index">01</span> 功能汇总
               </h2>
-              <AiBadge label="AI 说法" title="AI 编写的功能汇总，请对照小 PR 与验收步骤核实" />
+              <AgentIdentity agent={issue.finalSummaryAgent}/>
             </div>
             <div className="lp-summary-card">
               <Markdown text={issue.finalSummary} empty="等 AI 写汇总" />
@@ -361,7 +369,7 @@ function FinalPage(p: Props) {
                     onClick={() => p.navigate({ page: 'pr', prId: pr.id })}
                   >
                     <code className="lp-pr-id">PR {pr.id}</code>
-                    <span className="lp-pr-title">{pr.title}</span>
+                    <span className="lp-pr-title">{pr.title}<span className="v3-pr-author"><AgentIdentity agent={pr.agent}/></span></span>
                     <PrStatus status={pr.status} blocked={pr.blocked} />
                     <time className="lp-pr-time">
                       {pr.mergedSha
@@ -465,9 +473,9 @@ function FinalPage(p: Props) {
                             <div className="lp-uat-edit-head">
                               <span className="lp-uat-edit-title">第 {i + 1} 步</span>
                               {s.source === 'user' ? (
-                                <span className="lp-uat-source">你加的 / 你修改的</span>
+                                <span className="ui-identity"><UserAvatar name={p.state.userName} size={22}/>你</span>
                               ) : (
-                                <span className="lp-uat-source is-ai">AI 教程</span>
+                                <AgentIdentity agent={s.agent}/>
                               )}
                               <button
                                 type="button"
@@ -512,9 +520,9 @@ function FinalPage(p: Props) {
                           <>
                             <div className="lp-uat-step-meta">
                               {s.source === 'user' ? (
-                                <span className="lp-uat-source">你加的 / 你修改的</span>
+                                <span className="ui-identity"><UserAvatar name={p.state.userName} size={22}/>你</span>
                               ) : (
-                                <span className="lp-uat-source is-ai">AI 教程</span>
+                                <AgentIdentity agent={s.agent}/>
                               )}
                             </div>
                             <div className="lp-uat-flow">
@@ -679,20 +687,7 @@ function FinalPage(p: Props) {
                   <span className="lp-verdict-label">整体结论</span>
                   <div className="lp-segments" role="radiogroup" aria-label="验收结论">
                     {(['pass', 'fail'] as const).map((v) => (
-                      <button
-                        type="button"
-                        key={v}
-                        role="radio"
-                        aria-checked={verdict === v}
-                        disabled={busy || changed}
-                        className={verdict === v ? (v === 'pass' ? 'is-green is-selected' : 'is-red is-selected') : ''}
-                        onClick={() => {
-                          setVerdict(v);
-                          setDirty(true);
-                        }}
-                      >
-                        {v === 'pass' ? '通过' : '不过'}
-                      </button>
+                      <button type="button" key={v} role="radio" aria-checked={verdict===v} disabled={busy || changed} className={verdict===v ? (v==='pass'?'is-green is-selected':'is-red is-selected'):''} onClick={()=>{setVerdict(v);setDirty(true);}}>{v==='pass'?'通过':'不过'}</button>
                     ))}
                   </div>
                 </div>
@@ -707,30 +702,18 @@ function FinalPage(p: Props) {
                           ? '报告尚未提交'
                           : ''}
                 </span>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={busy || changed || incomplete || invalidTutorial || passMismatch || !binding.commit || !binding.hash}
-                  onClick={() =>
-                    void run({
-                      type: 'submit_uat',
-                      issueId: issue.id,
-                      commit: binding.commit,
-                      tutorialHash: binding.hash,
-                      verdict,
-                      steps: results,
-                    })
-                  }
-                >
-                  {busy ? '处理中…' : '提交报告'}
-                </button>
               </div>
             )}
           </section>
         </div>
       </div>
 
+      <div className="v3-final-checks v3-card">
+      <div className="v3-check"><i className={prs.length && prs.every(p=>p.status==='merged')?'ok':'warn'}>{prs.length && prs.every(p=>p.status==='merged')?'✓':'!'}</i><div><b>{prs.filter(p=>p.status==='merged').length}/{prs.length} 个 PR 已合进 feat</b></div><button onClick={()=>setTab('prs')}>查看</button></div>
+      <div className="v3-check"><i className={issue.syncConflict?'bad':issue.needsSync?'warn':'ok'}>{issue.syncConflict?'!':issue.needsSync?'!':'✓'}</i><div><b>{issue.syncConflict?'同步主干有冲突':issue.needsSync?'需要同步主干':'已同步主干'}</b><small>{issue.syncConflict?'将冲突交给 AI 处理后重新验收':'验收报告绑定当前 feat 提交'}</small></div>{!readonly && (issue.syncConflict || issue.needsSync) && <><button disabled={busy} onClick={()=>void run({type:'sync_main',issueId:issue.id})}>同步主干</button><button onClick={()=>composer.add({kind:'issue',id:issue.id,label:`#${issue.id} 同步主干`,payload:{}})}>加入交给 AI</button></>}</div>
+      <div className="v3-check"><i className={uat?.valid && uat.report?.verdict==='pass'?'ok':'warn'}>{checkedCount}/{tutorial.length}</i><div><b>验收 {checkedCount}/{tutorial.length}</b><small>{reason || '验收通过，可以合入 main'}</small></div><button onClick={()=>setTab('acceptance')}>验收清单</button></div>
       <footer className="lp-footer">
+        {!readonly && <button disabled={busy || changed || incomplete || invalidTutorial || passMismatch || !binding.commit || !binding.hash || editing} onClick={()=>void run({type:'submit_uat',issueId:issue.id,commit:binding.commit,tutorialHash:binding.hash,verdict,steps:results})}>提交报告</button>}
         <span className="lp-muted">
           {readonly
             ? `历史验收 · ${shortSha(issue.acceptedCommit)} → ${shortSha(issue.mergedSha)}`
@@ -744,14 +727,15 @@ function FinalPage(p: Props) {
         {!readonly && (
           <button
             type="button"
-            className="btn-primary"
+            className="btn-merge"
             disabled={busy || editing || dirty || changed || !!reason}
             onClick={() => void run({ type: 'merge_final', issueId: issue.id })}
           >
-            合并到 main
+            合入 main
           </button>
         )}
       </footer>
+      </div></div><IssueAside issue={issue} state={p.state} project={p.project ?? null} navigate={p.navigate} onLocate={p.onLocateFunction}/></div>
 
       {cancel && (
         <Modal

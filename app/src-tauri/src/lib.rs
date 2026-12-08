@@ -56,9 +56,9 @@ async fn loop_act(window: WebviewWindow, st: State<'_, AppState>, action: serde_
     tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::act(&root,action).map_err(err)).await.map_err(err)?
 }
 #[tauri::command]
-async fn loop_prompt(window: WebviewWindow, st: State<'_, AppState>, issues: Vec<u32>, comments: Vec<String>, extra: String) -> R<String> {
+async fn loop_prompt(window: WebviewWindow, st: State<'_, AppState>, issues: Vec<u32>, comments: Vec<String>, extra: String, annotate: Option<vibec_core::flow::AnnotateTask>) -> R<String> {
     let root=root_of(&st,&window)?;
-    tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::build_prompt(&root,issues,comments,extra).map_err(err)).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::build_prompt_with_annotate(&root,issues,comments,extra,annotate).map_err(err)).await.map_err(err)?
 }
 #[tauri::command]
 async fn loop_changes(window: WebviewWindow, st: State<'_, AppState>, pr_id: String) -> R<vibec_core::git::Changes> {
@@ -457,6 +457,11 @@ async fn save_notes(window: WebviewWindow, st: State<'_, AppState>, notes: BTree
 // ---------- git 审阅、暂存与提交 ----------
 
 #[tauri::command]
+async fn git_file_patch(window: WebviewWindow, st: State<'_, AppState>, rel: String) -> R<String> {
+    vibec_core::git::file_patch(&root_of(&st, &window)?, &rel).map_err(err)
+}
+
+#[tauri::command]
 async fn git_status(window: WebviewWindow, st: State<'_, AppState>) -> R<vibec_core::git::GitStatus> {
     vibec_core::git::status(&root_of(&st, &window)?).map_err(err)
 }
@@ -644,6 +649,7 @@ pub fn run() {
             save_notes,
             git_info,
             git_status,
+            git_file_patch,
             git_stage,
             git_unstage,
             git_commit,

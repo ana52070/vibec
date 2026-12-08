@@ -209,3 +209,18 @@ UAT 不过时阅读报告、逐步结果和提示词中的图片绝对路径，�
 循环数据与自动同步的 `SKILL.md` 位于 `git rev-parse --git-common-dir` 指向的公共目录下的 `vibec/`（非 git 仓库的 `SKILL.md` 退回 `.vibec/SKILL.md`），全部 worktree 共享，与分支切换无关且不弄脏工作区；不要手工写这些 JSON。白话说明仍存 `.vibec/annotations.json` 并跟代码提交，用户备注与回答继续保留。
 
 一轮完成后汇报 PR 标识、所属 issue、分支和提交、每条评论的回应、自动验证与需用户执行的教程步骤、剩余工作。
+
+
+## 画布需求清单与对账
+
+issue.needs 是用户在画布上提交的结构化意图，保留 needId、函数 ID、stepKey、before/after 与白话文本。先逐条阅读 needs，再实现代码。登记 PR 时在 desc.json 顶层填写 `"fulfills": ["needId", "..."]`，只声明本 PR 实现的条目。vibec 用本 PR base/head 的真实函数差异核实声明：声明且函数改动为已实现，声明但函数未动为待核实，未声明为没做；不属于需求的函数改动单独列出。不要把改动 .vibec 数据文件当作实现业务需求。
+
+## 补写说明任务（annot）
+
+提示词中的 annot 范围可能是选中的函数、整个工程缺说明的函数或过期的函数。只更新说明，不走 PR。使用上文 annotate CLI 写入 `.vibec/annotations.json`，由 CLI 计算函数哈希与依赖指纹。每个逻辑块都要写 blocks 白话标签：annotate 输入仍使用 blocks 命令输出的绝对行号，持久化 blocks 键为块相对函数首行的行偏移，与画布步骤 ID「函数ID:块行偏移」一致。保留其它函数的说明和用户备注。
+
+
+## 代理身份
+
+所有 AI 提交必须填写 agent 为 harness 自己的小写短名：claude-code、codex、gemini-cli、opencode、cline、openclaw、qwen-code、cursor、antigravity（未知短名原样保留）。desc.json 顶层 agent 覆盖 PR、教程和汇总；replies 与 tutorial 条目可分别填写 agent。单独写教程与汇总也填写 agent；annotate 顶层或每个 functions 条目填写 agent。不要冒用其他代理。
+`pr submit`、`uat tutorial` 和 `loop summary` 支持 `--agent <短名>`；显式参数优先于 JSON 顶层字段。

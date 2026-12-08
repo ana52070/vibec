@@ -1,0 +1,11 @@
+文件浏览交互参考来源
+
+项目：Codeg，https://github.com/spacering-net/codeg
+许可证：Apache License 2.0，完整文本见同目录 codeg-Apache-2.0.txt。
+参考组件：
+src/components/layout/aux-panel-file-tree-tab.tsx
+src/components/files/file-path-breadcrumb.tsx
+src/components/diff/diff-viewer.tsx
+
+本次文件树、面包屑、标签页与差异视图按 vibec 的 React、CodeMirror 和主题变量独立实现，未复制上述组件代码。
+现有代理图标的代码来源与修改说明保留于 app/src/ui/AgentIcons.tsx 及 codeg-NOTICE.txt。

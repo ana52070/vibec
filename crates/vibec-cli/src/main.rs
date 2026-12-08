@@ -46,6 +46,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// 文件相对 HEAD 的已保存差异（JSON 字符串）
+    GitFilePatch { rel: String },
     /// 暂存工程内相对路径
     Stage { #[arg(required = true, num_args = 1..)] paths: Vec<String> },
     /// 取消暂存工程内相对路径
@@ -386,6 +388,7 @@ fn run() -> Result<()> {
                 }
             }
         }
+        Cmd::GitFilePatch { rel } => println!("{}", serde_json::to_string(&vibec_core::git::file_patch(&cli.dir, &rel)?)?),
         Cmd::GitStatus { json } => {
             let s = vibec_core::git::status(&cli.dir)?;
             if json { println!("{}", serde_json::to_string(&s)?); }
@@ -471,9 +474,9 @@ fn run() -> Result<()> {
                 Err(_) => {
                     // 也接受单个对象或数组
                     if let Ok(item) = serde_json::from_str::<vibec_core::AnnotateItem>(s) {
-                        AnnotateInput { functions: vec![item], flows: vec![] }
+                        AnnotateInput { agent: None, functions: vec![item], flows: vec![] }
                     } else {
-                        AnnotateInput { functions: serde_json::from_str(s).context("JSON 格式不对")?, flows: vec![] }
+                        AnnotateInput { agent: None, functions: serde_json::from_str(s).context("JSON 格式不对")?, flows: vec![] }
                     }
                 }
             };

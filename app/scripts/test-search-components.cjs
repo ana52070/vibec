@@ -5,7 +5,7 @@ const path = require("node:path");
 async function load(name) {
   const { rolldown } = await import("rolldown");
   const file = path.join(__dirname, "../src", name);
-  const bundle = await rolldown({ input: file, external: ["react", "react/jsx-runtime", "./api"] });
+  const bundle = await rolldown({ input: file, external: ["react", "react/jsx-runtime", "./api"], plugins: [{ name: "测试上下文入口", transform(code, id) { if (name === "QuickOpen.tsx" && id.replaceAll("\\", "/") === file.replaceAll("\\", "/")) return code + '\nexport { ComposerProvider } from "./composer/ComposerContext";\n'; } }] });
   const { output } = await bundle.generate({ format: "cjs" });
   await bundle.close();
   const module = { exports: {} };
@@ -38,8 +38,8 @@ async function main() {
   const { renderToStaticMarkup } = require("react-dom/server");
   const props = { project: { ...project, root: "fixture" }, onOpenFn: () => {}, onOpenFile: () => {} };
   assert.match(renderToStaticMarkup(React.createElement(panel.SearchPanel, { ...props, initialQuery: "预置位" })), /setPreset/);
-  assert.match(renderToStaticMarkup(React.createElement(quick.QuickOpen, { ...props, open: true, files: [], onClose: () => {} })), /role="dialog"/);
-  assert.equal(renderToStaticMarkup(React.createElement(quick.QuickOpen, { ...props, open: false, files: [], onClose: () => {} })), "");
+  assert.match(renderToStaticMarkup(React.createElement(quick.ComposerProvider, null, React.createElement(quick.QuickOpen, { ...props, open: true, files: [], onClose: () => {} }))), /role="dialog"/);
+  assert.equal(renderToStaticMarkup(React.createElement(quick.ComposerProvider, null, React.createElement(quick.QuickOpen, { ...props, open: false, files: [], onClose: () => {} }))), "");
   console.log("搜索组件：16 项匹配断言、3 项服务端渲染断言通过");
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

@@ -1,7 +1,7 @@
 import { MI } from "./menuIcons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorProps } from "./Editor";
-import Editor from "./Editor";
+import FileView from "./FileView";
 import EditorTabs from "./EditorTabs";
 import ContextMenu, { type MenuState, type MenuItem } from "./ContextMenu";
 import { closeCandidates, type CloseKind, type GroupId } from "./editorGroups";
@@ -62,7 +62,7 @@ export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, r
       <div className="ed-surface et-canvas-surface" style={{ gridColumn: 1, gridRow: 2, display: s.active[0] === "canvas" ? undefined : "none" }} onPointerDown={() => g.activate(0)}>{children}</div>
       {s.tabs.map(t => <div className="ed-surface et-file-surface" key={t.id} data-editor-id={t.id} data-group={t.group} style={{ gridColumn: t.group === 0 ? 1 : 3, gridRow: 2, display: s.active[t.group] === t.id ? undefined : "none" }}
         onPointerDown={() => g.activate(t.group)} onFocusCapture={() => g.activate(t.group)}>
-        <Editor {...editorProps} rel={t.rel} line={t.line} jumpKey={t.jumpKey} highlightRanges={ranges(t.rel)}
+        <FileView {...editorProps} onReveal={onReveal} rel={t.rel} line={t.line} jumpKey={t.jumpKey} highlightRanges={ranges(t.rel)}
           ref={editor => { if (editor) g.editors.current.set(t.id, editor); else g.editors.current.delete(t.id); }}
           onStatus={info => g.setStatuses(old => ({ ...old, [t.id]: info }))}
           onDirty={(_rel, dirty) => g.dispatch({ type: "dirty", id: t.id, dirty })} />

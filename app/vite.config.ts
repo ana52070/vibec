@@ -74,7 +74,7 @@ function vibecWeb(): Plugin {
               const v = JSON.parse(body);
               if (op === 'act') run(['act', '--json'], body);
               else if (op === 'init-preview' || op === 'init-repo') run([op, '--json'], body);
-              else if (op === 'prompt') run(['prompt', '--json', ...(v.issues?.length ? ['--issues', v.issues.join(',')] : []), ...(v.comments?.length ? ['--comments', v.comments.join(',')] : []), `--extra=${v.extra ?? ''}`]);
+              else if (op === 'prompt') run(['prompt', '--json', ...(v.issues?.length ? ['--issues', v.issues.join(',')] : []), ...(v.comments?.length ? ['--comments', v.comments.join(',')] : []), `--extra=${v.extra ?? ''}`, ...(v.annotate ? [`--annotate=${JSON.stringify(v.annotate)}`] : [])]);
               else run(['save-image', '--json', String(v.issueId)], JSON.stringify({ name: v.name, dataBase64: v.dataBase64 }));
             } catch (e) { res.statusCode = 400; res.end(String(e)); }
           });
@@ -270,6 +270,12 @@ function vibecWeb(): Plugin {
             res.statusCode = err ? 400 : 200;
             res.setHeader("content-type", "application/json; charset=utf-8");
             res.end(err ? errOut || String(err) : out);
+          });
+        } else if (url.pathname === "/__vibec/git-file-patch") {
+          const rel = url.searchParams.get("rel");
+          if (req.method !== "GET" || !rel) { res.statusCode = 400; return res.end("需要文件路径"); }
+          execFile(exe, ["-C", root, "git-file-patch", "--", rel], {maxBuffer: 64 << 20, windowsHide:true}, (err,out,stderr)=>{
+            res.statusCode=err?400:200; res.setHeader("content-type","application/json; charset=utf-8"); res.end(err?stderr || String(err):out);
           });
         } else if (["/__vibec/git-status", "/__vibec/git-stage", "/__vibec/git-unstage", "/__vibec/git-commit"].includes(url.pathname)) {
           const op = url.pathname.slice("/__vibec/git-".length);

@@ -1,6 +1,8 @@
 import StatusBadge from '../ui/StatusBadge';
 import Counter from '../ui/Counter';
-import MiniCanvas from '../canvas/MiniCanvas';
+import Framework from '../canvas/Framework';
+import {reconcileColors} from '../canvas/draftModel';
+import ReconcileView,{reconcileReturn,needAnchor} from './ReconcileView';
 import { useComposer } from '../composer/ComposerContext';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,12 +15,15 @@ import {
   type ProjectView,
   type SmallPr,
 } from '../api';
-import { AiBadge } from '../SourceBadge';
+import UserAvatar from '../ui/UserAvatar';
+import AgentAvatar, {AgentIdentity} from '../ui/AgentAvatar';
 import type { LoopRoute } from './route';
 import { Empty, PrStatus, shortSha, timeText } from './PageParts';
 import { Markdown } from './Markdown';
 import { diffLines, diffStats, hunkLines, isVibecDataPath, otherHunks, stackFor, type DiffLine } from './pageModel';
 import './pages.css';
+import { ReviewAside } from './TaskParts';
+import { reviewReady, prCommitCount } from './taskModel';
 
 type Props = {
   state: LoopState;
@@ -72,8 +77,12 @@ export default function PrReview(p: Props) {
 }
 
 function Review({ pr, ...p }: Props & { pr: SmallPr }) {
+  const [tab, setTab] = useState('conversation');
   const composer = useComposer();
   const issue = p.state.issues.find((i) => i.id === pr.issueId);
+  const needs=issue?.needs??[], reconciliation=pr.reconcile;
+  const reconcileOk=reconciliation?.items.filter(i=>i.status==='ok').length??0;
+  const colors=useMemo(()=>reconcileColors(needs,reconciliation),[needs,reconciliation]);
   const [loaded, setLoaded] = useState<{ head: string; changes: Changes } | null>(null);
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -83,7 +92,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
   const [compose, setCompose] = useState<{ mode: 'comment' | 'question' | 'return'; anchor: CommentAnchor } | null>(null);
   const [text, setText] = useState('');
   const [notice, setNotice] = useState('');
-  const [openSections, setOpenSections] = useState<Set<SectionKey>>(() => new Set(['what']));
+  const [openSections, setOpenSections] = useState<Set<SectionKey>>(() => new Set(['what','why']));
   const host = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -91,6 +100,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
   const readonly = pr.status === 'merged' || issue?.status === 'closed' || issue?.status === 'cancelled';
   const stack = stackFor(p.state.prs, pr.id);
   const pending = stack.filter((x) => x.status !== 'merged');
+  const commitCount = prCommitCount(p.state, pr);
   const changes = loaded?.head === pr.head ? loaded.changes : null;
 
   useEffect(() => {
@@ -162,8 +172,9 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
     setOpenSections(allSectionsOpen ? new Set<SectionKey>(['what']) : new Set<SectionKey>(STORY_SECTIONS.map((s) => s[0])));
 
   const startCompose = (mode: 'comment' | 'question' | 'return', anchor: CommentAnchor = {}) => {
+    setTab('conversation');
     setCompose({ mode, anchor });
-    setText('');
+    setText(mode==='return'?reconcileReturn(needs,reconciliation):'');
     setNotice('');
   };
 
@@ -194,6 +205,8 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
   }
 
   const jump = (file: string | null, line: number | null, fnName: string | null) => {
+    setTab('files');
+    requestAnimationFrame(() => {
     const targets = Array.from(host.current?.querySelectorAll<HTMLElement>('[data-file]') ?? []);
     const target =
       targets.find((e) => e.dataset.file === file && e.dataset.line === String(line)) ||
@@ -209,6 +222,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
     } else if (file) {
       p.onOpenFile?.(file, line ?? undefined);
     }
+    });
   };
 
   const renderLines = (lines: DiffLine[], file: string, fnName?: string) => (
@@ -266,14 +280,14 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
   );
 
   return (
-    <div className="lp-page lp-review" ref={host}>
+    <div className="lp-page lp-review v3-page" data-tab={tab} ref={host}>
       <header className="lp-page-head">
         <nav className="lp-breadcrumb" aria-label="面包屑导航">
           <button type="button" onClick={() => p.navigate({ page: 'home' })}>
-            循环
+            任务
           </button>
           <span>/</span>
-          <button type="button" onClick={() => p.navigate({ page: 'final', issueId: pr.issueId })}>
+          <button type="button" onClick={() => p.navigate({ page: 'issue', issueId: pr.issueId })}>
             #{pr.issueId} {issue?.title}
           </button>
           <span>/</span>
@@ -281,13 +295,14 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
         </nav>
 
         <div className="lp-title-row">
-          <h1>{pr.title}</h1>
+          <h1>{pr.title} <span>PR {pr.id}</span></h1>
           <PrStatus status={pr.status} blocked={pr.blocked} />
         </div>
 
         <div className="lp-meta">
+          <AgentIdentity agent={pr.agent}/><span>想把 {commitCount === null ? '这个 PR 的提交' : `${commitCount} 个提交`}合并进</span>
           <code className="lp-branch-chip">
-            {pr.branch} → {issue?.branch}
+            {issue?.branch} ← {pr.branch} · 属于 #{pr.issueId}
           </code>
           <span className="lp-sha-chip">
             {shortSha(pr.baseCommit)} → {shortSha(pr.head)}
@@ -343,15 +358,17 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
             {notice}
           </p>
         )}
+        <nav className="v3-tabs">{([['conversation','对话'],['reconcile',reconciliation?`对账 ${reconcileOk}/${reconciliation.items.length}`:'对账 · n/a'],['map','框架图'],['files',`改动文件 · ${pr.diff.length}`]] as const).map(([id,label])=><button key={id} className={tab===id?'on':''} onClick={()=>setTab(id)}>{label}</button>)}</nav>
       </header>
-
+      <div className="v3-cols"><div className="v3-pr-main">
+      {tab==='reconcile' && <ReconcileView needs={needs} result={reconciliation} project={p.project} disabled={readonly||busy} onSource={n=>{const anchor=needAnchor(n,p.project);if(anchor.file)jump(anchor.file,anchor.line??null,anchor.fnName??null);}} onComment={(text,anchor)=>void run({type:'add_comment',prId:pr.id,text,...anchor})}/>}
       <div className="lp-review-grid">
-        <section className="lp-review-story" aria-label="变更说明与评论">
+        <section className="lp-review-story" aria-label="变更说明与评论"><div className="v3-story-avatar"><AgentAvatar agent={pr.agent} size={40}/></div>
           <div className="lp-uat-impact" role="note">UAT：{pr.uatImpact === 'none' ? '无需调整' : pr.uatImpact === 'updated' ? '已更新' : '尚未说明'}{pr.uatNote ? ` — ${pr.uatNote}` : ''}</div>
           <div className="lp-story-head">
             <div className="lp-story-title">
               <h2>变更说明</h2>
-              <AiBadge label="AI 说法" title="AI 编写的五段说明，请对照右侧代码核实" />
+              <AgentIdentity agent={pr.agent}/>
             </div>
             <button type="button" className="lp-story-toggle" onClick={toggleAllSections}>
               {allSectionsOpen ? '仅看首段' : '全部展开'}
@@ -383,7 +400,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
 
           <section className="lp-impact-card" aria-label="影响范围">
             <div className="lp-section-head"><h2>影响范围</h2><span className="lp-muted">函数与调用关系</span></div>
-            <MiniCanvas project={p.project} focusIds={pr.touchedFunctions ?? changes?.functions.map(f => f.id) ?? []} onOpenFull={fnId => p.onLocateFunction?.(fnId)} height={280} />
+            {p.project&&<Framework project={p.project} readOnly colors={colors} focusIds={[...new Set([...needs.flatMap(n=>n.fnId?[n.fnId]:[]),...pr.touchedFunctions,...(changes?.functions.map(f=>f.id)??[])])]} onSelect={s=>{if(s&&s.kind!=='variable')p.onLocateFunction?.(s.fnId);}} height={550}/> }
           </section>
           <div className="lp-comments-wrap">
             <div className="lp-section-head">
@@ -397,13 +414,11 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
 
             <div className="lp-comment-list">
               {pr.comments.map((c) => {
-                const initial = (c.author.trim()[0] || '?').toUpperCase();
+
                 return (
                   <article className={`lp-comment ${c.resolved ? 'is-resolved' : ''}`} key={c.id}>
                     <div className="lp-comment-head">
-                      <span className="lp-avatar" aria-hidden="true">
-                        {initial}
-                      </span>
+                      <UserAvatar name={c.author === '你' ? p.state.userName : c.author} size={28}/>
                       <span className="lp-comment-author">{c.author}</span>
                       <time className="lp-comment-time">{timeText(c.at)}</time>
                       <StatusBadge tone={c.resolved ? 'green' : 'amber'}>
@@ -426,13 +441,14 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
 
                     <div className="lp-comment-body">
                       <Markdown text={c.text} compact />
-                      <button className="btn-ghost" onClick={() => composer.add({kind: 'comment', id: c.id, label: `PR ${pr.id} · ${c.text.slice(0, 32)}`, payload: {prId: pr.id}})}>加入提示词</button>
+                      <button className="btn-ghost" onClick={() => composer.add({kind: 'comment', id: c.id, label: `PR ${pr.id} · ${c.text.slice(0, 32)}`, payload: {prId: pr.id}})}>加入交给 AI</button>
+                      {!c.resolved && !readonly && <button disabled={busy} onClick={()=>void run({type:'resolve_comment',prId:pr.id,commentId:c.id})}>标为已处理</button>}
                     </div>
 
                     {c.replies.map((r, i) => (
                       <div className="lp-reply" key={i}>
                         <div className="lp-reply-head">
-                          <AiBadge label="AI 回复" title="AI 针对这条评论的回复" />
+                          <AgentIdentity agent={r.agent}/>
                           <time className="lp-comment-time">{timeText(r.at)}</time>
                         </div>
                         <Markdown text={r.text} compact />
@@ -582,6 +598,10 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
         </section>
       </div>
 
+      <div className="v3-review-checks v3-card">
+        <div className="v3-check"><i className={pr.checkFindings===0?'ok':'warn'}>{pr.checkFindings===0?'✓':'!'}</i><div><b>自动检查</b><small>{pr.checkFindings===null?'尚无检查结果':`${pr.checkFindings} 个问题`}</small></div></div>
+        <div className="v3-check"><i className={reconciliation?(reconcileOk===reconciliation.items.length&&!reconciliation.extra.length?'ok':'warn'):''}>{reconciliation?(reconcileOk===reconciliation.items.length?'✓':'!'):'—'}</i><div><b>对账 {reconciliation?`${reconcileOk}/${reconciliation.items.length}`:'· n/a'}</b><small>{reconciliation?`${reconciliation.items.length-reconcileOk} 处待处理 · 多改 ${reconciliation.extra.length} 处`:'提交为 issue 的画布草稿才有对账'}</small></div><button onClick={()=>setTab('reconcile')}>查看</button></div>
+        <div className="v3-check"><i className={unresolvedCount?'warn':'ok'}>{unresolvedCount || '✓'}</i><div><b>未处理评论 · {unresolvedCount}</b><small>{unresolvedCount?'处理评论后再合并进 feat':'所有评论已处理'}</small></div></div>
       <footer className="lp-footer">
         <button
           type="button"
@@ -618,7 +638,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
             {pending.length > 1 && (
               <button
                 type="button"
-                disabled={busy || pending.some((x) => x.blocked || x.status === 'changes_requested')}
+                disabled={busy || pending.some((x) => !reviewReady(x))}
                 onClick={() =>
                   void run({
                     type: 'merge_stack',
@@ -632,15 +652,16 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
             )}
             <button
               type="button"
-              className="btn-primary"
-              disabled={busy || pr.blocked || pr.status !== 'open'}
+              className="btn-merge"
+              disabled={busy || !reviewReady(pr)}
               onClick={() => void run({ type: 'merge_pr', prId: pr.id, expectedHead: pr.head })}
             >
-              合并到 feat
+              合并进 feat
             </button>
           </>
         )}
       </footer>
+      </div></div><ReviewAside pr={{...pr,touchedFunctions:pr.touchedFunctions.length ? pr.touchedFunctions : changes?.functions.map(f=>f.id) ?? []}} project={p.project} navigate={p.navigate} onLocate={p.onLocateFunction}/></div>
     </div>
   );
 }

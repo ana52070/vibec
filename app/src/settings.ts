@@ -1,3 +1,4 @@
+import { deriveAccent } from './themeModel';
 import { useEffect, useSyncExternalStore } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -66,6 +67,8 @@ export function SettingsEffects() {
   const settings = useSettings(), theme = useResolvedTheme();
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    const colors = deriveAccent(settings['appearance.accent'], theme);
+    for (const [key, value] of Object.entries({'--accent': colors.accent, '--acc-bg': colors.background, '--on-accent': colors.onAccent})) document.documentElement.style.setProperty(key, value);
     document.documentElement.style.setProperty('--set-ui-font-size', `${settings['appearance.uiFontSize']}px`);
   }, [settings, theme]);
   useEffect(() => {

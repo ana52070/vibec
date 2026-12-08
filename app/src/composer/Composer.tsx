@@ -15,20 +15,7 @@ export default function Composer({ state }: { state: LoopState | null }) {
   const [extra, setExtra] = useState(''), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [preview, setPreview] = useState<string | null>(null), [view, setView] = useState<'visual' | 'raw'>('visual');
   const dialog = useRef<HTMLDialogElement>(null), pending = useRef(false);
-  const slot = useRef<HTMLDivElement>(null), heading = useRef<HTMLDivElement>(null), textarea = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = slot.current, bar = heading.current;
-    if (!el || !bar) return;
-    const center = el.closest<HTMLElement>('.center') ?? document.documentElement;
-    const measure = () => {
-      const style = getComputedStyle(el);
-      const height = Math.ceil(bar.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + 2);
-      center.style.setProperty('--composer-h', `${height}px`);
-      el.style.height = `${height}px`;
-    };
-    const observer = new ResizeObserver(measure); observer.observe(bar); observer.observe(el); measure();
-    return () => { observer.disconnect(); center.style.removeProperty('--composer-h'); };
-  }, []);
+  const slot = useRef<HTMLDivElement>(null), textarea = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const outside = (e: PointerEvent) => {
       if (!slot.current?.contains(e.target as Node) && !dialog.current?.open && canCollapseComposer(Date.now(), c.lastAddedAt)) c.setExpanded(false);
@@ -41,6 +28,10 @@ export default function Composer({ state }: { state: LoopState | null }) {
     const el = textarea.current;
     if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(120, el.scrollHeight)}px`; }
   }, [extra, c.expanded]);
+  useEffect(() => {
+    const append = (e: Event) => { setExtra(old => [old, String((e as CustomEvent).detail)].filter(Boolean).join('\n\n')); c.setExpanded(true); };
+    window.addEventListener('vibec:composer-extra', append); return () => window.removeEventListener('vibec:composer-extra', append);
+  }, [c.setExpanded]);
   const ready = !!state?.isRepo && !!state.mainHead;
   const disabledReason = !state ? '正在读取 Git 状态…' : !state.isRepo ? '初始化 Git 后即可生成提示词' : !state.mainHead ? '创建初始提交后即可生成提示词' : '';
   const suggestions = state ? defaultPromptIssues(state.issues, state.uats).filter(id => !c.items.some(i => i.kind === 'issue' && i.id === id)) : [];
@@ -67,18 +58,18 @@ export default function Composer({ state }: { state: LoopState | null }) {
   const close = () => { dialog.current?.close(); setPreview(null); };
   return <div className="composer-slot" ref={slot}>
     {message && <div className="composer-toast" role="status">{message}</div>}
-    <section className={`composer ${c.expanded ? 'is-expanded' : ''}`} aria-label="全局提示词托盘">
-      <div className="composer-bar" ref={heading}>
-        <button className="composer-heading btn-ghost" aria-expanded={c.expanded} aria-controls="composer-body" onClick={() => c.setExpanded(!c.expanded)} title={disabledReason || '展开或收起提示词托盘'}>
-          <Icon name="prompt" /><strong>提示词</strong><span>· 已加入 {c.items.length} 项</span>{suggestions.length > 0 && <span className="composer-suggestion-count">建议 {suggestions.length}</span>}<svg className="composer-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d={c.expanded ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} /></svg>
+    <section className={`composer ${c.expanded ? 'is-expanded' : ''}`} style={{display:c.expanded ? undefined : 'none'}} role="dialog" aria-label="交给 AI">
+      <div className="composer-bar">
+        <button className="composer-heading btn-ghost" aria-expanded={c.expanded} aria-controls="composer-body" onClick={() => c.setExpanded(!c.expanded)} title={disabledReason || '收起交给 AI'}>
+          <Icon name="prompt" /><strong>交给 AI</strong><span>· 已加入 {c.items.length} 项</span>{suggestions.length > 0 && <span className="composer-suggestion-count">建议 {suggestions.length}</span>}<svg className="composer-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d={c.expanded ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} /></svg>
         </button>
         <button className="btn-primary" disabled={!ready || busy} title={disabledReason || 'Ctrl+Enter 生成并复制'} onClick={() => void generate(true)}>{busy ? '正在生成…' : '生成并复制'}</button>
       </div>
       {c.expanded && <div className="composer-body" id="composer-body">
         <div className="composer-items">{c.items.map(i => <span className="composer-chip" key={`${i.kind}:${i.id}`} title={i.label}><Icon name={i.kind === 'issue' ? 'loop' : i.kind === 'comment' ? 'prompt' : i.kind === 'function' ? 'canvas' : 'file'} /><span>{i.label}</span><button className="btn-ghost" aria-label={`移除 ${i.label}`} title={`移除 ${i.label}`} onClick={() => c.remove(i.kind, i.id)}>×</button></span>)}{!c.items.length && <span className="composer-hint">从 issue、评论或代码中加入上下文</span>}</div>
         {ready && suggestions.length > 0 && <div className="composer-suggestions"><span>建议加入 <Counter value={suggestions.length} /></span><button className="btn-ghost" onClick={() => suggestions.forEach(id => { const issue = state!.issues.find(i => i.id === id)!; c.add({ kind: 'issue', id, label: `#${id} ${issue.title}`, payload: {} }); })}><Icon name="add" /> 加入待处理 issue</button></div>}
-        <label className="composer-extra">附加要求<textarea ref={textarea} rows={2} value={extra} disabled={!ready} placeholder="这轮希望 AI 注意什么？" onChange={e => setExtra(e.target.value)} /></label>
-        <div className="composer-actions"><span className="composer-hint">{disabledReason || 'Ctrl+Enter 生成并复制'}</span>{!ready && state && <button className="btn-ghost" onClick={() => window.dispatchEvent(new Event('vibec:open-loop'))}>前往 Git 初始化</button>}<button className="btn-ghost" disabled={!ready || busy} onClick={() => void generate(false)}>预览</button></div>
+        <div className="composer-suggestions"><span>补写白话说明</span><button onClick={()=>c.add({kind:'annot',id:'all-missing',label:'整个工程缺说明的函数',payload:{allMissing:true}})}>整个工程缺说明的函数</button><button onClick={()=>c.add({kind:'annot',id:'stale',label:'过期的函数',payload:{stale:true}})}>过期的函数</button></div><label className="composer-extra">附加要求<textarea ref={textarea} rows={2} value={extra} disabled={!ready} placeholder="这轮希望 AI 注意什么？" onChange={e => setExtra(e.target.value)} /></label>
+        <div className="composer-actions"><button className="btn-primary" disabled={!ready || busy} onClick={() => void generate(true)}>{busy?'正在生成…':'生成并复制'}</button><span className="composer-hint">{disabledReason || 'Ctrl+Enter 生成并复制'}</span>{!ready && state && <button className="btn-ghost" onClick={() => window.dispatchEvent(new Event('vibec:open-loop'))}>前往 Git 初始化</button>}<button className="btn-ghost" disabled={!ready || busy} onClick={() => void generate(false)}>预览</button></div>
       </div>}
 
     </section>

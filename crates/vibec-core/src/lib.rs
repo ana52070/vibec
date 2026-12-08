@@ -316,6 +316,7 @@ impl Project {
         let mut n = 0;
         let mut errs = vec![];
         for a in input.functions {
+            let agent = a.agent.clone().or_else(|| input.agent.clone());
             let f = match self.find(&a.id) {
                 Ok(f) => f.clone(),
                 Err(e) => {
@@ -335,6 +336,7 @@ impl Project {
                             }
                         }
                         old.updated = now();
+                        old.agent = agent;
                         n += 1;
                     }
                     Some(_) if !a.blocks.is_empty() => errs.push(format!("{}：说明已过期，请连同 summary 一起重写", f.id)),
@@ -355,7 +357,7 @@ impl Project {
                             errs.push(format!("{}：块标签行号 {ln} 不在函数范围 {}-{} 内", f.id, f.line, f.end_line));
                         }
                     }
-                    Annotation { hash: f.hash.clone(), summary: a.summary.trim().to_string(), steps: a.steps, note: a.note.unwrap_or_default(), choices: a.choices.unwrap_or_default(), review: a.review, updated: now(), blocks, deps }
+                    Annotation { agent, hash: f.hash.clone(), summary: a.summary.trim().to_string(), steps: a.steps, note: a.note.unwrap_or_default(), choices: a.choices.unwrap_or_default(), review: a.review, updated: now(), blocks, deps }
                 },
             );
             n += 1;
@@ -516,6 +518,8 @@ pub(crate) fn dunce(p: PathBuf) -> PathBuf {
 #[derive(Debug, Deserialize, Default)]
 pub struct AnnotateInput {
     #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
     pub functions: Vec<AnnotateItem>,
     #[serde(default)]
     pub flows: Vec<Flow>,
@@ -523,6 +527,8 @@ pub struct AnnotateInput {
 
 #[derive(Debug, Deserialize)]
 pub struct AnnotateItem {
+    #[serde(default)]
+    pub agent: Option<String>,
     pub id: String,
     pub summary: String,
     #[serde(default)]

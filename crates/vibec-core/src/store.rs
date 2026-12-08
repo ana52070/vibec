@@ -48,6 +48,8 @@ impl Default for Config {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Annotation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// 写说明时函数体的哈希；与当前不一致 = 过期
     pub hash: String,
     /// 一句话：这个函数干嘛的

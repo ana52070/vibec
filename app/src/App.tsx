@@ -1,10 +1,11 @@
 import Composer from "./composer/Composer";
+import { useComposer } from './composer/ComposerContext';
 import { setPendingRoute } from './loop/pendingRoute';
+import type { LoopRoute } from './loop/route';
+import { inboxGroups } from './loop/pageModel';
 import StatusBadge, { issueBadge } from "./ui/StatusBadge";
-import Counter from "./ui/Counter";
 import NavIcon from "./ui/Icon";
 import "./workbench.css";
-import { loopCounts } from "./issueEntry";
 import { MI } from "./menuIcons";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -22,12 +23,14 @@ import EditorStatusBar from "./EditorStatusBar";
 import { useEditorGroups } from "./useEditorGroups";
 import { NavHistory, type Location as NavLocation } from "./navHistory";
 import DiffView from "./DiffView";
-import { CommitsPanel, WorktreePanel } from "./GitPanel";
+import { WorktreePanel } from "./GitPanel";
 import Inspector, { VarInspector } from "./Inspector";
-import LaneCanvas from "./LaneCanvas";
+import { type FrameworkSelection } from "./canvas/Framework";
+import FrameworkInspector from "./canvas/FrameworkInspector";
+import CanvasEditor from './canvas/CanvasEditor';
+import type { FrameworkFilter } from "./canvas/frameworkModel";
 import Explorer from "./Explorer";
 import { QuickOpen, useQuickOpenHotkey } from "./QuickOpen";
-import { SearchPanel } from "./SearchPanel";
 import { Resizer, useSidebarResize } from "./Resizer";
 import TitleBar, { Icon } from "./TitleBar";
 import ContextMenu, { type MenuState, type MenuItem } from "./ContextMenu";
@@ -40,16 +43,18 @@ import { isExcluded } from './settingsModel';
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
 type Mode = { mode: "zones" } | { mode: "blocks"; id: string };
-/** 右侧图标栏：检查 / 笔记 / 详情 / 提交 / 未提交改动 */
-type Rail = "checks" | "notes" | "info" | "commits" | "worktree";
+/** 画布与文件的检查器分节。 */
+type Rail = "checks" | "notes" | "info";
 
 export default function App() {
   const settings = useSettings();
+  const composer = useComposer();
   const resize = useSidebarResize();
   const [project, setProject] = useState<ProjectView | null>(null);
   const projectNotes = useProjectNotes(project?.root);
   const [loopState, setLoopState] = useState<LoopState | null>(null);
   const [loopError, setLoopError] = useState<string | null>(null);
+  const pendingTasks = loopState ? inboxGroups(loopState).reduce((count,group)=>count+group.items.length,0) : 0;
   useEffect(() => {
     if (!project) return;
     let disposed = false, loading = false;
@@ -69,7 +74,6 @@ export default function App() {
     window.addEventListener('vibec:git-initialized', refresh);
     return () => { disposed = true; clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('visibilitychange', refresh); window.removeEventListener('vibec:git-initialized', refresh); };
   }, [project?.root]);
-  const loopSummary = loopCounts(loopState);
 
   const [terminalOpen, setTerminalOpen] = useState(() => localStorage.getItem('vibec.terminal.open') === 'true');
   useEffect(() => { localStorage.setItem('vibec.terminal.open', String(terminalOpen)); }, [terminalOpen]);
@@ -95,9 +99,14 @@ export default function App() {
   };
   const [mode, setMode] = useState<Mode>({ mode: "zones" });
   const navigation = useRef(new NavHistory({ kind: "canvas", selected: null }));
+  const taskRoute = useRef<LoopRoute>({page:'home'});
   const [, updateNavigation] = useState(0);
   const restoring = useRef(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [canvasProject, setCanvasProject] = useState<ProjectView | null>(null);
+  const [canvasSelection, setCanvasSelection] = useState<FrameworkSelection | null>(null);
+  const [canvasThreads, setCanvasThreads] = useState<string[]>([]);
+  const [canvasOnly, setCanvasOnly] = useState<FrameworkFilter["only"]>("all");
   const [focus, setFocus] = useState<{ file: string; from: number; to: number } | null>(null);
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -116,10 +125,11 @@ export default function App() {
     window.addEventListener("vibec:open-pr", openPr);
     return () => { window.removeEventListener("vibec:new-issue", openLoop); window.removeEventListener("vibec:open-loop", openLoop); window.removeEventListener("vibec:open-pr", openPr); };
   }, [editorGroups.dispatch]);
+  useEffect(() => { const show = () => { setLeftTab(null); editorGroups.showCanvas(); }; window.addEventListener('vibec:show-canvas', show); return () => window.removeEventListener('vibec:show-canvas', show); }, [editorGroups.dispatch]);
   const activeTab = editorGroups.currentTab?.rel ?? editorGroups.state.active[editorGroups.state.current] ?? "loop";
-  const setActiveTab = (_key: string) => editorGroups.showCanvas();
+  const setActiveTab = (_key: string) => {setLeftTab(null);editorGroups.showCanvas();};
   const [reveal, setReveal] = useState<{ rel: string; key: number }>();
-  const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); };
+  const locate = (id: string) => { setActiveTab("canvas"); setMode({ mode: "zones" }); setSelected(id); setCanvasSelection(null); setCanvasThreads([]); setCanvasOnly("all"); };
   const refreshExplorer = () => { api.reload().then(p => { setProject(p); setVersion(v => v + 1); }).catch(e => setError(String(e))); };
   const pathMatches = (rel: string, prefix: string) => rel === prefix || rel.startsWith(prefix + "/");
   const explorerRenamed = (from: string, to: string) => {
@@ -129,9 +139,9 @@ export default function App() {
     editorGroups.dispatch({ type: "close", ids: editorGroups.state.tabs.filter(t => pathMatches(t.rel, rel)).map(t => t.id) }); refreshExplorer();
   };
 
-  // 左栏：资源管理器 / 搜索；Ctrl+P 快速打开；Ctrl+Shift+F 全工程搜索
-  const [leftTab, setLeftTab] = useState<"explorer" | "search" | "git" | null>(null);
-  const [searchKey, setSearchKey] = useState(0);
+  // 侧栏按当前入口显示上下文；两个搜索快捷键均打开统一搜索。
+  const [leftTab, setLeftTab] = useState<"explorer" | null>(null);
+  useEffect(() => {if(activeTab !== 'loop' && activeTab !== 'canvas') setLeftTab('explorer');},[activeTab]);
   const [quickOpen, setQuickOpen] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
   useQuickOpenHotkey(setQuickOpen);
@@ -141,8 +151,7 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setLeftOpen(true);
-        setLeftTab("search");
-        setSearchKey((k) => k + 1);
+        setQuickOpen(true);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -362,9 +371,13 @@ export default function App() {
     if (!restoring.current && navigation.current.push(loc)) updateNavigation(n => n + 1);
   };
   const currentEditor = editorGroups.currentTab;
+  useEffect(() => {
+    const changed = (e:Event) => {taskRoute.current=(e as CustomEvent<LoopRoute>).detail; if(!restoring.current && navigation.current.push({kind:'loop',route:taskRoute.current})) updateNavigation(n=>n+1);};
+    window.addEventListener('vibec:task-location',changed);return()=>window.removeEventListener('vibec:task-location',changed);
+  },[]);
   useLayoutEffect(() => {
     if (!project) return;
-    recordLocation(activeTab === 'loop' ? {kind: 'loop'} : currentEditor
+    recordLocation(activeTab === 'loop' ? {kind: 'loop',route:taskRoute.current} : currentEditor
       ? { kind: "editor", rel: currentEditor.rel, line: editorGroups.editors.current.get(currentEditor.id)?.getLine() ?? currentEditor.line ?? 1 }
       : mode.mode === "blocks" ? { kind: "blocks", id: mode.id } : { kind: "canvas", selected });
   }, [project?.root, activeTab, currentEditor?.id, currentEditor?.rel, currentEditor?.jumpKey, mode, selected]);
@@ -390,7 +403,7 @@ export default function App() {
       restoring.current = true;
       setFocus(null);
       if (loc.kind === "editor") editorGroups.openFile(loc.rel, loc.line);
-      else if (loc.kind === 'loop') editorGroups.activate(0, 'loop');
+      else if (loc.kind === 'loop') {taskRoute.current=loc.route ?? {page:'home'};setPendingRoute(taskRoute.current);setLeftTab(null);editorGroups.activate(0, 'loop');}
       else {
         editorGroups.showCanvas();
         setMode(loc.kind === "blocks" ? { mode: "blocks", id: loc.id } : { mode: "zones" });
@@ -432,16 +445,6 @@ export default function App() {
   }, []);
 
   // 右侧图标栏：再点一次当前图标 = 收起
-  const openRail = (r: Rail) => {
-    if (rail === r && rightOpen) return setRightOpen(false);
-    setRail(r);
-    setRightOpen(true);
-    if (r === "worktree") {
-      void refreshLive();
-      setLocked("worktree");
-    }
-    if (r === "commits") void refreshLive();
-  };
   const lock = (t: string | null) => {
     setLocked(t);
     setPicked(null);
@@ -508,6 +511,7 @@ export default function App() {
           )}
         </div>
       );
+    if (activeTab === 'canvas' && mode.mode === 'zones' && project && selected) return <FrameworkInspector key={selected} project={canvasProject?.root===project.root?canvasProject:project} selection={canvasSelection ?? (sel ? {kind:'function',fnId:sel.id} : {kind:'variable',name:selected.slice(2)})} version={version} loopState={loopState} note={notes[selected] ?? ''} onNote={t=>setNote(selected,t)} answer={answers[selected]} onAnswer={a=>setAnswer(selected,a)} onOpen={openFile} onAnnotate={id=>composer.add({kind:'annot',id,label:`补写说明 · ${id.split('#').pop()}`,payload:{fnIds:[id]}})} onClose={()=>{setSelected(null);setCanvasSelection(null);setRightOpen(false);}} onSelect={s=>{setCanvasSelection(s);setSelected(s.kind==='variable'?`g:${s.name}`:s.fnId);}}/>;
     if (sel && ix) return <Inspector findings={findingsForFunction(project?.findings, sel.id)} answer={answers[sel.id]} onAnswer={a => setAnswer(sel.id, a)} onOpenFile={openFile} key={sel.id} onClose={() => setSelected(null)} fn={sel} ix={ix} version={version} note={notes[sel.id] ?? ""} onNote={(t) => setNote(sel.id, t)} onSelect={setSelected} onFocus={openBlocks} />;
     if (selVar && project && ix) return <VarInspector findings={findingsForVar(project.findings, selVar)} onOpenFile={openFile} project={project} ix={ix} varKey={selVar} version={version} onClose={() => setSelected(null)} onSelect={setSelected} />;
     return <div className="empty-right">在画布上单击一张卡片，这里显示它的说明和源码。</div>;
@@ -517,23 +521,6 @@ export default function App() {
   const rightPane = () => {
     if (rail === 'checks' && project && ix) return <ChecksPanel findings={project.findings} ix={ix} onLocate={id => { locate(id); }} onLocateVar={varKey => { setActiveTab('canvas'); setMode({ mode: 'zones' }); setSelected(varKey); setRail('info'); setRightOpen(true); }} onOpenFile={openFile} />;
     if (rail === 'notes') return <NotesPanel notes={projectNotes} />;
-    if (rail === "commits")
-      return (
-        <CommitsPanel
-          info={git}
-          logRef={filter.ref}
-          author={filter.author}
-          locked={locked}
-          cache={cache}
-          onFilter={(ref, author) => setFilter({ ref, author })}
-          onLock={lock}
-          onHover={setHover}
-          onLoad={(t) => load(t)}
-          onRefresh={refreshLive}
-          {...changeList}
-        />
-      );
-    if (rail === "worktree") return <WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setPicked(null); setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...changeList} />;
     return (
       <>
         {(diffFn || mode.mode === "blocks") && (
@@ -560,7 +547,7 @@ export default function App() {
       <TitleBar
         right={
           <div className="tb-r">
-            <button className="icon-btn" aria-label="设置（Ctrl+,）" title="设置（Ctrl+,）" onClick={() => void api.openSettings()}>{Icon.settings}</button>
+            <button className="v3-ai-trigger" aria-expanded={composer.expanded} onClick={() => composer.setExpanded(!composer.expanded)}>交给 AI · {composer.items.length}</button>
             <button className={`icon-btn ${rightOpen ? "on" : ""}`} aria-label="右侧栏" title="右侧栏" onClick={() => setRightOpen((o) => !o)}>
               {Icon.right}
             </button>
@@ -576,7 +563,7 @@ export default function App() {
           <button className="crumb-p et-project-menu" title={`${project?.root ?? 'vibec'} · 点击切换工程`} aria-haspopup="menu" aria-expanded={!!projectMenu} onClick={e => void openProjectMenu(e.currentTarget)}>
             {name ?? "vibec"}
           </button>
-          {project && activeTab !== "canvas" && <span className="crumb on et-crumb-file" title={activeTab}>{activeTab === "loop" ? "循环" : activeTab}</span>}
+          {project && activeTab !== "canvas" && <span className="crumb on et-crumb-file" title={activeTab}>{activeTab === "loop" ? "任务" : activeTab}</span>}
           {project && activeTab === "canvas" && (
             <>
               <span className="sep">›</span>
@@ -593,7 +580,7 @@ export default function App() {
           )}
           {locked && (
             <span className="crumb-review" title={lockedLabel}>
-              <span onClick={() => openRail(locked === "worktree" ? "worktree" : "commits")}>
+              <span onClick={() => (setPendingRoute({page:'home',tab:locked==='worktree'?'worktree':'graph'}),setLeftTab(null),editorGroups.activate(0,'loop'))}>
                 高亮：{lockedLabel.length > 18 ? lockedLabel.slice(0, 18) + "…" : lockedLabel}
                 {lockedChanges && ` · ${lockedChanges.functions.length} 个函数`}
               </span>
@@ -605,6 +592,7 @@ export default function App() {
         </div>
         <button className="wb-command btn-ghost" onClick={() => setQuickOpen(true)}><NavIcon name="search" /><span>搜索 / 命令</span><kbd>Ctrl+K</kbd></button>
       </TitleBar>
+      <Composer state={loopState} />
       {projectMenu && <ContextMenu {...projectMenu} onClose={() => setProjectMenu(null)} />}
 
       {error && (
@@ -612,26 +600,22 @@ export default function App() {
           {error}
         </div>
       )}
-      {project && project.stats.fresh + project.stats.stale === 0 && (
+      {project && activeTab !== 'loop' && project.stats.fresh + project.stats.stale === 0 && (
         <div className="banner">
           <b>这个工程还没有白话说明。</b>卡片上暂时只有函数名。把提示词发给 harness（Claude Code 等），AI 会按 vibec skill 补说明，写完这里会自动刷新。
         </div>
       )}
 
       {project && ix ? (
-        <div style={resize.style} className={`body ${leftOpen ? "l-on" : "l-off"} ${rightOpen ? "r-on" : "r-off"} ${resize.className}`}>
+        <div style={resize.style} className={`body v3-shell ${activeTab === 'loop' ? 'v3-task-mode' : ''} ${leftOpen ? "l-on" : "l-off"} ${rightOpen && activeTab !== 'loop' && !(activeTab === 'canvas' && mode.mode === 'zones' && !selected) ? "r-on" : "r-off"} ${resize.className}`}>
+          <nav className="v3-activity" aria-label="主导航">
+            {([{id:'loop',label:'任务',icon:'loop'},{id:'canvas',label:'画布',icon:'canvas'},{id:'explorer',label:'文件',icon:'file'}] as const).map(item => <button key={item.id} title={item.label} aria-label={item.label} className={(item.id === 'explorer' ? leftTab === 'explorer' : !leftTab && activeTab === item.id) ? 'on' : ''} onClick={() => { setLeftOpen(true); if(item.id === 'explorer') {setLeftTab('explorer');const last=editorGroups.state.tabs.at(-1);if(last) editorGroups.activate(last.group,last.id);else if(files[0])openFile(files[0]);} else {setLeftTab(null); editorGroups.activate(0,item.id); if(item.id === 'loop') setPendingRoute({page:'home'});}}}><NavIcon name={item.icon}/>{item.id === 'loop' && pendingTasks > 0 && <b>{pendingTasks}</b>}</button>)}
+            <button className="v3-activity-settings" title="设置（Ctrl+,）" aria-label="设置" onClick={() => void api.openSettings()}><NavIcon name="settings"/></button>
+          </nav>
           <section className="pane-left">
-            <nav className="wb-nav" aria-label="主导航">
-              {([{id:'loop', label:'循环', icon:'loop'}, {id:'canvas', label:'画布', icon:'canvas'}, {id:'explorer', label:'文件', icon:'file'}, {id:'search', label:'搜索', icon:'search'}, {id:'git', label:'Git', icon:'git'}] as const).map(item => <button key={item.id} className={`btn-ghost wb-nav-item ${(item.id === leftTab || (!leftTab && activeTab === item.id)) ? 'is-active' : ''}`} aria-current={(item.id === leftTab || (!leftTab && activeTab === item.id)) ? 'page' : undefined} onClick={() => {
-                if (item.id === 'loop' || item.id === 'canvas') { setLeftTab(null); editorGroups.activate(0, item.id); }
-                else { setLeftTab(item.id); if (item.id === 'search') setSearchKey(k => k + 1); if (item.id === 'git') void refreshLive(); }
-              }}><NavIcon name={item.icon} /><span>{item.label}</span>{item.id === 'loop' && <Counter value={loopState?.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').length ?? 0} />}</button>)}
-            </nav>
-            <div className={`wb-issues ${leftTab ? "has-panel" : ""}`}><div className="wb-group-title">ISSUES <Counter value={loopState?.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').length ?? 0} /></div><div className="wb-issue-list">
-              {loopState?.issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled').map(issue => { const status = issueBadge(issue, loopState); return <button className="wb-issue btn-ghost" key={issue.id} title={`#${issue.id} ${issue.title} · ${status.text}`} onClick={() => { setLeftTab(null); editorGroups.activate(0, 'loop'); window.dispatchEvent(new CustomEvent('vibec:select-issue', { detail: issue.id })); }}><i className={`wb-status-dot tone-${status.tone}`} /><span>#{issue.id} {issue.title}</span><StatusBadge status={status} /></button>; })}
-              {!loopState?.issues.some(i => i.status !== 'closed' && i.status !== 'cancelled') && <p className="wb-sidebar-empty">{loopError ? '循环读取失败，点击循环重试' : loopState ? '还没有待处理的 issue' : '正在读取 issue…'}</p>}
-            </div></div>
-            {leftTab && <div className="wb-group-title">{leftTab === 'explorer' ? '文件' : leftTab === 'search' ? '搜索' : 'GIT'}</div>}
+            <div className="v3-context-title">{leftTab === 'explorer' ? '资源管理器' : activeTab === 'loop' ? '任务' : '画布 · 线程'}</div>
+            {!leftTab && activeTab === 'loop' && <div className="wb-issues">{[false,true].map(done => <div key={String(done)}><div className="wb-group-title">{done ? '已完成' : '进行中'}</div><div className="wb-issue-list">{loopState?.issues.filter(i => (i.status === 'closed' || i.status === 'cancelled') === done).map(issue => <button className="wb-issue btn-ghost" key={issue.id} onClick={() => {setPendingRoute({page:'issue',issueId:issue.id});editorGroups.activate(0,'loop');}}><i className={`wb-status-dot tone-${issueBadge(issue,loopState).tone}`}/><span>#{issue.id} {issue.title}</span><StatusBadge status={issueBadge(issue,loopState)}/></button>)}</div></div>)}{loopError && <p>{loopError}</p>}</div>}
+            {!leftTab && activeTab !== 'loop' && <div className="v3-context"><div className="wb-group-title">线程</div><button className="v3-context-row" onClick={() => {setCanvasThreads([]);setCanvasOnly('all');}}>全部线程</button>{project.threadMap.roots.map(id => {const f=ix.byId.get(id); return f && <label className="fw-filter" key={id}><input type="checkbox" checked={canvasThreads.includes(id)} onChange={e => setCanvasThreads(old => e.target.checked ? [...old,id] : old.filter(x => x!==id))}/>{shortName(f)}</label>;})}<div className="wb-group-title">只看</div>{([['all','全部函数'],['changed','正在被改动的'],['missing','说明缺失或过期'],['findings','有检查问题']] as const).map(([value,label])=><label className="fw-filter" key={value}><input type="radio" name="canvas-only" checked={canvasOnly===value} onChange={()=>setCanvasOnly(value)}/>{label}</label>)}</div>}
             <div className="left-body" style={{ display: leftTab === "explorer" ? undefined : "none" }}>
               <Explorer
                 key={project.root + settings['files.exclude']}
@@ -650,69 +634,31 @@ export default function App() {
                 onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))}
               />
             </div>
-            <div className="left-body" style={{ display: leftTab === "search" ? undefined : "none" }}>
-              <SearchPanel project={project} autoFocusKey={searchKey} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
-            </div>
-            {leftTab === "git" && <div className="left-body wb-git"><WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => { setFlash(`已提交 ${sha.slice(0, 7)}`); window.setTimeout(() => setFlash(null), 4000); }} {...changeList} /></div>}
-            <div className="wb-sidebar-footer"><button className="btn-ghost wb-nav-item" onClick={() => void api.openSettings()}><NavIcon name="settings" /><span>设置</span><kbd>Ctrl+,</kbd></button></div>
           </section>
           <Resizer {...resize.props("left")} />
           <section className="center">
-            <EditorWorkspace loop={<LoopHome key={project.root} project={project} onLocateFunction={locate} onOpenFile={openFile} />} groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
+            <EditorWorkspace loop={<LoopHome authors={Object.fromEntries((git?.commits ?? []).map(c=>[c.sha,c.author]))} key={project.root} worktree={<WorktreePanel info={git} status={gitStatus} changes={cache.worktree} onRefresh={refreshLive} onOpenFile={openFile} onCommitted={sha => {setFlash(`已提交 ${sha.slice(0,7)}`);void refreshLive();}} {...changeList}/>} project={project} onLocateFunction={locate} onOpenFile={openFile} />} groups={editorGroups} canvasLabel={cur ? `逻辑 · ${shortName(cur)}` : "画布"}
               editorProps={{ project, ix, version, onCursor: (rel, line) => {
                 if (editorGroups.currentTab?.rel === rel) recordLocation({ kind: "editor", rel, line });
               }, onOpenFile: openFile, onOpenFn: openBlocks, onLocate: locate, onAddToNotes: appendProjectNote }}
               ranges={rel => changes?.functions.filter(f => f.file === rel).flatMap(f => f.ranges.map(([a, b]) => [(ix.byId.get(f.id)?.line ?? f.line ?? 1) + a, (ix.byId.get(f.id)?.line ?? f.line ?? 1) + b] as [number, number])) ?? []}
               onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}>
             {mode.mode === "zones" ? (
-              <LaneCanvas
-                loopState={loopState}
-                project={project}
-                ix={ix}
-                selected={selected}
-                notes={notes}
-                answers={answers}
-                stickies={stickies}
-                changed={changedMap}
-                onStickies={(st) => saveNotes(notes, st)}
-                onPaneClick={() => { if (rail === "info") setRightOpen(false); }}
-                onSelect={(id) => {
-                  setSelected(id);
-                  setPicked(null);
-                  if (id) (setRail("info"), setRightOpen(true));
-                }}
-                onOpen={openBlocks}
-                onOpenFile={openFile}
-              />
+              activeTab === 'canvas' && <CanvasEditor onProjectChange={setCanvasProject} project={project} loopState={loopState} selected={selected} selection={canvasSelection} filter={{threads:canvasThreads,only:canvasOnly}} onSelect={selection => {setCanvasSelection(selection);setSelected(selection ? selection.kind==='variable' ? `g:${selection.name}` : selection.fnId : null);setPicked(null);if(selection){setRail('info');setRightOpen(true);}else if(rail==='info')setRightOpen(false);}} />
             ) : (
               cur && <BlockView answer={answers[cur.id]} onAnswer={a => setAnswer(cur.id, a)} onOpenFile={openFile} key={cur.id} fn={cur} ix={ix} version={version} note={notes[cur.id] ?? ""} onNote={(t) => setNote(cur.id, t)} onOpen={openBlocks} onHover={setFocus} changedLines={rangesOf} />
             )}
             </EditorWorkspace>
-            <Composer state={loopState} />
             <TerminalPanel open={terminalOpen} onClose={() => setTerminalOpen(false)} onAddToNotes={appendProjectNote} />
           </section>
           <Resizer {...resize.props("right")} />
           <section className="pane-right">
+            {!(activeTab === 'canvas' && mode.mode === 'zones') && <nav className="v3-inspector-tabs">{([['info','详情 / 源码'],['notes','笔记'],['checks','代码检查']] as const).map(([id,label]) => <button key={id} className={rail===id?'on':''} onClick={() => setRail(id)}>{label}</button>)}</nav>}
             <div className="pane-right-wrap" key={rail}>
               {rightPane()}
             </div>
           </section>
-          <nav className="rail">
-            <button className={`chk-rail ${rail === "checks" && rightOpen ? "on" : ""}`} title={`代码检查 · ${checkCounts.total} 个问题`} aria-label="代码检查" onClick={() => openRail("checks")}>
-              {Icon.checks}{checkCounts.total > 0 && <span className={`chk-rail-badge ${checkCounts.error > 0 ? "chk-rail-err" : "chk-rail-warn"}`}>{checkCounts.total}</span>}
-            </button>
-            <button className={rail === "notes" && rightOpen ? "on" : ""} aria-label="笔记" title="笔记" onClick={() => openRail("notes")}>{Icon.pen}</button>
-            <button className={rail === "info" && rightOpen ? "on" : ""} aria-label="详情 / 源码" title="详情 / 源码" onClick={() => openRail("info")}>
-              {Icon.doc}
-            </button>
-            <button className={rail === "commits" && rightOpen ? "on" : ""} aria-label="提交" title="提交" onClick={() => openRail("commits")}>
-              {Icon.commit}
-            </button>
-            <button className={rail === "worktree" && rightOpen ? "on" : ""} aria-label="未提交的改动" title="未提交的改动" onClick={() => openRail("worktree")}>
-              {Icon.diff}
-              {git?.isRepo && git.dirty > 0 && <i className="rail-dot" />}
-            </button>
-          </nav>
+
         </div>
       ) : (
         <div className="welcome">
@@ -723,36 +669,31 @@ export default function App() {
       )}
 
       {project && (
-        <QuickOpen open={quickOpen} onClose={() => setQuickOpen(false)} files={files.filter(f => !isExcluded(f, settings['files.exclude']))} project={{ ...project, functions: project.functions.filter(f => !isExcluded(f.file, settings['files.exclude'])) }} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
+        <QuickOpen loopState={loopState} open={quickOpen} onClose={() => setQuickOpen(false)} files={files.filter(f => !isExcluded(f, settings['files.exclude']))} project={{ ...project, functions: project.functions.filter(f => !isExcluded(f.file, settings['files.exclude'])) }} onOpenFile={openFile} onOpenFn={(id) => (setActiveTab("canvas"), openBlocks(id))} />
       )}
       {project && s && (
         <footer className="statusbar">
           {git?.isRepo && (
-            <span className="sb-i link" onClick={() => openRail("commits")} title="打开提交列表">
+            <span className="sb-i link" onClick={() => {setPendingRoute({page:'home',tab:'worktree'});setLeftTab(null);editorGroups.activate(0,'loop');void refreshLive();}} title="打开工作区改动">
               {Icon.branch}
               {git.branch ?? "HEAD"}
-              {git.dirty > 0 && <em>· {git.dirty} 个未提交</em>}
+              <em>· {git.dirty} 个未提交</em>
             </span>
           )}
-          <span className="sb-i">{s.files} 文件</span>
-          <span className="sb-i">{s.total} 函数</span>
-          <span className="sb-i">
-            <span className="sb-cov">
-              <i style={{ width: `${(100 * s.fresh) / Math.max(1, s.total)}%` }} />
-            </span>
-            已说明 {s.fresh}
-          </span>
-          {s.stale > 0 && <span className="sb-i red">待重读 {s.stale}</span>}
           <button
             className={`sb-i link sb-checks ${checkCounts.error > 0 ? "red" : checkCounts.warn > 0 ? "warn" : ""}`}
-            onClick={() => { setRail("checks"); setRightOpen(true); }}
+            onClick={() => { if(activeTab==='loop')setActiveTab('canvas');setRail("checks"); setRightOpen(true); }}
             title={checkCounts.total > 0 ? `错误 ${checkCounts.error} / 警告 ${checkCounts.warn} / 提示 ${checkCounts.info}，点击查看检查列表` : "确定性代码检查无问题，点击查看"}
           >
             检查 {checkCounts.total} 个问题
           </button>
-          <button className="sb-i link" title={loopError ?? "打开循环"} onClick={() => window.dispatchEvent(new Event('vibec:open-loop'))}>
-            {loopError ? '循环 · 读取失败' : loopState ? `循环 · 待审 ${loopSummary.review} · 待验收 ${loopSummary.uat}` : '循环 · 读取中…'}
-          </button>
+          <span className="sb-i">
+            <span className="sb-cov">
+              <i style={{ width: `${(100 * s.fresh) / Math.max(1, s.total)}%` }} />
+            </span>
+            <button onClick={()=>composer.add({kind:'annot',id:'all-missing',label:'补写缺失的白话说明',payload:{allMissing:true}})}>说明 {s.fresh}/{s.total}</button>
+          </span>
+          {s.stale > 0 && <span className="sb-i red">待重读 {s.stale}</span>}
           <button className="sb-term" aria-pressed={terminalOpen} title="切换终端（Ctrl+`）" onClick={() => setTerminalOpen(value => !value)}>终端</button>
           {flash && <span className="sb-i flash">{flash}</span>}
           {editorGroups.currentTab ? <EditorStatusBar groups={editorGroups} /> : <span className="sb-hint">{mode.mode === "zones" ? "单击看详情 · 双击看逻辑 · 拖动会记住位置" : "悬停看对应代码 · 点 ▸ 就地展开 · 双击函数名进入"}</span>}

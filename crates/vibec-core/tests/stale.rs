@@ -197,6 +197,7 @@ void sensor_task(void) {
     legacy.functions.insert(
         caller_id.clone(),
         Annotation {
+            agent: None,
             hash: caller_hash,
             summary: "旧版说明".into(),
             steps: vec![],
@@ -237,7 +238,9 @@ void sensor_task(void) {
     let mut p1 = Project::open(&root).unwrap();
     let (ok, errs) = p1
         .annotate(AnnotateInput {
+            agent: None,
             functions: vec![AnnotateItem {
+                agent: None,
                 id: caller_id.clone(),
                 summary: "采样并更新报警标志".into(),
                 steps: vec!["读传感器".into(), "更新 g_alarm".into()],
@@ -262,7 +265,9 @@ void sensor_task(void) {
     let mut blocks = std::collections::BTreeMap::new();
     blocks.insert(9u32, "读一次传感器".to_string());
     p1.annotate(AnnotateInput {
+            agent: None,
         functions: vec![AnnotateItem {
+                agent: None,
             id: caller_id.clone(),
             summary: String::new(),
             steps: vec![],
@@ -335,7 +340,9 @@ void sensor_task(void) {
     // 5. 重新 annotate 刷新依赖指纹 → suspect 清零
     let mut p4 = Project::open(&root).unwrap();
     p4.annotate(AnnotateInput {
+            agent: None,
         functions: vec![AnnotateItem {
+                agent: None,
             id: caller_id.clone(),
             summary: "采样并更新报警标志（已复核）".into(),
             steps: vec![],

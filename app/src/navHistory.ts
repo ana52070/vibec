@@ -1,11 +1,12 @@
+import type { LoopRoute } from './loop/route';
 export type Location =
-  | { kind: "loop" }
+  | { kind: "loop"; route?: LoopRoute }
   | { kind: "canvas"; selected: string | null }
   | { kind: "blocks"; id: string }
   | { kind: "editor"; rel: string; line: number };
 
 const same = (a: Location, b: Location) => a.kind === b.kind && (
-  a.kind === "loop" && b.kind === "loop" ? true :
+  a.kind === "loop" && b.kind === "loop" ? JSON.stringify(a.route ?? {page:'home'}) === JSON.stringify(b.route ?? {page:'home'}) :
   a.kind === "canvas" && b.kind === "canvas" ? a.selected === b.selected :
   a.kind === "blocks" && b.kind === "blocks" ? a.id === b.id :
   a.kind === "editor" && b.kind === "editor" && a.rel === b.rel && a.line === b.line);

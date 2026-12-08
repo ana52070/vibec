@@ -546,7 +546,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 24px 24px calc(24px + var(--composer-h, 56px));
+  padding: 24px 24px 24px;
   border-right: 1px solid var(--rule);
   background: var(--bg);
 }
@@ -556,7 +556,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 24px 24px calc(24px + var(--composer-h, 56px));
+  padding: 24px 24px 24px;
   background: var(--bg);
 }
 
@@ -1584,7 +1584,7 @@ details[open] > summary > .lp-sec-chevron {
   border-top: 1px solid var(--rule);
   background: var(--surface);
   z-index: 4;
-  flex: none; padding-bottom:calc(12px + var(--composer-h,56px)); box-shadow:none; }
+  flex: none; padding-bottom:12px; box-shadow:none; }
 .lp-modal .lp-actions { justify-content:flex-end; }
 .lp-page .btn-ghost { background:transparent; border-color:transparent; }
 .lp-page .btn-danger { color:var(--red); background:transparent; border-color:transparent; }
@@ -1610,7 +1610,7 @@ details[open] > summary > .lp-sec-chevron {
 .lp-final-content {
   width: 100%;
   max-width: 1060px;
-  padding: 24px 24px calc(24px + var(--composer-h, 56px));
+  padding: 24px 24px 24px;
   margin: 0 auto; border-left:0; }
 .lp-final-section::after { content:""; position:absolute; left:-19px; top:42px; bottom:-26px; width:1px; background:var(--rule); }
 .lp-final-section:last-child::after { display:none; }

@@ -1,7 +1,16 @@
 import type { Fn } from "./api";
 
-export interface TreeNode { path: string; name: string; children?: TreeNode[] }
+export interface TreeNode { path: string; name: string; children?: TreeNode[]; changeCount?: number }
 export interface TreeRow { node: TreeNode; depth: number }
+export interface FileChange {path:string;status:string;additions?:number|null;deletions?:number|null}
+export function changeMap(status: {staged:FileChange[];unstaged:FileChange[]}): Map<string,FileChange> {
+  return new Map([...status.staged,...status.unstaged].map(c=>[c.path,c]));
+}
+export function buildChangeTree(files:string[], changes:Map<string,FileChange>, changedOnly:boolean):TreeNode[] {
+  const tree=buildTree(changedOnly ? [...changes.keys()] : [...new Set([...files,...changes.keys()])]);
+  const count=(node:TreeNode):number => node.changeCount=node.children ? node.children.reduce((n,c)=>n+count(c),0) : Number(changes.has(node.path));
+  tree.forEach(count); return tree;
+}
 export function buildTree(files: string[]): TreeNode[] {
   const roots: TreeNode[] = [];
   const nodes = new Map<string, TreeNode>();

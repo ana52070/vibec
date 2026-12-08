@@ -1,4 +1,5 @@
 // 与 vibec-core 的 serde 结构一一对应
+import {createLoopRequests} from './loop/loopRequests';
 import { invoke } from "@tauri-apps/api/core";
 import { isExcluded, SETTINGS_STORAGE_KEY } from './settingsModel';
 
@@ -22,6 +23,7 @@ export interface IndirectCall {
 }
 
 export interface Annotation {
+  agent?: string | null;
   hash: string;
   summary: string;
   steps: string[];
@@ -145,6 +147,7 @@ export interface Sticky {
 
 // ---------- git 审阅 ----------
 export interface Commit {
+  actor?: string;
   sha: string;
   short: string;
   subject: string;
@@ -163,7 +166,7 @@ export interface GitInfo {
   authors: string[];
   ahead: number;
 }
-export interface FileStatus { path: string; status: string; originalPath: string | null }
+export interface FileStatus { additions?: number | null; deletions?: number | null; path: string; status: string; originalPath: string | null }
 export interface GitStatus { staged: FileStatus[]; unstaged: FileStatus[] }
 export type ChangeKind = "added" | "modified" | "deleted";
 export interface ChangedFn {
@@ -260,6 +263,7 @@ const web = {
   loopImage: (issueId: number, name: string): Promise<string> => getJson(`/__vibec/loop/image?issueId=${issueId}&name=${encodeURIComponent(name)}`),
   readProjectNotes: (): Promise<string> => getJson("/__vibec/project-notes"),
   writeProjectNotes: async (content: string): Promise<void> => { const r = await fetch("/__vibec/project-notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) }); if (!r.ok) throw new Error(await r.text()); },
+  gitFilePatch: (rel: string): Promise<string> => getJson(`/__vibec/git-file-patch?rel=${encodeURIComponent(rel)}`),
   gitStatus: (): Promise<GitStatus> => getJson("/__vibec/git-status"),
   gitStage: (paths: string[]) => gitPost<void>("stage", { paths }),
   gitUnstage: (paths: string[]) => gitPost<void>("unstage", { paths }),
@@ -317,7 +321,8 @@ const web = {
     return (await r.json()) as Block[];
   },
   saveLayout: async (view: string, positions: Record<string, [number, number]>) => {
-    await fetch("/__vibec/layout", { method: "POST", body: JSON.stringify({ view, positions }) });
+    const r = await fetch("/__vibec/layout", { method: "POST", body: JSON.stringify({ view, positions }) });
+    if (!r.ok) throw new Error(await r.text());
   },
   saveNotes: async (notes: Record<string, string>, stickies: Sticky[]) => {
     await fetch("/__vibec/notes", { method: "POST", body: JSON.stringify({ notes, stickies }) });
@@ -336,13 +341,14 @@ export const api = inTauri
       loopInitPreview: (gitignoreText?: string) => invoke<InitPreview>('loop_init_preview', { gitignoreText: gitignoreText ?? null }),
       loopInitRepo: (gitignoreText: string, message: string, previewFingerprint: string) => invoke<LoopState>('loop_init_repo', { gitignoreText, message, previewFingerprint }),
       loopAct: (action: LoopAction) => invoke<LoopState>('loop_act', { action }),
-      loopPrompt: (options: PromptOptions) => invoke<string>('loop_prompt', { issues: options.issues ?? [], comments: options.comments ?? [], extra: options.extra ?? '' }),
+      loopPrompt: (options: PromptOptions) => invoke<string>('loop_prompt', { issues: options.issues ?? [], comments: options.comments ?? [], extra: options.extra ?? '', annotate: options.annotate ?? null }),
       loopChanges: (prId: string) => invoke<Changes>('loop_changes', { prId }),
       loopFile: (prId: string, rel: string) => invoke<PrFile>('loop_file', { prId, rel }),
       loopSaveImage: (issueId: number, name: string, dataBase64: string) => invoke<string>('loop_save_image', { issueId, name, dataBase64 }),
       loopImage: (issueId: number, name: string) => invoke<string>('loop_image', { issueId, name }),
       readProjectNotes: () => invoke<string>("read_project_notes"),
       writeProjectNotes: (content: string) => invoke<void>("write_project_notes", { content }),
+      gitFilePatch: (rel: string) => invoke<string>("git_file_patch", { rel }),
       gitStatus: () => invoke<GitStatus>("git_status"),
       gitStage: (paths: string[]) => invoke<void>("git_stage", { paths }),
       gitUnstage: (paths: string[]) => invoke<void>("git_unstage", { paths }),
@@ -377,6 +383,15 @@ export const api = inTauri
       gitChanges: (target: string) => invoke<Changes>("git_changes", { target }),
     }
   : web;
+
+// 外壳、任务页与草稿托盘共用请求队列；变更后不复用旧的状态读取。
+const loopRequests=createLoopRequests<LoopState>();
+const rawLoopState=api.loopState,rawLoopAct=api.loopAct,rawLoopPrompt=api.loopPrompt,rawLoopChanges=api.loopChanges,rawLoopFile=api.loopFile;
+api.loopState=()=>loopRequests.read(rawLoopState);
+api.loopAct=action=>loopRequests.mutate(()=>rawLoopAct(action));
+api.loopPrompt=options=>loopRequests.run(()=>rawLoopPrompt(options));
+api.loopChanges=id=>loopRequests.run(()=>rawLoopChanges(id));
+api.loopFile=(id,rel)=>loopRequests.run(()=>rawLoopFile(id,rel));
 
 // 统一过滤文件列表，资源管理器和快速打开共用；不影响底层文件读写。
 const rawListFiles = api.listFiles;
@@ -454,35 +469,43 @@ export const terminalApi = {
 };
 
 // ---------- v0.2.0 协作循环：双端统一契约 ----------
+export interface Draft { id:string; kind: 'modify'|'add'|'delete'|'move'|'new_fn'|'new_thread'|'new_var'|'del_var'; fnId?:string; stepKey?:string; before?:string; after?:string; index?:number; name?:string; meta?:Record<string,unknown> }
+export interface Need {id:string;kind:Draft['kind'];fnId?:string;stepKey?:string;before?:string;after?:string;text:string}
+export interface Reconcile {items:{needId:string;status:'ok'|'claimed_unverified'|'missing'}[];extra:string[]}
+export interface AnnotateTask {fnIds?:string[];allMissing?:boolean;stale?:boolean}
 export interface LoopIssue {
+  needs?: Need[];
   id: number; title: string; body: string;
   status: 'open' | 'in_progress' | 'awaiting_sync' | 'awaiting_uat' | 'closed' | 'cancelled';
-  branch: string; base: string; created: number; finalSummary: string;
+  branch: string; base: string; created: number; finalSummary: string; finalSummaryAgent?: string | null;
   featHead?: string; forkCommit: string; acceptedCommit: string | null; needsSync: boolean; syncConflict: boolean; needsTutorial: boolean; mergedSha: string | null;
 }
 export interface PrSections { what: string; why: string; principle: string; impact: string; verify: string }
-export interface CommentReply { text: string; at: number }
+export interface CommentReply { agent?: string | null; text: string; at: number }
 export interface PrComment {
   id: string; author: string; fnName: string | null; file: string | null; line: number | null;
   text: string; at: number; resolved: boolean; replies: CommentReply[];
 }
 export interface DiffHunk { header: string; lines: string[] }
 export interface PrFileDiff { path: string; hunks: DiffHunk[] }
-export interface SmallPr {
+export interface SmallPr { agent?: string | null;
+  fulfills?:string[]; reconcile?:Reconcile|null;
   id: string; issueId: number; branch: string; title: string; sections: PrSections;
   status: 'open' | 'changes_requested' | 'merged'; stackOn: string | null;
   created: number; mergedSha: string | null; comments: PrComment[]; diff: PrFileDiff[];
   checkFindings: number | null; checkDetails: string[]; head: string; baseCommit: string; blocked: boolean;
   uatImpact: 'none' | 'updated' | null; uatNote: string | null; touchedFunctions: string[];
 }
-export interface UatStep { do: string; expect: string; fail?: string; source: 'ai' | 'user' }
+export interface UatStep { agent?: string | null; do: string; expect: string; fail?: string; source: 'ai' | 'user' }
 export interface UatStepResult { ok: boolean | null; note: string; images: string[] }
 export interface UatReport { commit: string; verdict: 'pass' | 'fail'; submittedAt: number; tutorialHash: string; steps: UatStepResult[] }
 export interface UatEntry { tutorialHash: string; issueId: number; tutorial: UatStep[]; report: UatReport | null; valid: boolean }
-export interface GraphCommit { sha: string; short: string; subject: string; parents: string[]; refs: string[]; time: number }
+export interface GraphCommit { actor?: string; author?: string; sha: string; short: string; subject: string; parents: string[]; refs: string[]; time: number }
 export interface GraphBranch { name: string; head: string; kind: 'main' | 'feat' | 'pr' | 'other'; issueId: number | null; prId: string | null }
 export interface GraphData { commits: GraphCommit[]; branches: GraphBranch[] }
 export interface LoopState {
+  userName?: string;
+  drafts?:Draft[];
   isRepo: boolean; currentBranch: string | null; mainHead: string | null;
   issues: LoopIssue[]; prs: SmallPr[]; uats: UatEntry[]; graph: GraphData;
   warnings: string[]; userSteps: UatStep[];
@@ -493,19 +516,21 @@ export interface InitPreview {
   largest: { path: string; size: number }[];
 }
 export interface PrFile { file: string; old: string | null; new: string | null; baseCommit: string; head: string }
-export interface PromptOptions { issues?: number[]; comments?: string[]; extra?: string }
-export interface PrReplyInput { commentId: string; text: string }
+export interface PromptOptions { annotate?:AnnotateTask; issues?: number[]; comments?: string[]; extra?: string }
+export interface PrReplyInput { agent?: string | null; commentId: string; text: string }
 export interface CommentAnchor { file?: string; line?: number; fnName?: string }
 export type LoopAction =
-  | { type: 'create_issue'; title: string; body?: string; slug?: string }
+  | { type: 'create_issue'; title: string; body?: string; slug?: string; needs?:Need[] }
+  | {type:'append_needs';issueId:number;needs:Need[];body?:string}
+  | {type:'save_drafts';drafts:Draft[]}
   | { type: 'cancel_issue'; issueId: number }
-  | { type: 'submit_pr'; issueId: number; branch: string; title: string; sections: PrSections; stackOn?: string; replies?: PrReplyInput[]; uat?: { impact: 'none' | 'updated'; note: string }; tutorial?: UatStep[]; summary?: string }
+  | { type: 'submit_pr'; agent?: string; fulfills?:string[]; issueId: number; branch: string; title: string; sections: PrSections; stackOn?: string; replies?: PrReplyInput[]; uat?: { impact: 'none' | 'updated'; note: string }; tutorial?: UatStep[]; summary?: string }
   | ({ type: 'add_comment' | 'request_changes'; prId: string; text: string; author?: string } & CommentAnchor)
   | { type: 'resolve_comment'; prId: string; commentId: string }
   | { type: 'merge_pr'; prId: string; expectedHead: string }
   | { type: 'merge_stack'; prId: string; expectedHeads: Record<string, string> }
-  | { type: 'set_tutorial'; issueId: number; steps: UatStep[] }
+  | { type: 'set_tutorial'; agent?: string; issueId: number; steps: UatStep[] }
   | { type: 'add_tutorial_step'; issueId: number; step: UatStep }
   | { type: 'submit_uat'; issueId: number; commit: string; tutorialHash: string; verdict: 'pass' | 'fail'; steps: UatStepResult[] }
-  | { type: 'set_final_summary'; issueId: number; summary: string }
+  | { type: 'set_final_summary'; agent?: string; issueId: number; summary: string }
   | { type: 'sync_main' | 'merge_final'; issueId: number };

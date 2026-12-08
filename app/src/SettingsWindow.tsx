@@ -1,3 +1,5 @@
+import { ACCENT_SWATCHES, normalizeAccent } from './themeModel';
+import UserAvatar, { prepareAvatar } from './ui/UserAvatar';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, inTauri, launcher, type Tools } from './api';
 import TitleBar, { Icon } from './TitleBar';
@@ -11,7 +13,7 @@ const groups = [
 ] as const;
 type Item = { key: keyof Values; title: string; desc: string; icon: ReactNode; segmented?: boolean; options?: [string | number, string][]; min?: number; max?: number; multiline?: boolean; hint?: string };
 const items: Item[] = [
-  { key: 'appearance.theme', segmented: true, icon: Icon.sun, title: '主题', desc: '选择界面的明暗风格。', options: [['light','浅色'],['dark','深色'],['system','跟随系统']] },
+  { key: 'appearance.theme', segmented: true, icon: Icon.sun, title: '主题', desc: '选择界面的明暗风格。', options: [['light','白灰（默认）'],['dark','深色'],['warm','暖米'],['contrast','高对比'],['system','跟随系统']] },
   { key: 'appearance.zoom', icon: Icon.zoom, title: '界面缩放', desc: '调整整个窗口的显示比例。', options: ZOOM_LEVELS.map(n => [n, n === 100 ? '100%（默认）' : `${n}%`]), hint:'Ctrl+= 放大 · Ctrl+- 缩小 · Ctrl+0 重置' },
   { key: 'appearance.uiFontSize', icon: Icon.textSize, title: '界面字号', desc: '调整界面文字大小，单位为像素。', min:12, max:16 },
   { key: 'editor.fontFamily', icon: Icon.font, title: '字体', desc: '使用本机已安装字体，支持逗号分隔的字体栈。' },
@@ -62,6 +64,10 @@ export default function Settings() {
     <TitleBar noMax><strong className="set-title" data-tauri-drag-region>设置</strong></TitleBar>
     <div className="set-layout"><nav className="set-nav" aria-label="设置分类"><small>偏好设置</small>{groups.map(([id,name,icon]) => <button key={id} className={group === id ? 'set-selected' : ''} aria-current={group === id ? 'page' : undefined} onClick={() => setGroup(id)}><span className="set-icon">{icon}</span>{name}</button>)}</nav>
     <main className="set-content" key={group}><div className="set-heading"><h1>{groups.find(g => g[0] === group)![1]}</h1><span>{group === 'ai' ? '保存配置后生效' : '即时生效 · 自动保存'}</span></div>
+      {group === 'appearance' && <>
+        {card('强调色','主要按钮、选中项和焦点的颜色。',<AccentSetting value={settings['appearance.accent']} onChange={v=>set('appearance.accent',v)}/>, 'accent', Icon.palette, settings['appearance.accent'])}
+        {card('你的头像','上传 PNG、JPEG 或 WebP，最大 512KB，保存为 128 × 128 像素。',<div className="set-avatar-control"><UserAvatar size={48}/><input className="set-upload" type="file" aria-label="上传头像" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)run(prepareAvatar(file).then(v=>updateSetting('appearance.avatar',v)));}}/><button disabled={!settings['appearance.avatar']} onClick={()=>set('appearance.avatar','')}>恢复默认头像</button></div>,'avatar',Icon.info,settings['appearance.avatar']?'自定义图片':'名字首字')}
+      </>}
       {group === 'ai' && <AiSettings />}
       {error && <div className="set-error" role="alert">{error}</div>}
       {items.filter(item => item.key.startsWith(group + '.')).map(item => {
@@ -84,4 +90,11 @@ export default function Settings() {
       </>}
     </main></div>
   </div>;
+}
+
+function AccentSetting({value,onChange}:{value:string;onChange:(value:string)=>void}) {
+  const [draft,setDraft]=useState(value);
+  useEffect(()=>setDraft(value),[value]);
+  const valid=normalizeAccent(draft);
+  return <div><div className="set-colors">{ACCENT_SWATCHES.map(color=><button key={color} style={{'--swatch':color} as import('react').CSSProperties} aria-label={`强调色 ${color}`} aria-pressed={value===color} onClick={()=>onChange(color)}/>)}</div><div className="set-color-input"><input type="color" aria-label="强调色取色器" value={value} onChange={e=>onChange(e.target.value)}/><input type="text" aria-label="自定义强调色" aria-invalid={!valid} value={draft} placeholder="#4F46E5" onChange={e=>{setDraft(e.target.value);const c=normalizeAccent(e.target.value);if(c && e.target.value.trim().length===7)onChange(c);}} onBlur={()=>{if(valid)onChange(valid);}}/>{!valid&&<small role="status">输入 #RGB 或 #RRGGBB</small>}</div></div>;
 }

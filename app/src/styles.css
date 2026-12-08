@@ -352,6 +352,6 @@ code, .mono { font-family: var(--mono); }
 .mini-empty .ui-empty { padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
 .mini-empty .ui-empty h2, .mini-empty .ui-empty p { margin: 0; font: var(--text-small); }
 /* 主画布缩放控件：放右下、抬到提示词托盘之上，不压泳道标题 */
-.react-flow__controls.lane-controls { margin: 0 16px calc(var(--composer-h, 56px) + 12px) 0; background: var(--surface); box-shadow: var(--shadow-1); }
+.react-flow__controls.lane-controls { margin: 0 16px 12px 0; background: var(--surface); box-shadow: var(--shadow-1); }
 .lane-controls .react-flow__controls-button { background: var(--surface); color: var(--ink); fill: currentColor; }
 .lane-controls .react-flow__controls-button:hover { background: var(--surface-2); }

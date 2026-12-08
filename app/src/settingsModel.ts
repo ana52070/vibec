@@ -1,5 +1,9 @@
+import { ACCENT_DEFAULT, normalizeAccent } from './themeModel.ts';
+import { validAvatar } from './ui/avatarModel.ts';
 export const DEFAULTS = {
-  'appearance.theme': 'light' as 'light' | 'dark' | 'system',
+  'appearance.theme': 'light' as 'light' | 'dark' | 'warm' | 'contrast' | 'system',
+  'appearance.accent': ACCENT_DEFAULT,
+  'appearance.avatar': '',
   'appearance.zoom': 100, 'appearance.uiFontSize': 13,
   'editor.fontFamily': '"JetBrains Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
   'editor.fontSize': 13, 'editor.tabSize': 4,
@@ -19,7 +23,7 @@ const ranges: Partial<Record<keyof Settings, [number, number]>> = {
   'editor.fontSize': [8, 40], 'canvas.cardsPerLane': [3, 8], 'canvas.lanesPerRow': [3, 8],
 };
 const choices: Partial<Record<keyof Settings, readonly unknown[]>> = {
-  'appearance.theme': ['light', 'dark', 'system'], 'editor.tabSize': [2, 4, 8],
+  'appearance.theme': ['light', 'dark', 'warm', 'contrast', 'system'], 'editor.tabSize': [2, 4, 8],
   'editor.autoSave': ['off', 'blur', 'afterDelay'], 'files.encoding': ['auto', 'utf8', 'gbk'],
 };
 export function mergeSettings(value: unknown): Settings {
@@ -31,6 +35,8 @@ export function mergeSettings(value: unknown): Settings {
     if (typeof v === 'number' && (!Number.isInteger(v) || (range && (v < range[0] || v > range[1])))) continue;
     Object.assign(result, { [key]: v });
   }
+  result['appearance.accent'] = normalizeAccent(result['appearance.accent']) ?? ACCENT_DEFAULT;
+  if (!validAvatar(result['appearance.avatar'])) result['appearance.avatar'] = '';
   return result;
 }
 export function isExcluded(path: string, exclude: string): boolean {

@@ -114,6 +114,36 @@ fn submit(p: &Path, b: &str, stack: Option<&str>) -> flow::FlowState {
     )
 }
 #[test]
+fn agent_identity_roundtrip_and_legacy_records() {
+    let p = repo();
+    let feat = issue(&p);
+    let wt = commit(&p, "pr/1-agent", &feat, 21);
+    let sections = json!({"what":"测试","why":"测试","principle":"测试","impact":"测试","verify":"测试"});
+    let st = act(&p, json!({"type":"submit_pr","issueId":1,"branch":"pr/1-agent","title":"身份","sections":sections,"agent":"codex","tutorial":[{"do":"打开","expect":"可见"}],"summary":"汇总"}));
+    let value = serde_json::to_value(&st).unwrap();
+    assert_eq!(value["prs"][0]["agent"], "codex");
+    assert_eq!(value["issues"][0]["finalSummaryAgent"], "codex");
+    assert_eq!(value["uats"][0]["tutorial"][0]["agent"], "codex");
+    assert_eq!(value["userName"], "测试");
+    let id = &st.prs[0].id;
+    let st = act(&p, json!({"type":"request_changes","prId":id,"text":"修改"}));
+    let cid = &st.prs[0].comments[0].id;
+    let st = act(&p, json!({"type":"submit_pr","issueId":1,"branch":"pr/1-agent","title":"身份","sections":sections,"agent":"future-harness","replies":[{"commentId":cid,"text":"已改","agent":"claude-code"}]}));
+    let value = serde_json::to_value(&st).unwrap();
+    assert_eq!(value["prs"][0]["agent"], "future-harness");
+    assert_eq!(value["prs"][0]["comments"][0]["replies"][0]["agent"], "claude-code");
+    act(&p, json!({"type":"set_tutorial","issueId":1,"agent":"gemini-cli","steps":[{"do":"打开","expect":"看到","agent":"opencode"}]}));
+    let st = act(&p, json!({"type":"set_final_summary","issueId":1,"summary":"新汇总","agent":"openclaw"}));
+    let value = serde_json::to_value(&st).unwrap();
+    assert_eq!(value["issues"][0]["finalSummaryAgent"], "openclaw");
+    assert_eq!(value["uats"][0]["tutorial"][0]["agent"], "opencode");
+    let mut legacy = value["prs"][0].clone();
+    legacy.as_object_mut().unwrap().remove("agent");
+    assert!(serde_json::from_value::<flow::SmallPr>(legacy).is_ok());
+    git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
+    std::fs::remove_dir_all(p).unwrap();
+}
+#[test]
 fn real_branch_roundtrip_uat_and_shared_store() {
     let p = repo();
     let head = git(&p, &["rev-parse", "HEAD"]);
@@ -859,4 +889,78 @@ fn legacy_pr_defaults_and_invalid_optional_fields_are_safe() {
     assert!(flow::state(&p).unwrap().uats.is_empty());
     git(&p, &["worktree", "remove", wt.to_str().unwrap()]);
     std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn canvas_needs_roundtrip_append_and_prompt() {
+    let p = repo();
+    let need = json!({"id":"need-1","kind":"modify","fnId":"a.cpp#f","stepKey":"a.cpp#f:0","before":"原","after":"新","text":"修改 f"});
+    let st = act(&p, json!({"type":"create_issue","title":"画布","needs":[need]}));
+    assert_eq!(serde_json::to_value(&st.issues[0]).unwrap()["needs"][0]["id"], "need-1");
+    let st = act(&p, json!({"type":"append_needs","issueId":1,"needs":[{"id":"need-2","kind":"add","text":"加一步"}]}));
+    assert_eq!(serde_json::to_value(&st.issues[0]).unwrap()["needs"].as_array().unwrap().len(), 2);
+    let prompt = flow::build_prompt(&p, vec![1], vec![], String::new()).unwrap();
+    assert!(prompt.contains("本 issue 的需求清单（来自用户画布）"));
+    assert!(prompt.contains("fulfills") && prompt.contains("need-1"));
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn canvas_drafts_shared_lock_old_data_and_annot_prompt() {
+    let p=repo();
+    let draft:flow::Draft=serde_json::from_value(json!({"id":"d","kind":"modify","fnId":"a.cpp#f","stepKey":"a.cpp#f:0","before":"旧","after":"新"})).unwrap();
+    flow::save_drafts(&p,vec![draft]).unwrap();
+    assert_eq!(flow::read_drafts(&p).unwrap()[0].after.as_deref(),Some("新"));
+    let roots:Vec<_>=(0..4).map(|_|p.clone()).collect();
+    let jobs:Vec<_>=roots.into_iter().map(|root|std::thread::spawn(move||{let ds=flow::read_drafts(&root).unwrap();flow::save_drafts(&root,ds).unwrap();})).collect();
+    for job in jobs {job.join().unwrap();}
+    let st=act(&p,json!({"type":"create_issue","title":"旧数据"}));
+    let mut old=serde_json::to_value(&st.issues[0]).unwrap();old.as_object_mut().unwrap().remove("needs");
+    assert!(serde_json::from_value::<flow::Issue>(old).unwrap().needs.is_empty());
+    let task=flow::AnnotateTask{fn_ids:vec!["a.cpp#f".into()],all_missing:true,stale:true};
+    let prompt=flow::build_prompt_with_annotate(&p,vec![],vec![],String::new(),Some(task)).unwrap();
+    assert!(prompt.contains("补写白话说明（annot）")&&prompt.contains("blocks")&&prompt.contains("相对函数首行的行偏移")&&prompt.contains("不走 PR"));
+    std::fs::remove_dir_all(p).unwrap();
+}
+#[test]
+fn canvas_reconcile_claims_fact_missing_extra_and_empty() {
+    let needs:Vec<flow::Need>=serde_json::from_value(json!([
+        {"id":"a","kind":"modify","fnId":"a.c#f","text":"改 f"},
+        {"id":"b","kind":"modify","fnId":"a.c#g","text":"改 g"},
+        {"id":"c","kind":"modify","fnId":"a.c#h","text":"改 h"}
+    ])).unwrap();
+    let r=flow::reconcile_needs(&needs,&["a".into(),"b".into()],&["a.c#f".into(),"a.c#extra".into(),".vibec/data.json#f".into()]).unwrap();
+    assert_eq!(r.items.iter().map(|x|x.status.as_str()).collect::<Vec<_>>(),["ok","claimed_unverified","missing"]);
+    assert_eq!(r.extra,["a.c#extra"]);
+    assert!(flow::reconcile_needs(&[],&[],&[]).is_none());
+}
+
+#[test]
+fn canvas_drafts_wait_for_store_lock_and_share_worktree() {
+    let p=repo();
+    flow::save_drafts(&p,vec![]).unwrap();
+    let file=std::fs::OpenOptions::new().read(true).write(true).open(flow::data_dir(&p).unwrap().join("store.lock")).unwrap();
+    file.lock().unwrap();
+    let root=p.clone();let (tx,rx)=std::sync::mpsc::channel();
+    let job=std::thread::spawn(move||{flow::save_drafts(&root,serde_json::from_value(json!([{"id":"shared","kind":"add","after":"共享草稿"}])).unwrap()).unwrap();tx.send(()).unwrap();});
+    assert!(rx.recv_timeout(std::time::Duration::from_millis(150)).is_err());
+    file.unlock().unwrap();job.join().unwrap();rx.recv().unwrap();
+    let wt=p.with_extension("wt");git(&p,&["worktree","add","-b","draft-test",wt.to_str().unwrap()]);
+    assert_eq!(flow::read_drafts(&wt).unwrap()[0].id,"shared");
+    git(&p,&["worktree","remove",wt.to_str().unwrap()]);std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
+fn canvas_fulfills_survives_storage_and_reconcile_cache_tracks_appended_needs() {
+    let p=repo();let feat=issue(&p);
+    let wt=commit(&p,"pr/1-needs",&feat,2);
+    act(&p,json!({"type":"append_needs","issueId":1,"needs":[{"id":"one","kind":"new_fn","fnId":"b2.cpp#f2","text":"增加 f2"}]}));
+    let st=act(&p,json!({"type":"submit_pr","issueId":1,"branch":"pr/1-needs","title":"实现需求","fulfills":["one"],"sections":{"what":"增加 f2","why":"需求","principle":"b2.cpp:1","impact":"增加函数","verify":"测试"}}));
+    assert_eq!(st.prs[0].fulfills,["one"]);assert_eq!(st.prs[0].reconcile.as_ref().unwrap().items[0].status,"ok");
+    let mut old=serde_json::to_value(&st.prs[0]).unwrap();old.as_object_mut().unwrap().remove("fulfills");old.as_object_mut().unwrap().remove("reconcile");
+    let legacy:flow::SmallPr=serde_json::from_value(old).unwrap();assert!(legacy.fulfills.is_empty()&&legacy.reconcile.is_none());
+    let st=act(&p,json!({"type":"append_needs","issueId":1,"needs":[{"id":"two","kind":"modify","fnId":"a.cpp#f","text":"再改 f"}]}));
+    assert_eq!(st.prs[0].reconcile.as_ref().unwrap().items.len(),2);assert_eq!(st.prs[0].reconcile.as_ref().unwrap().items[1].status,"missing");
+    assert_eq!(flow::state(&p).unwrap().prs[0].fulfills,["one"]);
+    git(&p,&["worktree","remove",wt.to_str().unwrap()]);std::fs::remove_dir_all(p).unwrap();
 }

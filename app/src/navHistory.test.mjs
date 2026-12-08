@@ -46,3 +46,11 @@ test('跳过失效文件和函数，双向恢复不新增位置', () => {
   assert.deepEqual(h.back(valid), canvas(null)); assert.equal(h.canBack, false);
   assert.deepEqual(h.forward(valid), canvas('a')); assert.equal(h.canForward, false);
 });
+
+test('任务详情之间保留 issue 与 PR 路由历史', () => {
+ const h=new NavHistory({kind:'loop',route:{page:'home'}});
+ h.push({kind:'loop',route:{page:'issue',issueId:3}});
+ h.push({kind:'loop',route:{page:'pr',prId:'3-1'}});
+ assert.deepEqual(h.back(),{kind:'loop',route:{page:'issue',issueId:3}});
+ assert.deepEqual(h.forward(),{kind:'loop',route:{page:'pr',prId:'3-1'}});
+});

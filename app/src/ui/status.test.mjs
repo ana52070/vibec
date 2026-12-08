@@ -37,3 +37,8 @@ test('提示词按服务端契约分流，并安全包围含反引号的代码',
   assert.match(result.extra, /````\n```hello\n````/);
   assert.match(result.extra, /全局要求[\s\S]*本轮要求/);
 });
+
+test('补写说明范围按 annot 任务传给后端，合并选择并保留缺失和过期条件',()=>{
+ const items=[{kind:'annot',id:'a',label:'补写 f',payload:{fnIds:['f']}},{kind:'annot',id:'b',label:'补写缺失',payload:{allMissing:true}},{kind:'annot',id:'c',label:'过期',payload:{stale:true,fnIds:['f','g']}}];
+ assert.deepEqual(promptOptions(items,'','').annotate,{fnIds:['f','g'],allMissing:true,stale:true});
+});

@@ -1,0 +1,22 @@
+/* 交互参考 Codeg 文件树与文件查看器；按 vibec 主题及 CodeMirror 独立实现。 */
+.file-segments{display:inline-flex;align-items:center;gap:2px;padding:2px;background:var(--head);border:1px solid var(--rule);border-radius:5px;flex:none}
+.file-segments button{min-height:24px;padding:2px 9px;font-size:12px;border:0;background:transparent;border-radius:3px;color:var(--mute)}
+.file-segments button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-1)}
+.ex-file-filter{display:flex;margin:4px 10px 8px}.ex-file-filter button{flex:1}
+.exm-tree .ex-row{position:relative;min-height:27px;height:27px;font-size:13px;gap:4px}
+.ex-guides{position:absolute;inset:0;pointer-events:none}.ex-guides i{position:absolute;top:0;bottom:0;border-left:1px solid var(--rule)}
+.ex-git-letter{font:600 11px var(--mono);width:10px;flex:none;color:var(--mute)}
+.ex-git-M,.ex-git-R,.ex-git-T{color:var(--amber)}.ex-git-A{color:var(--green)}.ex-git-D{color:var(--red)}.ex-git-U{color:var(--mute)}
+.ex-change-count{color:var(--mute);font-weight:400}.ex-numstat{display:flex;gap:5px;margin-left:auto;font:11px var(--mono);white-space:nowrap;color:var(--mute)}.ex-numstat>span:first-child{color:var(--green)}.ex-numstat>span:nth-child(2){color:var(--red)}
+.file-view{height:100%;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--surface)}
+.file-view-head{display:flex;align-items:center;gap:8px;min-height:37px;padding:3px 10px;border-bottom:1px solid var(--rule);background:var(--surface)}
+.file-breadcrumbs{flex:1;min-width:0;overflow:auto;white-space:nowrap;font-size:13px;display:flex;align-items:center}.file-breadcrumbs>span{display:inline-flex;align-items:center;gap:2px}
+.file-breadcrumbs button{border:0;background:transparent;border-radius:3px;padding:2px 4px;min-height:26px;color:var(--mute)}.file-breadcrumbs button[aria-current=page]{color:var(--ink)}.file-path-separator{color:var(--faint);padding:0 2px}
+.file-source{flex:1;min-height:0;display:flex;flex-direction:column}.file-source>.ed-editor{flex:1;min-height:0}.file-source .ed-path{display:none}.file-source .ed-toolbar{justify-content:flex-end}
+.file-diff{flex:1;min-height:0;overflow:auto;font:12px/21px var(--mono);tab-size:4}.file-diff-caption{padding:7px 12px;color:var(--mute);background:var(--head);font:12px/18px var(--sans);border-bottom:1px solid var(--rule)}.file-diff-error{color:var(--red);padding:12px}
+.file-diff-row{display:flex;min-height:21px;min-width:max-content}.file-diff code{white-space:pre;font:inherit;flex:1;padding-right:12px}.file-line-number{width:48px;flex:none;text-align:right;padding:0 9px;color:var(--mute);user-select:none;border-right:1px solid var(--rule2)}.file-line-sign{width:24px;flex:none;text-align:center;user-select:none}
+.file-diff-add{background:var(--green-bg)}.file-diff-delete{background:var(--red-bg)}.file-diff-hunk{background:var(--acc-bg);color:var(--accent);padding:5px 8px}.file-diff-note{color:var(--mute);font-style:italic}.file-diff-empty{background:var(--head)}
+.file-diff-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-width:640px}.file-diff-pair{display:contents}.file-diff-cell{display:flex;min-width:0;min-height:21px;border-right:1px solid var(--rule);overflow:auto}.file-diff-cell code{padding-left:8px}.file-diff-wide{grid-column:1/-1}.file-diff-column-head{padding:4px 12px;background:var(--head);color:var(--mute);border:1px solid var(--rule)}
+.et-tabs .ed-tab{min-height:33px;height:33px;border-radius:0;font-size:13px;border-right:1px solid var(--rule);border-bottom:2px solid transparent;background:var(--head);gap:6px;padding:0 9px}
+.et-tabs .ed-tab.ed-active{background:var(--surface);border-bottom-color:var(--accent)}.et-tabs .ed-close{opacity:0;min-height:18px;width:18px;height:18px;padding:0}.et-tabs .ed-tab:hover .ed-close,.et-tabs .ed-tab:focus-within .ed-close,.et-tabs .ed-close.ed-dirty{opacity:1}
+@media(max-width:800px){.file-view-head{flex-wrap:wrap}.file-breadcrumbs{flex-basis:100%}}
