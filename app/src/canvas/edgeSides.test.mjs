@@ -25,6 +25,18 @@ test('重连只锁定被拖动的端点，拖回原边不锁定另一端，跨�
  assert.deepEqual(sides.reconnectedSides(edge,{...edge,targetHandle:'source:bottom'},{}),{target:'bottom'});
  assert.equal(sides.reconnectedSides(edge,{...edge,target:'c',targetHandle:'target:top'},{}),null);
 });
+test('展开步骤的真实流坐标用于选边，右侧目标从左侧进入',()=>{
+ const step=sides.expandedStepBox(box(100,100,560,500),{x:40,y:120,width:180,height:50});
+ assert.deepEqual(step,box(156,306,180,50));
+ assert.deepEqual(sides.autoSides(step,box(800,280),true),{source:'right',target:'left'});
+ assert.deepEqual(sides.autoSides(step,box(-300,280),true),{source:'left',target:'right'});
+ assert.deepEqual(sides.autoSides(step,box(250,-200),true),{source:'right',target:'bottom'});
+});
+test('展开步骤水平路由不向下绕行',()=>{
+ const points=routeFlow({x:336,y:331},{x:800,y:330},[],568,{x:1,y:0},{x:-1,y:0});
+ assert.ok(points.every(p=>p.y===331||p.y===330));
+ assert.ok(Math.max(...points.map(p=>p.y))<500);
+});
 test('上下端口路由保持正交且绕开中间卡片',()=>{
  const obstacles=[box(0,0),box(0,400),box(0,180)];
  const points=routeFlow({x:112,y:100},{x:112,y:400},obstacles,112,{x:0,y:1},{x:0,y:-1});

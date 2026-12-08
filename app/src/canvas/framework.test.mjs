@@ -48,6 +48,11 @@ test('直角路由绕开中间容器，所有线段保持水平或竖直',()=>{
  assert.deepEqual(ps[0],{x:100,y:40});assert.deepEqual(ps.at(-1),{x:400,y:40});
  for(let i=1;i<ps.length;i++){const a=ps[i-1],b=ps[i];assert.ok(a.x===b.x||a.y===b.y);assert.ok(!(a.y===b.y && a.y>0&&a.y<160&&Math.max(a.x,b.x)>180&&Math.min(a.x,b.x)<280));assert.ok(!(a.x===b.x && a.x>180&&a.x<280&&Math.max(a.y,b.y)>0&&Math.min(a.y,b.y)<160));}
 });
+test('展开步骤连向右侧目标时保持水平，不绕到目标底部',()=>{
+ const points=routeCall({x:400,y:250},{x:900,y:280},[],650,{x:1,y:0},{x:-1,y:0});
+ assert.ok(points.every(p=>p.y===250||p.y===280));
+ assert.equal(Math.max(...points.map(p=>p.y)),280);
+});
 test('步骤读写依据代码标识符和赋值，复合赋值同时读写，字符串不冒充变量',()=>{
  assert.deepEqual(variableAccess('g += 1;', 'g'),{read:true,write:true});
  assert.deepEqual(variableAccess('g = value;', 'g'),{read:false,write:true});

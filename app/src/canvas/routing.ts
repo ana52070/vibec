@@ -27,7 +27,11 @@ export function routeFlow(start: Point, end: Point, boxes: RouteBox[], channel: 
     : p.y > r.y - 8 && p.y < r.y + r.height + 8 && Math.max(p.x, q.x) > r.x - 8 && Math.min(p.x, q.x) < r.x + r.width + 8);
   const compact = (ps: Point[]) => ps.filter((p, i) => !i || p.x !== ps[i - 1].x || p.y !== ps[i - 1].y)
     .filter((p, i, all) => !i || i === all.length - 1 || !(all[i - 1].x === p.x && p.x === all[i + 1].x || all[i - 1].y === p.y && p.y === all[i + 1].y));
+  const clearPath = (ps: Point[]) => ps.slice(1).every((p, i) => clear(ps[i], p));
   const direct = [a, { x: channel, y: a.y }, { x: channel, y: b.y }, b];
+  // 步骤到卡片的对向水平端口不需要经过任意中间通道。
+  const horizontal = [a, { x: (a.x + b.x) / 2, y: a.y }, { x: (a.x + b.x) / 2, y: b.y }, b];
+  if (sv.y === 0 && tv.y === 0 && Math.sign(b.x - a.x) === sv.x && sv.x === -tv.x && clearPath([start, ...horizontal, end])) return compact([start, ...horizontal, end]);
   if (direct.slice(1).every((p, i) => clear(direct[i], p))) return compact([start, ...direct, end]);
   // 大图只检查有限条邻近通道，避免笛卡尔网格搜索阻塞主线程。
   if(boxes.length>80){
