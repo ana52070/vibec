@@ -123,9 +123,40 @@ pub(super) async fn list_files(window: WebviewWindow, st: State<'_, AppState>) -
     tauri::async_runtime::spawn_blocking(move || collect_files(&root, 20_000)).await.map_err(super::err)?
 }
 
+/// 资源管理器要跳过的目录名：已打开工程时跟随该工程的 `.vibec/config.json`，
+/// 与 Vite 预览端 `/__vibec/excluded` 语义一致；读不到配置或没有工程时用内置默认值。
 #[tauri::command]
-pub(super) async fn excluded_dirs() -> Vec<String> {
-    vibec_core::store::default_exclude()
+pub(super) async fn excluded_dirs(window: WebviewWindow, st: State<'_, AppState>) -> R<Vec<String>> {
+    let root = root_of(&st, &window).ok();
+    tauri::async_runtime::spawn_blocking(move || excluded_for(root.as_deref())).await.map_err(super::err)
+}
+
+fn excluded_for(root: Option<&Path>) -> Vec<String> {
+    root.and_then(|root| vibec_core::store::load_config(root).ok())
+        .map(|c| c.exclude)
+        .unwrap_or_else(vibec_core::store::default_exclude)
+}
+
+#[cfg(test)]
+mod excluded_tests {
+    use super::excluded_for;
+    use std::fs;
+
+    #[test]
+    fn excluded_dirs_follow_project_config_and_fall_back() {
+        let root = std::env::temp_dir().join(format!("vibec-excluded-{}", std::process::id()));
+        fs::create_dir_all(root.join(".vibec")).unwrap();
+        // 没有工程 / 没有配置：内置默认值（与 Vite 预览一致）
+        assert_eq!(excluded_for(None), vibec_core::store::default_exclude());
+        assert_eq!(excluded_for(Some(&root)), vibec_core::store::default_exclude());
+        // 有配置：按工程自己的 exclude，忽略第一行 BOM 也要能读
+        fs::write(root.join(".vibec/config.json"), "\u{feff}{\"exclude\":[\"build\",\"vendor\"]}").unwrap();
+        assert_eq!(excluded_for(Some(&root)), vec!["build".to_string(), "vendor".to_string()]);
+        // 配置损坏：回退默认值而不是报错
+        fs::write(root.join(".vibec/config.json"), "不是 JSON").unwrap();
+        assert_eq!(excluded_for(Some(&root)), vibec_core::store::default_exclude());
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]

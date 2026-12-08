@@ -65,6 +65,7 @@ pub fn show_launcher_on_close(app: &AppHandle) -> bool {
     read(app).ok().and_then(|v| v.get("general.showLauncherOnClose").and_then(Value::as_bool)).unwrap_or(true)
 }
 
+/// 窗口首帧背景：dark（或 system 且系统深色）用 #18181B，warm 用 #FAF9F5，light/contrast 及未设置回退白色 #FFFFFF。
 pub fn window_background(app: &AppHandle) -> tauri::window::Color {
     let theme = read(app).ok().and_then(|v| v.get("appearance.theme").and_then(Value::as_str).map(str::to_owned));
     let dark = theme.as_deref() == Some("dark") || (theme.as_deref() == Some("system") && app.webview_windows().values().any(|w| w.theme().ok() == Some(tauri::Theme::Dark)));
