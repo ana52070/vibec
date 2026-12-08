@@ -24,6 +24,12 @@ export interface TreeRow {
 }
 export interface TreeModel { rows: TreeRow[]; width: number }
 
+export const GRAPH_PAD = 14;
+export const GRAPH_LANE = 20;
+export const GRAPH_MIN_WIDTH = 52;
+export const graphWidth = (lanes: number): number =>
+  Math.max(GRAPH_MIN_WIDTH, GRAPH_PAD * 2 + Math.max(0, lanes - 1) * GRAPH_LANE);
+
 export function buildTree(state: LoopState): TreeModel {
   const commits = state.graph.commits; // git log --topo-order：新 → 旧
   const bySha = new Map(commits.map(c => [c.sha, c]));

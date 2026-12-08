@@ -23,11 +23,13 @@ export interface EditorProps {
   ix: Index;
   version: number;
   highlightRanges?: [number, number][];
+  hoverRange?: { file: string; from: number; to: number } | null;
   onStatus?: (info: EditorStatus) => void;
   onCursor?: (rel: string, line: number) => void;
   onDirty: (rel: string, dirty: boolean) => void;
   onOpenFile: (rel: string, line?: number) => void;
-  onOpenFn: (id: string) => void;
+  onOpenFn?: (id: string) => void;
+  onInspectFn?: (id: string) => void;
   onLocate: (id: string) => void;
   onAddToNotes?: (text: string) => void;
 }
@@ -57,14 +59,21 @@ const review = StateField.define<DecorationSet>({
   update: (value, tr) => { value = value.map(tr.changes); for (const e of tr.effects) if (e.is(setReview)) value = e.value; return value; },
   provide: f => EditorView.decorations.from(f),
 });
+const setStepHighlight = StateEffect.define<DecorationSet>();
+const stepHighlight = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update: (value, tr) => { value = value.map(tr.changes); for (const e of tr.effects) if (e.is(setStepHighlight)) value = e.value; return value; },
+  provide: f => EditorView.decorations.from(f),
+});
 class Summary extends WidgetType {
-  constructor(readonly fn: Fn, readonly open: (id: string) => void) { super(); }
+  constructor(readonly fn: Fn, readonly inspect: (id: string) => void) { super(); }
   eq(other: Summary) { return this.fn === other.fn; }
   toDOM() {
     const button = document.createElement("button");
     button.className = `ed-summary ${this.fn.status === "stale" ? "ed-stale" : ""}`;
+    button.title = "点击在右侧检查器查看详情与白话步骤";
     button.textContent = `白话：${this.fn.annotation!.summary}${this.fn.status === "stale" ? " · 代码已改，说明待更新" : ""}`;
-    button.onclick = () => this.open(this.fn.id);
+    button.onclick = () => this.inspect(this.fn.id);
     return button;
   }
   ignoreEvent() { return true; }
@@ -239,7 +248,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       to: v.state.doc.line(Math.max(1, Math.min(fn.endLine, v.state.doc.lines))).to,
     }));
     const ranges: Range<Decoration>[] = [];
-    for (const f of mapped.current) if (settingsRef.current['editor.showAnnotations'] && f.fn.annotation) ranges.push(Decoration.widget({ widget: new Summary(f.fn, id => latest.current.onOpenFn(id)), block: true, side: -1 }).range(f.from));
+    for (const f of mapped.current) if (settingsRef.current['editor.showAnnotations'] && f.fn.annotation) ranges.push(Decoration.widget({ widget: new Summary(f.fn, id => (latest.current.onInspectFn ?? latest.current.onOpenFn)?.(id)), block: true, side: -1 }).range(f.from));
     v.dispatch({ effects: setDecorations.of(Decoration.set(ranges, true)) });
     setCursorFn(currentFn(v)?.id ?? null);
   };
@@ -360,7 +369,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
       baseline.current = meta; crlf.current = meta.text.includes("\r\n"); setEncoding(meta.encoding);
       const tooLarge = new TextEncoder().encode(meta.text).length > 2 * 1024 * 1024; setLarge(tooLarge);
       const v = new EditorView({ parent: host.current, state: EditorState.create({ doc: normalize(meta.text), extensions: [
-        appearance.current.of(settingsExtensions()), annotations, emphasis, review, gitField,
+        appearance.current.of(settingsExtensions()), annotations, emphasis, review, stepHighlight, gitField,
         EditorState.phrases.of({ "Find": "查找", "Replace": "替换", "next": "下一个", "previous": "上一个", "all": "全部", "match case": "区分大小写", "regexp": "正则表达式", "by word": "全字匹配", "replace": "替换", "replace all": "全部替换", "close": "关闭", "Go to line": "跳转到行", "go": "跳转", "current match": "当前匹配", "on line": "所在行", "replaced match on line $": "已替换第 $ 行的匹配", "replaced $ matches": "已替换 $ 处匹配" }),
         lineNumbers(), drawSelection(), bracketMatching(), indentOnInput(), undoHistory.current.of(history()), search(),
         writable.current.of([EditorState.readOnly.of(tooLarge), EditorView.editable.of(!tooLarge)]),
@@ -439,6 +448,19 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     for (const n of lines) ranges.push(Decoration.line({ class: "ed-review-line" }).range(v.state.doc.line(n).from));
     v.dispatch({ effects: setReview.of(Decoration.set(ranges, true)) });
   }, [reviewKey, ready, props.version]);
+  useEffect(() => {
+    const v = view.current; if (!v || !ready) return;
+    const hr = props.hoverRange;
+    if (!hr || hr.file !== props.rel) {
+      v.dispatch({ effects: setStepHighlight.of(Decoration.none) });
+      return;
+    }
+    const from = Math.max(1, Math.min(hr.from, v.state.doc.lines));
+    const to = Math.max(from, Math.min(hr.to, v.state.doc.lines));
+    const ranges: Range<Decoration>[] = [];
+    for (let n = from; n <= to; n++) ranges.push(Decoration.line({ class: "ed-step-hover" }).range(v.state.doc.line(n).from));
+    v.dispatch({ effects: setStepHighlight.of(Decoration.set(ranges, true)) });
+  }, [props.hoverRange?.file, props.hoverRange?.from, props.hoverRange?.to, props.rel, ready]);
   useLayoutEffect(() => {
     const v = view.current; if (!ready || !v || props.line == null) return;
     const line = v.state.doc.line(Math.max(1, Math.min(props.line, v.state.doc.lines)));

@@ -102,3 +102,85 @@ export function inboxGroups(state: { issues: LoopIssue[]; prs: SmallPr[] }) {
   }
   return groups;
 }
+
+export interface SidebarActionItem {
+  key: string;
+  kind: 'pr' | 'final' | 'issue';
+  issueId: number;
+  prId?: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  tone: 'accent' | 'red' | 'amber' | 'muted';
+  route: { page: 'pr'; prId: string } | { page: 'final'; issueId: number } | { page: 'issue'; issueId: number };
+}
+
+export interface SidebarActiveIssue {
+  issue: LoopIssue;
+  pendingPrs: SmallPr[];
+}
+
+export interface SidebarSections {
+  todo: SidebarActionItem[];
+  active: SidebarActiveIssue[];
+  archived: LoopIssue[];
+}
+
+/** 生成任务页左侧 3 分区收件箱数据：待我处理（直达 PR/验收）、进行中的 Issue（下挂未合并 PR）、已完成归档。 */
+export function sidebarSections(state: { issues: LoopIssue[]; prs: SmallPr[] }): SidebarSections {
+  const groups = inboxGroups(state);
+  const todo: SidebarActionItem[] = [];
+  for (const group of groups.slice(0, 3)) {
+    for (const item of group.items) {
+      if (item.kind === 'pr') {
+        const pr = state.prs.find(p => p.id === item.prId);
+        if (!pr) continue;
+        const blockedOrReturned = pr.blocked || pr.status === 'changes_requested';
+        todo.push({
+          key: `pr:${pr.id}`,
+          kind: 'pr',
+          issueId: pr.issueId,
+          prId: pr.id,
+          title: `PR ${pr.id}${pr.title ? ` · ${pr.title}` : ''}`,
+          subtitle: `#${pr.issueId}`,
+          badge: pr.status === 'changes_requested' ? '已打回' : pr.blocked ? '被阻塞' : '待审',
+          tone: blockedOrReturned ? 'red' : 'accent',
+          route: { page: 'pr', prId: pr.id },
+        });
+      } else if (item.kind === 'final') {
+        const issue = state.issues.find(i => i.id === item.issueId);
+        if (!issue) continue;
+        todo.push({
+          key: `final:${issue.id}`,
+          kind: 'final',
+          issueId: issue.id,
+          title: `#${issue.id}${issue.title ? ` ${issue.title}` : ''}`,
+          subtitle: '待 UAT 验收',
+          badge: '待验收',
+          tone: 'amber',
+          route: { page: 'final', issueId: issue.id },
+        });
+      } else {
+        const issue = state.issues.find(i => i.id === item.issueId);
+        if (!issue) continue;
+        todo.push({
+          key: `conflict:${issue.id}`,
+          kind: 'issue',
+          issueId: issue.id,
+          title: `#${issue.id}${issue.title ? ` ${issue.title}` : ''}`,
+          subtitle: '同步主干冲突',
+          badge: '同步冲突',
+          tone: 'red',
+          route: { page: 'final', issueId: issue.id },
+        });
+      }
+    }
+  }
+  const active: SidebarActiveIssue[] = [];
+  const archived: LoopIssue[] = [];
+  for (const issue of state.issues) {
+    if (issue.status === 'closed' || issue.status === 'cancelled') archived.push(issue);
+    else active.push({ issue, pendingPrs: state.prs.filter(p => p.issueId === issue.id && p.status !== 'merged') });
+  }
+  return { todo, active, archived };
+}
