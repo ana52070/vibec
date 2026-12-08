@@ -24,6 +24,7 @@ import { WorktreePanel } from "./GitPanel";
 import Inspector, { FileInspector, VarInspector } from "./Inspector";
 import { type FrameworkSelection } from "./canvas/Framework";
 import FrameworkInspector from "./canvas/FrameworkInspector";
+import CanvasSidebar from "./canvas/CanvasSidebar";
 import CanvasEditor, { type CanvasDraftBridge } from './canvas/CanvasEditor';
 import type { FrameworkFilter } from "./canvas/frameworkModel";
 import { pageForFunction, programPages } from "./canvas/programPages";
@@ -197,15 +198,27 @@ export default function App() {
   };
 
   const [reveal, setReveal] = useState<{ rel: string; key: number }>();
-  const locate = (id: string) => {
-    setActiveTab("canvas");
+  const selectCanvasFunction = (id: string) => {
     setSelected(id);
     setCanvasSelection({ kind: 'function', fnId: id });
-    setCanvasThreads([]);
-    setCanvasOnly("all");
     const pg = pageForFunction(canvasPages, id);
     if (pg) setCanvasPageKey(pg.key);
     setRail("info");
+    setRightOpen(true);
+  };
+
+  const locate = (id: string) => {
+    setActiveTab("canvas");
+    setCanvasThreads([]);
+    setCanvasOnly("all");
+    selectCanvasFunction(id);
+  };
+
+  const locateCanvasVariable = (key: string) => {
+    setActiveTab('canvas');
+    setSelected(key);
+    setCanvasSelection(key.startsWith('g:') ? { kind: 'variable', name: key.slice(2) } : null);
+    setRail('info');
     setRightOpen(true);
   };
 
@@ -707,12 +720,7 @@ export default function App() {
           findings={project.findings}
           ix={ix}
           onLocate={id => locate(id)}
-          onLocateVar={varKey => {
-            setActiveTab('canvas');
-            setSelected(varKey);
-            setRail('info');
-            setRightOpen(true);
-          }}
+          onLocateVar={locateCanvasVariable}
           onOpenFile={openAndSyncFile}
         />
       );
@@ -866,7 +874,7 @@ export default function App() {
 
           <section className="pane-left">
             <div className="v3-context-title">
-              <span>{leftTab === 'explorer' ? '资源管理器' : activeTab === 'loop' ? '任务收件箱' : activeTab === 'ai' ? 'AI 任务' : '画布 · 线程'}</span>
+              <span>{leftTab === 'explorer' ? '资源管理器' : activeTab === 'loop' ? '任务收件箱' : activeTab === 'ai' ? 'AI 任务' : '画布导航'}</span>
               {!leftTab && activeTab === 'loop' && (
                 <button
                   type="button"
@@ -1031,39 +1039,21 @@ export default function App() {
             )}
 
             {!leftTab && activeTab === 'canvas' && (
-              // [INTEGRATION:CanvasSidebar]
-              <div className="v3-context">
-                <div className="wb-group-title">线程</div>
-                <button className="v3-context-row" onClick={() => { setCanvasThreads([]); setCanvasOnly('all'); }}>
-                  全部线程
-                </button>
-                {(activeCanvasPage ? activeCanvasPage.roots : project.threadMap.roots).map(id => {
-                  const f = ix.byId.get(id);
-                  return f && (
-                    <label className="fw-filter" key={id}>
-                      <input
-                        type="checkbox"
-                        checked={canvasThreads.includes(id)}
-                        onChange={e => setCanvasThreads(old => e.target.checked ? [...old, id] : old.filter(x => x !== id))}
-                      />
-                      {shortName(f)}
-                    </label>
-                  );
-                })}
-                <div className="wb-group-title">只看</div>
-                {([
-                  ['all', '全部函数'],
-                  ['changed', '正在被改动的'],
-                  ['missing', '说明缺失或过期'],
-                  ['findings', '有检查问题'],
-                ] as const).map(([value, label]) => (
-                  <label className="fw-filter" key={value}>
-                    <input type="radio" name="canvas-only" checked={canvasOnly === value} onChange={() => setCanvasOnly(value)} />
-                    {label}
-                  </label>
-                ))}
-              </div>
-              // [/INTEGRATION:CanvasSidebar]
+              <CanvasSidebar
+                project={canvasProject?.root === project.root ? canvasProject : project}
+                pages={canvasPages}
+                activePage={activeCanvasPage}
+                onPageChange={key => { setCanvasPageKey(key); setCanvasThreads([]); }}
+                threads={canvasThreads}
+                onThreadsChange={setCanvasThreads}
+                only={canvasOnly}
+                onOnlyChange={setCanvasOnly}
+                selected={selected}
+                onSelectFunction={selectCanvasFunction}
+                onSelectVariable={name => locateCanvasVariable(`g:${name}`)}
+                drafts={canvasDrafts?.drafts ?? loopState?.drafts ?? []}
+                onCreateFreeCard={() => window.dispatchEvent(new Event('vibec:canvas-new-free-card'))}
+              />
             )}
 
             <div className="left-body" style={{ display: leftTab === "explorer" ? undefined : "none" }}>
@@ -1220,11 +1210,7 @@ export default function App() {
                 onLocate={id => { setChecksModalOpen(false); locate(id); }}
                 onLocateVar={varKey => {
                   setChecksModalOpen(false);
-                  setLeftTab(null);
-                  editorGroups.showCanvas();
-                  setSelected(varKey);
-                  setRail('info');
-                  setRightOpen(true);
+                  locateCanvasVariable(varKey);
                 }}
                 onOpenFile={(rel, line) => { setChecksModalOpen(false); openAndSyncFile(rel, line); }}
               />

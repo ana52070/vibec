@@ -57,78 +57,20 @@ async fn loop_act(window: WebviewWindow, st: State<'_, AppState>, action: serde_
 }
 #[tauri::command]
 async fn loop_prompt(window: WebviewWindow, st: State<'_, AppState>, issues: Vec<u32>, comments: Vec<String>, extra: String, annotate: Option<vibec_core::flow::AnnotateTask>, include_drafts: Option<bool>) -> R<String> {
-    let root=root_of(&st,&window)?;
+    let root = root_of(&st, &window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let mut text = vibec_core::flow::build_prompt_with_annotate(&root,issues,comments,extra,annotate).map_err(err)?;
-        if include_drafts.unwrap_or(false) {
-            // [INTEGRATION] switch to vibec_core::flow::build_prompt_full after merging refactor/backend-core
-            let drafts = vibec_core::flow::read_drafts(&root).map_err(err)?;
-            text.push_str(&drafts_prompt(&drafts));
-        }
-        Ok(text)
-    }).await.map_err(err)?
-}
-
-/// 尚未提交为 issue 的画布草稿：只提供意图，不让 AI 把画布坐标当成执行顺序。
-fn drafts_prompt(drafts: &[vibec_core::flow::Draft]) -> String {
-    if drafts.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from("## 未提交的画布草稿与自由卡片\n用户留在画布上、还没提交为本轮 issue 的内容。结合卡片文字与它连接的函数/步骤理解意图；画布坐标只表示摆放位置，不代表代码执行顺序。\n");
-    for d in drafts {
-        match d.kind.as_str() {
-            "free_card" => out.push_str(&format!(
-                "- [{}] 自由卡片：{}\n",
-                d.id,
-                d.text.as_deref().unwrap_or("").trim()
-            )),
-            "free_link" => out.push_str(&format!(
-                "- [{}] 自由连线：{} → {}\n",
-                d.id,
-                d.from.as_deref().unwrap_or(""),
-                d.to.as_deref().unwrap_or("")
-            )),
-            kind => {
-                let target = d.fn_id.as_deref().or(d.step_key.as_deref()).unwrap_or("未指定函数");
-                let change = match (&d.before, &d.after) {
-                    (Some(before), Some(after)) => format!("{before} → {after}"),
-                    (_, Some(after)) => format!("→ {after}"),
-                    _ => d.name.clone().unwrap_or_default(),
-                };
-                out.push_str(&format!("- [{}] {}：{target}；{change}\n", d.id, kind));
-            }
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::drafts_prompt;
-
-    fn draft(kind: &str, id: &str) -> vibec_core::flow::Draft {
-        serde_json::from_value(serde_json::json!({ "id": id, "kind": kind })).unwrap()
-    }
-
-    #[test]
-    fn no_drafts_means_no_section() {
-        assert_eq!(drafts_prompt(&[]), "");
-    }
-
-    #[test]
-    fn drafts_section_lists_cards_and_function_changes() {
-        let mut card = draft("free_card", "d1");
-        card.text = Some("把超时改成 50ms".into());
-        let mut modify = draft("modify", "d2");
-        modify.fn_id = Some("a.cpp:1-3".into());
-        modify.before = Some("old()".into());
-        modify.after = Some("new()".into());
-        let text = drafts_prompt(&[card, modify]);
-        assert!(text.starts_with("## 未提交的画布草稿与自由卡片\n"), "{text}");
-        assert!(text.contains("- [d1] 自由卡片：把超时改成 50ms"), "{text}");
-        assert!(text.contains("- [d2] modify：a.cpp:1-3；old() → new()"), "{text}");
-        assert!(text.contains("不代表代码执行顺序"), "{text}");
-    }
+        vibec_core::flow::build_prompt_full(
+            &root,
+            issues,
+            comments,
+            extra,
+            annotate,
+            include_drafts.unwrap_or(false),
+        )
+        .map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

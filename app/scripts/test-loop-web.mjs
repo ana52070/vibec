@@ -30,4 +30,11 @@ try {
  git(root,['worktree','remove',wt]);st=await call('act',{type:'merge_final',issueId:1});assert.equal(st.issues[0].status,'closed');assert.equal(st.uats[0].valid,true);assert.equal(git(root,['branch','--list','feat/*','pr/*']),'');
  const rejected=await fetch(base+'/__vibec/loop/act',{method:'POST',headers:{'Content-Type':'application/json','Origin':'http://other.invalid'},body:'{}'});assert.equal(rejected.status,403);
  console.log('通过：7 个浏览器循环接口、真实 PR、UAT、最终合并、跨站写入保护。');
-} finally {server.kill();await new Promise(r=>server.once('exit',r));fs.rmSync(temp,{recursive:true,force:true});}
+} finally {
+ if (server.exitCode === null && server.signalCode === null) {
+  const exited = new Promise(resolve => server.once('exit', resolve));
+  server.kill();
+  await exited;
+ }
+ fs.rmSync(temp,{recursive:true,force:true});
+}

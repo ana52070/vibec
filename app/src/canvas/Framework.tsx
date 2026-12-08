@@ -123,7 +123,6 @@ function Inner(p: FrameworkProps) {
   const fitCanvas=()=>rf.fitView({padding:thumbnail ? .1 : {top:'64px',left:'30px',right:'70px',bottom:'28px'},maxZoom:1});
   const [snap,setSnap] = useState(true), [dots,setDots] = useState(true), [foldTools,setFoldTools] = useState(false), [menu,setMenu] = useState<'settings'|'help'|null>(null), [showArchived,setShowArchived] = useState(false);
   const [ready,setReady] = useState(false), [isDragging,setIsDragging] = useState(false);
-  const draggedIds = useRef<Set<string>>(new Set());
   const [guides,setGuides] = useState<AlignmentGuide[]>([]);
   const ownHistory = useRef(createCanvasHistory()), history = p.history ?? ownHistory.current;
   const [,historyVersion] = useState(0);
@@ -394,7 +393,14 @@ function Inner(p: FrameworkProps) {
     persistPage({ positions: next });
   };
   const dragBefore=useRef<Positions>({});
-  const startNodeDrag = (_event:unknown,node:AnyNode,group:AnyNode[]) => { userView.current = true; drag.current = true; setIsDragging(true); draggedIds.current=new Set((group.length?group:[node]).map(n=>n.id)); dragBefore.current={...savedRef.current,...Object.fromEntries(nodes.map(n=>[n.id,[n.position.x,n.position.y] as [number,number]]))}; layoutGate.current.freeze(); setHover(null); };
+  const startNodeDrag = () => {
+    userView.current = true;
+    drag.current = true;
+    setIsDragging(true);
+    dragBefore.current = { ...savedRef.current, ...Object.fromEntries(nodes.map(n => [n.id, [n.position.x, n.position.y] as [number, number]])) };
+    layoutGate.current.freeze();
+    setHover(null);
+  };
   const alignNode = (_:unknown,node:AnyNode,group:AnyNode[]) => {
     if(!snap)return;const ids=new Set((group.length?group:[node]).map(n=>n.id));
     const box=(n:AnyNode)=>({id:n.id,...n.position,width:n.measured?.width??n.width??BOX_WIDTH,height:n.measured?.height??n.height??DEFAULT_CARD_HEIGHT});
@@ -411,7 +417,7 @@ function Inner(p: FrameworkProps) {
     const functions=final.filter(n=>n.type!=='free');
     if(functions.length){savePositions(functions);const before=dragBefore.current,after={...savedRef.current};history.push({undo:()=>restorePositions(before),redo:()=>restorePositions(after)});}
     for(const n of final)if(n.type==='free')p.onDraft?.({...n.data.draft,x:n.position.x,y:n.position.y});
-    history.end();setGuides([]);drag.current = false; setIsDragging(false); draggedIds.current.clear(); layoutGate.current.release();
+    history.end();setGuides([]);drag.current = false; setIsDragging(false); layoutGate.current.release();
   };
   const routeBoxes = useMemo(() => nodes.map(n => ({ id:n.id, ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT })), [obstacleGeometry]);
   const edges = useMemo(() => {
@@ -507,6 +513,60 @@ function Inner(p: FrameworkProps) {
     p.onDraft({id:crypto.randomUUID(),kind:'free_card',text:'',x:point.x-140,y:point.y-80,w:280,h:160});
   },[readOnly,thumbnail,p.onDraft,rf]);
   useEffect(()=>{window.addEventListener('vibec:canvas-new-free-card',newFreeCard);return()=>window.removeEventListener('vibec:canvas-new-free-card',newFreeCard);},[newFreeCard]);
+  useEffect(() => {
+    let lastPoint: { x: number; y: number } | null = null;
+    const stopPan = () => {
+      if (!lastPoint) return;
+      lastPoint = null;
+      frameRef.current?.classList.remove('is-panning');
+      if (paginated && !readOnly && !thumbnail) persistPageRef.current({ viewport: rf.getViewport() });
+    };
+    const startPan = (event: MouseEvent) => {
+      lastPoint = { x: event.clientX, y: event.clientY };
+      userView.current = true;
+      setHover(null);
+      frameRef.current?.classList.add('is-panning');
+    };
+    // 已按住左键时，右键按下和松开通过鼠标事件捕获。
+    const onMouseDown = (event: MouseEvent) => {
+      if (!drag.current || event.button !== 2) return;
+      event.preventDefault();
+      startPan(event);
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (!drag.current || !(event.buttons & 2)) return;
+      if (!lastPoint) {
+        startPan(event);
+        return;
+      }
+      const x = event.clientX - lastPoint.x;
+      const y = event.clientY - lastPoint.y;
+      lastPoint = { x: event.clientX, y: event.clientY };
+      if (!x && !y) return;
+      const viewport = rf.getViewport();
+      void rf.setViewport({ ...viewport, x: viewport.x + x, y: viewport.y + y });
+    };
+    const onMouseUp = (event: MouseEvent) => {
+      if (!lastPoint) return;
+      stopPan();
+      // D3 会用任何 mouseup 结束节点拖动。松开右键时保留仍按住的左键。
+      if (event.button === 2 && (event.buttons & 1)) event.stopImmediatePropagation();
+    };
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('pointermove', onPointerMove, true);
+    window.addEventListener('mouseup', onMouseUp, true);
+    window.addEventListener('pointercancel', stopPan, true);
+    window.addEventListener('blur', stopPan);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('pointermove', onPointerMove, true);
+      window.removeEventListener('mouseup', onMouseUp, true);
+      window.removeEventListener('pointercancel', stopPan, true);
+      window.removeEventListener('blur', stopPan);
+      stopPan();
+    };
+  }, [paginated, readOnly, thumbnail, rf]);
+
   return (
     <div
       ref={frameRef}
@@ -515,24 +575,32 @@ function Inner(p: FrameworkProps) {
       onContextMenu={e => e.preventDefault()}
       onPointerDownCapture={e => {
         if(e.button===0&&!(e.target as HTMLElement).closest('input,textarea,button,[contenteditable=true]'))e.currentTarget.focus({preventScroll:true});
-        if (e.button !== 2 && !(drag.current && (e.buttons & 2))) return;
-        e.preventDefault(); userView.current = true; setHover(null);
+        if (e.button !== 2 || drag.current) return;
+        e.preventDefault();
+        userView.current = true;
+        setHover(null);
         pan.current = { pointer: e.pointerId, x: e.clientX, y: e.clientY, viewport: rf.getViewport() };
-        // 左键节点拖拽期间不捕获右键，避免 React Flow 丢失左键指针。
-        if (!drag.current) e.currentTarget.setPointerCapture(e.pointerId);
+        e.currentTarget.setPointerCapture(e.pointerId);
         e.currentTarget.classList.add('is-panning');
       }}
-      onPointerMoveCapture={e => { const start = pan.current; if (!start || start.pointer !== e.pointerId) return; e.preventDefault();
-        const dx=e.clientX-start.x,dy=e.clientY-start.y;
-        void rf.setViewport({ ...start.viewport, x: start.viewport.x + dx, y: start.viewport.y + dy });
-        if(drag.current){
-          const zoom=start.viewport.zoom;
-          setNodes(old=>old.map(n=>draggedIds.current.has(n.id)||n.selected?{...n,position:{x:n.position.x-dx/zoom,y:n.position.y-dy/zoom}}:n));
-          pan.current={...start,x:e.clientX,y:e.clientY};
-        }
+      onPointerMoveCapture={e => {
+        const start = pan.current;
+        if (!start || start.pointer !== e.pointerId) return;
+        e.preventDefault();
+        void rf.setViewport({ ...start.viewport, x: start.viewport.x + e.clientX - start.x, y: start.viewport.y + e.clientY - start.y });
       }}
-      onPointerUpCapture={e => { if (pan.current?.pointer !== e.pointerId || (drag.current && e.button !== 2)) return; const captured=e.currentTarget.hasPointerCapture(e.pointerId); pan.current = null; if(captured)e.currentTarget.releasePointerCapture(e.pointerId); e.currentTarget.classList.remove('is-panning'); if (!drag.current && paginated && !readOnly && !thumbnail) persistPage({ viewport: rf.getViewport() }); }}
-      onLostPointerCapture={e => { pan.current = null; e.currentTarget.classList.remove('is-panning'); }}
+      onPointerUpCapture={e => {
+        if (pan.current?.pointer !== e.pointerId) return;
+        pan.current = null;
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+        e.currentTarget.classList.remove('is-panning');
+        if (paginated && !readOnly && !thumbnail) persistPage({ viewport: rf.getViewport() });
+      }}
+      onLostPointerCapture={e => {
+        if (pan.current?.pointer !== e.pointerId) return;
+        pan.current = null;
+        e.currentTarget.classList.remove('is-panning');
+      }}
       onDoubleClick={e=>{if(readOnly||thumbnail||!p.onDraft||!(e.target as HTMLElement).closest('.react-flow__pane'))return;const point=rf.screenToFlowPosition({x:e.clientX,y:e.clientY});p.onDraft({id:crypto.randomUUID(),kind:'free_card',text:'',x:point.x,y:point.y,w:280,h:160});}}
       tabIndex={0}
       onKeyDown={e=>{if((e.target as HTMLElement).closest('input,textarea,[contenteditable=true]'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?history.redo():history.undo();}if((e.key==='Delete'||e.key==='Backspace')&&p.onRemoveDrafts){const ids=nodes.filter(n=>n.selected&&n.type==='free').map(n=>n.id);if(selectedEdge&&p.drafts?.some(d=>d.id===selectedEdge))ids.push(selectedEdge);if(ids.length){e.preventDefault();p.onRemoveDrafts(ids);}}}}
@@ -554,7 +622,7 @@ function Inner(p: FrameworkProps) {
         onMoveStart={e => { if (e) userView.current = true; }}
         onMoveEnd={(e, viewport) => { if (e && paginated && !readOnly && !thumbnail) persistPage({ viewport }); }}
         onPaneClick={() => { setSelectedEdge(null); setPin(null); p.onSelect?.(null); }}
-        onNodeDragStart={startNodeDrag} onNodeDrag={alignNode} onNodeDragStop={finishNodeDrag} onSelectionDragStart={(event,group)=>{if(group.length)startNodeDrag(event,group[0],group);}}
+        onNodeDragStart={startNodeDrag} onNodeDrag={alignNode} onNodeDragStop={finishNodeDrag}
       >
         {dots&&<Background gap={20} size={.6} color="#e9e9e9"/>}
         {!thumbnail&&<Panel position="center-right" className="fw-toolbar nodrag nopan">
