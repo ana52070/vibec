@@ -38,6 +38,8 @@ pub enum LoopCmd {
         #[arg(long, default_value = "")]
         extra: String,
         #[arg(long)]
+        include_drafts: bool,
+        #[arg(long)]
         json: bool,
     },
     /// 写入最终 PR 功能汇总，输入 JSON 字符串或 {summary}（支持 Markdown 分点排版）
@@ -481,9 +483,17 @@ pub fn run_loop(root: &Path, cmd: LoopCmd) -> Result<()> {
             issues,
             comments,
             extra,
+            include_drafts,
             json,
         } => {
-            let text = flow::build_prompt_with_annotate(root, issues, comments, extra, annotate.map(|s|serde_json::from_str(&s)).transpose()?)?;
+            let text = flow::build_prompt_full(
+                root,
+                issues,
+                comments,
+                extra,
+                annotate.map(|s| serde_json::from_str(&s)).transpose()?,
+                include_drafts,
+            )?;
             if json {
                 print(text)
             } else {

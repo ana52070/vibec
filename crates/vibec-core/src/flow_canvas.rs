@@ -228,6 +228,115 @@ pub(super) fn free_cards_prompt(needs: &[Need]) -> String {
     for n in cards { out.push_str(&format!("- [{}] {}\n", n.id, n.text)); }
     out
 }
+
+pub fn render_unsubmitted_drafts_prompt(drafts: &[Draft]) -> String {
+    if drafts.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "\n## 未提交的画布草稿与自由卡片\n以下是用户在画布上记录、尚未单独转为 issue 的语义需求草稿，请结合关联的函数/步骤源码位置理解意图并纳入本轮实现或拆分 PR：\n",
+    );
+    for d in drafts {
+        match d.kind.as_str() {
+            "free_card" => {
+                let text = d
+                    .text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("空白自由卡片");
+                let mut links = Vec::new();
+                for link in drafts.iter().filter(|l| l.kind == "free_link") {
+                    let peer_id = if link.from.as_deref() == Some(d.id.as_str()) {
+                        link.to.as_deref()
+                    } else if link.to.as_deref() == Some(d.id.as_str()) {
+                        link.from.as_deref()
+                    } else {
+                        None
+                    };
+                    if let Some(peer) = peer_id.map(str::trim).filter(|s| !s.is_empty()) {
+                        let desc = if let Some(card) =
+                            drafts.iter().find(|c| c.kind == "free_card" && c.id == peer)
+                        {
+                            let peer_text = card
+                                .text
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("空白自由卡片");
+                            format!("自由卡片 {peer}：{peer_text}")
+                        } else {
+                            peer.to_string()
+                        };
+                        links.push(desc);
+                    }
+                }
+                if links.is_empty() {
+                    out.push_str(&format!("- [自由卡片 {}] {text}\n", d.id));
+                } else {
+                    out.push_str(&format!(
+                        "- [自由卡片 {}] {text}（连接：{}）\n",
+                        d.id,
+                        links.join("、")
+                    ));
+                }
+            }
+            "free_link" => {
+                let from = d.from.as_deref().unwrap_or("");
+                let to = d.to.as_deref().unwrap_or("");
+                if let Some(text) = d.text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    out.push_str(&format!("- [自由连线 {}] {from} → {to}（{text}）\n", d.id));
+                } else {
+                    out.push_str(&format!("- [自由连线 {}] {from} → {to}\n", d.id));
+                }
+            }
+            kind => {
+                let label = match kind {
+                    "modify" => "修改步骤",
+                    "add" => "新增步骤",
+                    "delete" => "删除步骤",
+                    "move" => "移动步骤",
+                    "new_fn" => "新建函数",
+                    "new_thread" => "新建线程",
+                    "new_var" => "新建变量",
+                    "del_var" => "删除变量",
+                    "add_call" => "新增调用",
+                    other => other,
+                };
+                let mut parts = vec![format!("类型：{kind}")];
+                if let Some(name) = d.name.as_deref().filter(|s| !s.trim().is_empty()) {
+                    parts.push(format!("名称：{name}"));
+                }
+                if let Some(fn_id) = d.fn_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                    parts.push(format!("函数：{fn_id}"));
+                }
+                if let Some(step_key) = d.step_key.as_deref().filter(|s| !s.trim().is_empty()) {
+                    parts.push(format!("步骤：{step_key}"));
+                }
+                match (
+                    d.before.as_deref().filter(|s| !s.trim().is_empty()),
+                    d.after.as_deref().filter(|s| !s.trim().is_empty()),
+                ) {
+                    (Some(before), Some(after)) => {
+                        parts.push(format!("原：{before} → 新：{after}"))
+                    }
+                    (Some(before), None) => parts.push(format!("原：{before}")),
+                    (None, Some(after)) => parts.push(format!("新：{after}")),
+                    (None, None) => {}
+                }
+                if let Some(idx) = d.index {
+                    parts.push(format!("位置：{idx}"));
+                }
+                if let Some(text) = d.text.as_deref().filter(|s| !s.trim().is_empty()) {
+                    parts.push(format!("说明：{}", text.trim()));
+                }
+                out.push_str(&format!("- [{}] {label}（{}）\n", d.id, parts.join("；")));
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn append_needs(root: &Path, action: &Value) -> Result<()> {
     let id = req_u32(action, "issueId")?;
     let needs = parse_needs(action)?;
@@ -260,6 +369,54 @@ pub struct AnnotateTask {
     #[serde(default)]
     pub stale: bool,
 }
+pub fn build_prompt_full(
+    root: &Path,
+    issues: Vec<u32>,
+    comments: Vec<String>,
+    extra: String,
+    annotate: Option<AnnotateTask>,
+    include_drafts: bool,
+) -> Result<String> {
+    crate::store::ensure_skill(root)?;
+    let drafts_section = if include_drafts {
+        render_unsubmitted_drafts_prompt(&read_drafts(root)?)
+    } else {
+        String::new()
+    };
+    let mut out = if let Some(task) = annotate {
+        let project = crate::dunce(root.canonicalize()?);
+        let storage = data_dir(root)?;
+        let mut s = if issues.is_empty() && comments.is_empty() {
+            format!(
+                "请先阅读工作规则 `{}`。\n",
+                storage.join("SKILL.md").display()
+            )
+        } else {
+            build_prompt(root, issues, comments, String::new())?
+        };
+        if !drafts_section.is_empty() {
+            s.push_str(&drafts_section);
+        }
+        s.push_str(&format!(
+            "\n## 补写白话说明（annot）\n范围：选中的函数 {:?}；整个工程缺说明的函数={}；过期的函数={}。\n先用 `vibec -C \"{}\" stale --json`、show 与 blocks 读取真实源码与函数首行。按 skill 用 annotate -f 写入 .vibec/annotations.json（由 CLI 计算哈希与依赖指纹），不走 PR。逐个函数补 summary、steps、note 和逐块 blocks。annotate 输入的 blocks 键为绝对行号，持久化 annotations.json 的 blocks 键为块相对函数首行的行偏移，必须与框架图映射一致。不要手算/伪造哈希，不修改业务代码；只处理指定范围。\n",
+            task.fn_ids,
+            task.all_missing,
+            task.stale,
+            project.display()
+        ));
+        s
+    } else {
+        let mut s = build_prompt(root, issues, comments, String::new())?;
+        if !drafts_section.is_empty() {
+            s.push_str(&drafts_section);
+        }
+        s
+    };
+    if !extra.trim().is_empty() {
+        out.push_str(&format!("\n## 附加要求\n{}\n", extra.trim()));
+    }
+    Ok(out)
+}
 pub fn build_prompt_with_annotate(
     root: &Path,
     issues: Vec<u32>,
@@ -267,23 +424,5 @@ pub fn build_prompt_with_annotate(
     extra: String,
     annotate: Option<AnnotateTask>,
 ) -> Result<String> {
-    let Some(task) = annotate else {
-        return build_prompt(root, issues, comments, extra);
-    };
-    crate::store::ensure_skill(root)?;
-    let project = crate::dunce(root.canonicalize()?);
-    let storage = data_dir(root)?;
-    let mut out = if issues.is_empty() && comments.is_empty() {
-        format!(
-            "请先阅读工作规则 `{}`。\n",
-            storage.join("SKILL.md").display()
-        )
-    } else {
-        build_prompt(root, issues.clone(), comments.clone(), extra.clone())?
-    };
-    out.push_str(&format!("\n## 补写白话说明（annot）\n范围：选中的函数 {:?}；整个工程缺说明的函数={}；过期的函数={}。\n先用 `vibec -C \"{}\" stale --json`、show 与 blocks 读取真实源码与函数首行。按 skill 用 annotate -f 写入 .vibec/annotations.json（由 CLI 计算哈希与依赖指纹），不走 PR。逐个函数补 summary、steps、note 和逐块 blocks。annotate 输入的 blocks 键为绝对行号，持久化 annotations.json 的 blocks 键为块相对函数首行的行偏移，必须与框架图映射一致。不要手算/伪造哈希，不修改业务代码；只处理指定范围。\n",task.fn_ids,task.all_missing,task.stale,project.display()));
-    if issues.is_empty() && comments.is_empty() && !extra.trim().is_empty() {
-        out.push_str(&format!("\n## 附加要求\n{extra}\n"));
-    }
-    Ok(out)
+    build_prompt_full(root, issues, comments, extra, annotate, false)
 }

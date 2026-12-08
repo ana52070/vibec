@@ -272,6 +272,66 @@ mod tests {
     }
 
     #[test]
+    fn store_layout_round_trips_framework_v4_edge_sides_and_legacy_views() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "vibec-store-layout-v4-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()
+        ));
+        let fixture = json!({
+            "views": {
+                "legacy": { "function-a": [12.5, -8.0] },
+                "framework": { "function-b": [0.0, 15.0] },
+                "framework.v4": {
+                    "project": {
+                        "positions": { "module-a": [100.0, 200.5], "free-card-1": [-40.0, 60.25] },
+                        "expanded": ["module-a"],
+                        "expandedTools": ["tool-a", "tool-b"],
+                        "viewport": { "x": -30.5, "y": 40.0, "zoom": 0.75 }
+                    },
+                    "module:src/main.rs": {
+                        "positions": { "src/main.rs#main": [320.0, 140.0] },
+                        "expanded": [],
+                        "expandedTools": [],
+                        "viewport": { "x": 10.0, "y": -20.0, "zoom": 1.25 }
+                    }
+                },
+                "framework.v4.edgeSides": {
+                    "project": {
+                        "edge-1": { "fromSide": "bottom", "toSide": "top" },
+                        "edge-2": { "fromSide": "right", "toSide": "left" }
+                    },
+                    "module:src/main.rs": {
+                        "free-link-1": { "fromSide": "right", "toSide": "left" }
+                    }
+                }
+            },
+            "notes": { "function-a": "保留备注" }
+        });
+        std::fs::create_dir_all(dir(&root))?;
+        std::fs::write(dir(&root).join("layout.json"), serde_json::to_string(&fixture)?)?;
+        let result = (|| -> Result<()> {
+            let mut layout = load_layout(&root)?;
+            layout.notes.insert("function-b".into(), "v4 备注".into());
+            save_layout(&root, &layout)?;
+            let saved: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(dir(&root).join("layout.json"))?)?;
+            assert_eq!(saved["views"], fixture["views"]);
+            assert_eq!(saved["views"]["framework.v4"], fixture["views"]["framework.v4"]);
+            assert_eq!(
+                saved["views"]["framework.v4.edgeSides"],
+                fixture["views"]["framework.v4.edgeSides"]
+            );
+            assert_eq!(saved["views"]["legacy"], fixture["views"]["legacy"]);
+            assert_eq!(saved["views"]["framework"], fixture["views"]["framework"]);
+            assert_eq!(serde_json::to_value(load_layout(&root)?)?["views"], fixture["views"]);
+            Ok(())
+        })();
+        std::fs::remove_dir_all(&root)?;
+        result
+    }
+
+    #[test]
     fn store_layout_preserves_legacy_flat_positions() -> Result<()> {
         let fixture = json!({ "views": { "framework": { "function-a": [12.5, -8.0] }, "empty": {} } });
         let layout: Layout = serde_json::from_value(fixture.clone())?;

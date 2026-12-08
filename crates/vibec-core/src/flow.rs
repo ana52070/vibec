@@ -11,7 +11,7 @@ use std::process::Command;
 mod init;
 #[path = "flow_canvas.rs"]
 mod canvas;
-pub use canvas::{Draft, Need, Reconcile, ReconcileItem, AnnotateTask, reconcile_needs, read_drafts, save_drafts, build_prompt_with_annotate};
+pub use canvas::{Draft, Need, Reconcile, ReconcileItem, AnnotateTask, reconcile_needs, read_drafts, save_drafts, build_prompt_with_annotate, build_prompt_full, render_unsubmitted_drafts_prompt};
 pub use init::{InitFile, InitPreview, init_preview, init_repo, init_repo_checked};
 
 // ---------- git 基础（与 git.rs 同款写法） ----------
