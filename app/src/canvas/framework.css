@@ -99,8 +99,8 @@
 .fw-box { cursor:grab; }
 .fw-box:active,.framework:has(.react-flow__node.dragging) .fw-box { cursor:grabbing; }
 .fw-box button,.fw-box input { cursor:default; }
-.framework .react-flow__selection { background:var(--accent-soft);border:1px solid var(--accent);border-radius:3px;opacity:.55; }
-.framework .react-flow__nodesselection-rect { background:var(--accent-soft);border:1px solid var(--accent); }
+.framework .react-flow__selection { background:rgba(79,70,229,.08);border:1px solid var(--accent);border-radius:4px;opacity:1; }
+.framework .react-flow__nodesselection-rect { background:transparent;border:1px dashed var(--accent); }
 .framework .react-flow__node.selected>.fw-box { border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft); }
 
 .fw-box>.react-flow__handle.fw-port { width:9px;height:9px;min-width:9px;min-height:9px;border:1.5px solid #fff;background:#477dc0;opacity:0;pointer-events:auto;transition:opacity 140ms ease-out;cursor:crosshair; }
@@ -120,7 +120,8 @@
 .framework.is-panning .react-flow__pane,.framework.is-panning .fw-box { cursor:grabbing; }
 .framework .react-flow__node { transition:opacity 160ms ease-out; }
 .framework .react-flow__edge-path { transition:stroke 160ms ease-out,stroke-width 160ms ease-out,opacity 160ms ease-out; }
-.fw-box { transition:box-shadow 160ms ease-out,border-color 160ms ease-out; }
+.fw-box { transition:width 220ms cubic-bezier(.2,.8,.2,1),box-shadow 160ms ease-out,border-color 160ms ease-out; }
+.framework.is-ready .react-flow__node:not(.dragging) { transition:transform 220ms cubic-bezier(.2,.8,.2,1),opacity 160ms ease-out; }
 
 /* 函数容器、自由卡片及右侧工具条。 */
 .framework{--xy-background-color:var(--canvas-bg, #FFFFFF);background:var(--canvas-bg, #FFFFFF)}
@@ -151,6 +152,8 @@
 .fw-toolbar>div{display:flex;flex-direction:column;border:1px solid #ddd;border-radius:5px;overflow:hidden;box-shadow:0 1px 4px #00000008}
 .fw-toolbar button{display:flex;align-items:center;justify-content:center;width:35px;height:35px;min-height:35px;padding:0;background:#fff;color:#545454;border:0;font:20px/1 var(--sans);border-radius:0;cursor:pointer}
 .fw-toolbar>button{border:1px solid #ddd;border-radius:5px;box-shadow:0 1px 4px #00000008}
+.fw-toolbar>.fw-new-card{background:var(--accent);border-color:var(--accent);color:#fff;font-size:25px;font-weight:600}
+.fw-toolbar>.fw-new-card:hover{background:#315986}
 .fw-toolbar>div>button+button{border-top:1px solid #eee}.fw-toolbar button:hover{background:#f5f5f5}.fw-toolbar button:disabled{color:#c2c2c2;cursor:default}
 .fw-tool-popover{margin-right:58px!important;width:265px;background:#fff;border:1px solid #ddd;border-radius:6px;box-shadow:0 4px 20px #00000018;padding:18px;color:#333;font:12px/1.6 var(--sans)}
 .fw-tool-popover strong{display:block;margin-bottom:12px;font-size:13px}.fw-tool-popover label{display:flex;gap:8px;align-items:center;margin-top:12px}.fw-tool-popover input[type=color]{width:34px;height:24px;margin-left:auto;border:0}.fw-tool-popover dl{display:grid;grid-template-columns:90px 1fr;gap:8px 12px;margin:0}.fw-tool-popover dt{color:#888}.fw-tool-popover dd{margin:0}.fw-tool-popover .fw-pop-close{position:absolute;right:8px;top:4px;padding:0 4px;font-size:18px}
@@ -172,6 +175,7 @@
 .framework .react-flow__controls button { background:var(--app-surface);color:var(--app-ink);border-color:var(--app-rule); }
 .framework .react-flow__controls button:hover { background:var(--app-hover); }
 @media(prefers-reduced-motion:reduce) {
+ .framework.is-ready .react-flow__node:not(.dragging),.fw-box { transition-duration:0s; }
 }
 
 .fw-box.is-reference{border-style:dashed;background:color-mix(in srgb,var(--thread-bg) 50%,white);box-shadow:none}

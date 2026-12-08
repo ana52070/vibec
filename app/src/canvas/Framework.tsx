@@ -20,6 +20,8 @@ import { createLayoutGate } from './layoutGate';
 import { applyStepDrafts, callDraft, draftLabels, type ReconcileColor } from './draftModel';
 import { autoSides, edgeDash, EDGE_SIDES_VIEW, handleSide, readSides, reconnectedSides, SIDES, vectors, writeSides } from './edgeSides';
 import { pageForFunction, pageProject, programPages, readPageState, type PageState } from './programPages';
+import { expandedStepBox } from './edgeSides';
+import { resolveExpandCollisions } from './expandPush';
 
 const blockKey = (fn: Fn) => `${fn.id}:${fn.hash}`;
 const loadBlocks = createBlockLoader(id => api.blocks(id));
@@ -73,15 +75,15 @@ const VariableBox = memo(({ data: d }: NodeProps<Node<VariableData, 'variable'>>
   </div>
 ));
 
-type RouteData = { kind?: 'call' | 'then'; straight?: boolean; points?: { x: number; y: number }[]; boxes: RouteBox[]; mode?: 'read' | 'write'; offset: number; highlight?: boolean; dim?: boolean; shared?: boolean; draft?: boolean };
+type RouteData = { kind?: 'call' | 'then'; straight?: boolean; dragging?: boolean; points?: { x: number; y: number }[]; boxes: RouteBox[]; mode?: 'read' | 'write'; offset: number; highlight?: boolean; dim?: boolean; shared?: boolean; draft?: boolean };
 function CallEdge(p: EdgeProps<Edge<RouteData>>) {
   const d = p.data!;
   const local = d.boxes;
   const points = useMemo(
-    () => d.straight
+    () => d.straight || d.dragging
       ? [{ x: p.sourceX, y: p.sourceY }, { x: p.targetX, y: p.targetY }]
       : d.points ?? routeCall({ x: p.sourceX, y: p.sourceY }, { x: p.targetX, y: p.targetY }, local, (p.sourceX + p.targetX) / 2, vectors[p.sourcePosition], vectors[p.targetPosition], d.offset),
-    [d.straight, p.sourceX, p.sourceY, p.targetX, p.targetY, p.sourcePosition, p.targetPosition, local, d.offset, d.points],
+    [d.straight, d.dragging, p.sourceX, p.sourceY, p.targetX, p.targetY, p.sourcePosition, p.targetPosition, local, d.offset, d.points],
   );
   const isThen = d.kind === 'then';
   const stroke = d.draft ? '#477dc0' : d.mode === 'write' ? '#4b739d' : d.mode === 'read' ? '#87709e' : isThen ? (d.highlight || p.selected ? '#647990' : '#9aa8b8') : (d.highlight || p.selected ? '#526b86' : '#8291a3');
@@ -119,7 +121,9 @@ function Inner(p: FrameworkProps) {
   const settings=useSettings();
   const [deepOpen,setDeepOpen] = useState<Set<string>>(new Set());
   const fitCanvas=()=>rf.fitView({padding:thumbnail ? .1 : {top:'64px',left:'30px',right:'70px',bottom:'28px'},maxZoom:1});
-  const [snap,setSnap] = useState(true), [dots,setDots] = useState(true), [menu,setMenu] = useState<'settings'|'help'|null>(null), [showArchived,setShowArchived] = useState(false);
+  const [snap,setSnap] = useState(true), [dots,setDots] = useState(true), [foldTools,setFoldTools] = useState(false), [menu,setMenu] = useState<'settings'|'help'|null>(null), [showArchived,setShowArchived] = useState(false);
+  const [ready,setReady] = useState(false), [isDragging,setIsDragging] = useState(false);
+  const draggedIds = useRef<Set<string>>(new Set());
   const [guides,setGuides] = useState<AlignmentGuide[]>([]);
   const ownHistory = useRef(createCanvasHistory()), history = p.history ?? ownHistory.current;
   const [,historyVersion] = useState(0);
@@ -250,11 +254,10 @@ function Inner(p: FrameworkProps) {
       p.loopState?.issues.flatMap(i => i.needs ?? []) ?? [],
     );
     const edges = [...activeProject.edges, ...draftCallEdges];
-    model.functions.forEach(f=>protectedIds.add(f.id));
-    const tree=buildCallForest({ ...activeProject, edges }, { visibleIds: new Set(model.functions.map(f => f.id)), protectedIds, expandedTools, callOrder, uniqueFunctions:true });
-    tree.nodes.forEach(n=>{n.width=flowGraphs[n.fn.id]?flowGraphs[n.fn.id].width+32:BOX_WIDTH;});
+    const tree=buildCallForest({ ...activeProject, edges }, { visibleIds: new Set(model.functions.map(f => f.id)), protectedIds:foldTools?protectedIds:new Set([...protectedIds,...model.functions.map(f=>f.id)]), expandedTools, callOrder, uniqueFunctions:true });
+    tree.nodes.forEach(n=>{n.width=BOX_WIDTH;});
     return tree;
-  }, [activeProject, model, progress, p.focusIds, p.drafts, p.loopState, p.intents, pin, expandedTools, callOrder, thumbnail, draftCallEdges, flowGraphs]);
+  }, [activeProject, model, progress, p.focusIds, p.drafts, p.loopState, p.intents, pin, expandedTools, callOrder, thumbnail, draftCallEdges, foldTools]);
   useEffect(() => {
     const pending = pendingConnection.current; if (!pending) return;
     const edge = instanceCallEdge(forest, pending.source, pending.target);
@@ -263,7 +266,8 @@ function Inner(p: FrameworkProps) {
   const [laid, setLaid] = useState<ForestLayout | null>(null);
   const engine = useRef<ReturnType<typeof createElkLayout> | null>(null), layoutRequest = useRef(0);
   useEffect(() => { const instance = createElkLayout(); engine.current = instance; return () => { instance.dispose(); engine.current = null; }; }, []);
-  const sizes = Object.fromEntries(forest.nodes.map(n => [n.id, flowGraphs[n.fn.id] ? flowGraphs[n.fn.id].height + 104 : DEFAULT_CARD_HEIGHT]));
+  const sizes = Object.fromEntries(forest.nodes.map(n => [n.id, DEFAULT_CARD_HEIGHT]));
+  const actualSizes = useMemo(() => Object.fromEntries(forest.nodes.map(n => [n.id, { width: flowGraphs[n.fn.id] ? flowGraphs[n.fn.id].width + 32 : BOX_WIDTH, height: flowGraphs[n.fn.id] ? flowGraphs[n.fn.id].height + 104 : DEFAULT_CARD_HEIGHT }])), [forest, flowGraphs]);
   const layoutKey = JSON.stringify([pageKey, forest.nodes.map(n => [n.id, n.width, sizes[n.id]]), forest.edges, layoutVersion]);
   useEffect(() => {
     const version = ++layoutRequest.current;
@@ -285,14 +289,15 @@ function Inner(p: FrameworkProps) {
     if (!laid) return;
     const used = new Set(model.functions.flatMap(f => [...f.globals, ...f.writes]));
     const variables = thumbnail?[]:activeProject.globals.filter(v => used.has(v.name) || p.drafts?.some(d => d.name === v.name));
-    const positions = positionsRef.current;
+    const basePositions = { ...laid.positions, ...savedRef.current };
+    const positions = resolveExpandCollisions(basePositions, actualSizes, new Set(forest.nodes.filter(n=>expanded.has(n.fn.id)).map(n=>n.id)));
     const byId = new Map(activeProject.functions.map(f => [f.id, f]));
     const maxY = laid.trees.length ? Math.max(...laid.trees.map(t => t.y + t.height)) : 0;
     const fresh: AnyNode[] = forest.nodes.filter(n => positions[n.id]).map(instance => {
       const f = instance.fn;
       const [x, y] = positions[instance.id], owner = model.colors.has(instance.tree) ? instance.tree : 'other';
       return {
-        id: instance.id, type: 'function', position: { x, y }, width: instance.width, initialWidth: instance.width, initialHeight: sizes[instance.id],
+        id: instance.id, type: 'function', position: { x, y }, width: actualSizes[instance.id]?.width, initialWidth: actualSizes[instance.id]?.width, initialHeight: actualSizes[instance.id]?.height,
         selected: p.selected === f.id, zIndex: hoveredId === f.id ? 1000 : 1,
         style: { opacity: p.filter?.threads?.length && !p.filter.threads.some(r=>r===f.id||project.threadMap.groups[r]?.includes(f.id)) ? .25 : 1 },
         data: {
@@ -332,7 +337,8 @@ function Inner(p: FrameworkProps) {
        data:{draft:d,editing:editable,save:d=>p.onDraft?.(d)}});
     }
     setNodes(old => fresh.map(n => { const previous = old.find(x => x.id === n.id); return previous ? { ...previous, ...n, position: drag.current ? previous.position : n.position, selected: previous.selected, measured: previous.measured } : n; }));
-  }, [laid, forest, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, persistPage]);
+    setReady(true);
+  }, [laid, forest, actualSizes, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, persistPage]);
   useEffect(() => {
     setHeights(old => {
       const changed = nodes.filter(n => n.type === 'function' && n.measured?.height && old.get(n.id) !== n.measured.height);
@@ -388,12 +394,13 @@ function Inner(p: FrameworkProps) {
     persistPage({ positions: next });
   };
   const dragBefore=useRef<Positions>({});
-  const startNodeDrag = () => { userView.current = true; drag.current = true; dragBefore.current={...savedRef.current,...Object.fromEntries(nodes.map(n=>[n.id,[n.position.x,n.position.y] as [number,number]]))}; layoutGate.current.freeze(); setHover(null); };
+  const startNodeDrag = (_event:unknown,node:AnyNode,group:AnyNode[]) => { userView.current = true; drag.current = true; setIsDragging(true); draggedIds.current=new Set((group.length?group:[node]).map(n=>n.id)); dragBefore.current={...savedRef.current,...Object.fromEntries(nodes.map(n=>[n.id,[n.position.x,n.position.y] as [number,number]]))}; layoutGate.current.freeze(); setHover(null); };
   const alignNode = (_:unknown,node:AnyNode,group:AnyNode[]) => {
     if(!snap)return;const ids=new Set((group.length?group:[node]).map(n=>n.id));
     const box=(n:AnyNode)=>({id:n.id,...n.position,width:n.measured?.width??n.width??BOX_WIDTH,height:n.measured?.height??n.height??DEFAULT_CARD_HEIGHT});
     const result=snapAlignment(box(node),nodes.filter(n=>!ids.has(n.id)).map(box),rf.getZoom());setGuides(result.guides);
     const dx=result.position.x-node.position.x,dy=result.position.y-node.position.y;
+    if(dx===0&&dy===0)return;
     const updates=new Map((group.length?group:[node]).map(n=>[n.id,{x:n.position.x+dx,y:n.position.y+dy}]));
     setNodes(old=>old.map(n=>updates.has(n.id)?{...n,position:updates.get(n.id)!}:n));
   };
@@ -404,12 +411,12 @@ function Inner(p: FrameworkProps) {
     const functions=final.filter(n=>n.type!=='free');
     if(functions.length){savePositions(functions);const before=dragBefore.current,after={...savedRef.current};history.push({undo:()=>restorePositions(before),redo:()=>restorePositions(after)});}
     for(const n of final)if(n.type==='free')p.onDraft?.({...n.data.draft,x:n.position.x,y:n.position.y});
-    history.end();setGuides([]);drag.current = false; layoutGate.current.release();
+    history.end();setGuides([]);drag.current = false; setIsDragging(false); draggedIds.current.clear(); layoutGate.current.release();
   };
-  const routeBoxes = useMemo(() => nodes.map(n => ({ ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT })), [obstacleGeometry]);
+  const routeBoxes = useMemo(() => nodes.map(n => ({ id:n.id, ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT })), [obstacleGeometry]);
   const edges = useMemo(() => {
     const result: Edge<RouteData>[] = [], ids = new Set(nodes.map(n => n.id));
-    const obstacles = (_from: string, _to: string) => routeBoxes;
+    const obstacles = (from: string, to: string) => routeBoxes.filter(box=>box.id!==from&&box.id!==to);
     const pushCall = (e: typeof forest.edges[number]) => {
       const { from, to, id, kind = 'call' } = e;
       if (!ids.has(from) || !ids.has(to)) return;
@@ -435,7 +442,7 @@ function Inner(p: FrameworkProps) {
         targetHandle: straight ? defaultTargetHandle : `target:${targetSide}`,
         type: 'call', selected: selectedEdge === id, reconnectable: !readOnly && !thumbnail,
         markerEnd: { type: MarkerType.ArrowClosed, width: isThen ? 7 : 10, height: isThen ? 7 : 10, color: markerColor },
-        data: { kind, straight, boxes: obstacles(from, to), offset: 0, draft, highlight, dim: !!p.filter?.threads?.length && !p.filter.threads.some(r=>r===source.data.fn.id||project.threadMap.groups[r]?.includes(source.data.fn.id)) },
+        data: { kind, straight, dragging:isDragging, boxes: obstacles(from, to), offset: 0, draft, highlight, dim: !!p.filter?.threads?.length && !p.filter.threads.some(r=>r===source.data.fn.id||project.threadMap.groups[r]?.includes(source.data.fn.id)) },
       });
     };
     forest.edges.forEach(pushCall);
@@ -447,8 +454,11 @@ function Inner(p: FrameworkProps) {
         const step=graph.items.find(i=>i.step?.calls.some(name=>[target.data.fn.id,target.data.fn.name,target.data.fn.qual].includes(name)));
         if(!step)continue;
         const existing=result.find(e=>e.source===from.id&&e.target===target.id&&e.data?.kind==='call');
-        if(existing){existing.sourceHandle=`step-source:${step.id}`;existing.zIndex=5;existing.data={...existing.data!,straight:false};}
-        else result.push({id:`expanded-call:${from.id}:${target.id}`,source:from.id,target:target.id,sourceHandle:`step-source:${step.id}`,targetHandle:'head',type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#8291a3'},data:{kind:'call',boxes:routeBoxes,offset:0}});
+        const stepBox=expandedStepBox({...from.position,width:from.measured?.width??from.width??BOX_WIDTH,height:from.measured?.height??from.initialHeight??DEFAULT_CARD_HEIGHT},step);
+        const targetBox={...target.position,width:target.measured?.width??target.width??BOX_WIDTH,height:target.measured?.height??target.initialHeight??DEFAULT_CARD_HEIGHT};
+        const sides=autoSides(stepBox,targetBox,true);
+        if(existing){existing.sourceHandle=`step-source:${step.id}`;existing.targetHandle=`target:${sides.target}`;existing.zIndex=5;existing.data={...existing.data!,straight:false};}
+        else result.push({id:`expanded-call:${from.id}:${target.id}`,source:from.id,target:target.id,sourceHandle:`step-source:${step.id}`,targetHandle:`target:${sides.target}`,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#8291a3'},data:{kind:'call',dragging:isDragging,boxes:obstacles(from.id,target.id),offset:0}});
       }
     }
     const endpoint=(id:string|undefined,source:boolean)=>{
@@ -488,23 +498,40 @@ function Inner(p: FrameworkProps) {
       }
     }
     return result;
-  }, [activeProject, nodes, steps, active, p.drafts, model, forest, laid, edgeLayout, selectedEdge, readOnly, thumbnail, routeBoxes, hoveredId, expanded, flowGraphs, p.filter, showArchived, p.archivedDrafts]);
+  }, [activeProject, nodes, steps, active, p.drafts, model, forest, laid, edgeLayout, selectedEdge, readOnly, thumbnail, routeBoxes, hoveredId, expanded, flowGraphs, p.filter, showArchived, p.archivedDrafts, isDragging]);
+  const newFreeCard=useCallback(()=>{
+    if(readOnly||thumbnail||!p.onDraft)return;
+    const rect=frameRef.current?.getBoundingClientRect();
+    if(!rect)return;
+    const point=rf.screenToFlowPosition({x:rect.left+rect.width/2,y:rect.top+rect.height/2});
+    p.onDraft({id:crypto.randomUUID(),kind:'free_card',text:'',x:point.x-140,y:point.y-80,w:280,h:160});
+  },[readOnly,thumbnail,p.onDraft,rf]);
+  useEffect(()=>{window.addEventListener('vibec:canvas-new-free-card',newFreeCard);return()=>window.removeEventListener('vibec:canvas-new-free-card',newFreeCard);},[newFreeCard]);
   return (
     <div
       ref={frameRef}
-      className={`framework ${thumbnail ? 'thumbnail' : ''}`}
+      className={`framework ${thumbnail ? 'thumbnail' : ''} ${ready ? 'is-ready' : ''}`}
       style={{ height: p.height ?? '100%' }}
       onContextMenu={e => e.preventDefault()}
       onPointerDownCapture={e => {
         if(e.button===0&&!(e.target as HTMLElement).closest('input,textarea,button,[contenteditable=true]'))e.currentTarget.focus({preventScroll:true});
-        if (e.button !== 2) return;
-        // 右键使用统一的指针捕获，不受节点和步骤的 nopan 包装影响。
+        if (e.button !== 2 && !(drag.current && (e.buttons & 2))) return;
         e.preventDefault(); userView.current = true; setHover(null);
         pan.current = { pointer: e.pointerId, x: e.clientX, y: e.clientY, viewport: rf.getViewport() };
-        e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.classList.add('is-panning');
+        // 左键节点拖拽期间不捕获右键，避免 React Flow 丢失左键指针。
+        if (!drag.current) e.currentTarget.setPointerCapture(e.pointerId);
+        e.currentTarget.classList.add('is-panning');
       }}
-      onPointerMoveCapture={e => { const start = pan.current; if (!start || start.pointer !== e.pointerId) return; e.preventDefault(); void rf.setViewport({ ...start.viewport, x: start.viewport.x + e.clientX - start.x, y: start.viewport.y + e.clientY - start.y }); }}
-      onPointerUpCapture={e => { if (pan.current?.pointer !== e.pointerId) return; pan.current = null; e.currentTarget.releasePointerCapture(e.pointerId); e.currentTarget.classList.remove('is-panning'); if (paginated && !readOnly && !thumbnail) persistPage({ viewport: rf.getViewport() }); }}
+      onPointerMoveCapture={e => { const start = pan.current; if (!start || start.pointer !== e.pointerId) return; e.preventDefault();
+        const dx=e.clientX-start.x,dy=e.clientY-start.y;
+        void rf.setViewport({ ...start.viewport, x: start.viewport.x + dx, y: start.viewport.y + dy });
+        if(drag.current){
+          const zoom=start.viewport.zoom;
+          setNodes(old=>old.map(n=>draggedIds.current.has(n.id)||n.selected?{...n,position:{x:n.position.x-dx/zoom,y:n.position.y-dy/zoom}}:n));
+          pan.current={...start,x:e.clientX,y:e.clientY};
+        }
+      }}
+      onPointerUpCapture={e => { if (pan.current?.pointer !== e.pointerId || (drag.current && e.button !== 2)) return; const captured=e.currentTarget.hasPointerCapture(e.pointerId); pan.current = null; if(captured)e.currentTarget.releasePointerCapture(e.pointerId); e.currentTarget.classList.remove('is-panning'); if (!drag.current && paginated && !readOnly && !thumbnail) persistPage({ viewport: rf.getViewport() }); }}
       onLostPointerCapture={e => { pan.current = null; e.currentTarget.classList.remove('is-panning'); }}
       onDoubleClick={e=>{if(readOnly||thumbnail||!p.onDraft||!(e.target as HTMLElement).closest('.react-flow__pane'))return;const point=rf.screenToFlowPosition({x:e.clientX,y:e.clientY});p.onDraft({id:crypto.randomUUID(),kind:'free_card',text:'',x:point.x,y:point.y,w:280,h:160});}}
       tabIndex={0}
@@ -527,10 +554,11 @@ function Inner(p: FrameworkProps) {
         onMoveStart={e => { if (e) userView.current = true; }}
         onMoveEnd={(e, viewport) => { if (e && paginated && !readOnly && !thumbnail) persistPage({ viewport }); }}
         onPaneClick={() => { setSelectedEdge(null); setPin(null); p.onSelect?.(null); }}
-        onNodeDragStart={startNodeDrag} onNodeDrag={alignNode} onNodeDragStop={finishNodeDrag} onSelectionDragStart={startNodeDrag}
+        onNodeDragStart={startNodeDrag} onNodeDrag={alignNode} onNodeDragStop={finishNodeDrag} onSelectionDragStart={(event,group)=>{if(group.length)startNodeDrag(event,group[0],group);}}
       >
         {dots&&<Background gap={20} size={.6} color="#e9e9e9"/>}
         {!thumbnail&&<Panel position="center-right" className="fw-toolbar nodrag nopan">
+         <button className="fw-new-card" title="新建自由卡片" aria-label="新建自由卡片" disabled={readOnly||!p.onDraft} onClick={newFreeCard}>＋</button>
          <button title="画布设置" aria-label="画布设置" onClick={()=>setMenu(menu==='settings'?null:'settings')}>⚙</button>
          <div><button title="放大" aria-label="放大" onClick={()=>{userView.current=true;void rf.zoomIn();}}>＋</button><button title="重置缩放" aria-label="重置缩放" onClick={()=>{userView.current=true;void rf.zoomTo(1);}}>↻</button><button title="适应视图" aria-label="适应视图" onClick={()=>void fitCanvas()}>⛶</button><button title="缩小" aria-label="缩小" onClick={()=>{userView.current=true;void rf.zoomOut();}}>−</button></div>
          <div><button title="撤销" aria-label="撤销" disabled={!history.canUndo()} onClick={history.undo}>↶</button><button title="重做" aria-label="重做" disabled={!history.canRedo()} onClick={history.redo}>↷</button></div>
@@ -538,7 +566,7 @@ function Inner(p: FrameworkProps) {
         </Panel>}
         {menu&&<Panel position="center-right" className="fw-tool-popover nodrag nopan nowheel">
          <button className="fw-pop-close" aria-label="关闭画布菜单" onClick={()=>setMenu(null)}>×</button>
-         {menu==='help'?<><strong>快捷键与操作</strong><dl><dt>选中 / 多选</dt><dd>单击 / 空白处左键拉框</dd><dt>平移 / 缩放</dt><dd>右键拖动 / 滚轮</dd><dt>新建自由卡片</dt><dd>双击空白处</dd><dt>展开函数</dt><dd>双击卡片 / 右上角 ＋</dd><dt>撤销 / 重做</dt><dd>Ctrl+Z / Ctrl+Shift+Z</dd><dt>删除草稿卡片与连线</dt><dd>Delete</dd></dl></>:<><strong>画布设置</strong><label>背景色<input aria-label="画布背景色" type="color" value={settings['canvas.background']} onChange={e=>{void updateSetting('canvas.background',e.target.value).catch(error=>setErrors(old=>({...old,layout:String(error)})));}}/></label><label><input type="checkbox" checked={snap} onChange={e=>setSnap(e.target.checked)}/>吸附对齐</label><label><input type="checkbox" checked={dots} onChange={e=>setDots(e.target.checked)}/>显示点阵</label><button onClick={()=>{relayout();setMenu(null);}}>重新排版</button><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>查看已归档自由卡片（{p.archivedDrafts?.filter(d=>d.kind==='free_card').length??0}）</label></>}
+         {menu==='help'?<><strong>快捷键与操作</strong><dl><dt>选中 / 多选</dt><dd>单击 / 空白处左键拉框</dd><dt>平移 / 缩放</dt><dd>右键拖动 / 滚轮</dd><dt>新建自由卡片</dt><dd>双击空白处</dd><dt>展开函数</dt><dd>双击卡片 / 右上角 ＋</dd><dt>撤销 / 重做</dt><dd>Ctrl+Z / Ctrl+Shift+Z</dd><dt>删除草稿卡片与连线</dt><dd>Delete</dd></dl></>:<><strong>画布设置</strong><label>背景色<input aria-label="画布背景色" type="color" value={settings['canvas.background']} onChange={e=>{void updateSetting('canvas.background',e.target.value).catch(error=>setErrors(old=>({...old,layout:String(error)})));}}/></label><label><input type="checkbox" checked={snap} onChange={e=>setSnap(e.target.checked)}/>吸附对齐</label><label><input type="checkbox" checked={dots} onChange={e=>setDots(e.target.checked)}/>显示点阵</label><label><input type="checkbox" checked={foldTools} onChange={e=>setFoldTools(e.target.checked)}/>折叠纯工具叶函数</label><button onClick={()=>{relayout();setMenu(null);}}>重新排版</button><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>查看已归档自由卡片（{p.archivedDrafts?.filter(d=>d.kind==='free_card').length??0}）</label></>}
         </Panel>}
         {selectedEdge && !readOnly && !thumbnail && <Panel position="top-right"><button className="fw-reset-edge nodrag nopan" onClick={() => restoreEdge(selectedEdge)}>恢复自动</button></Panel>}
         {((paginated && pages.length > 0) || errors.layout) && (

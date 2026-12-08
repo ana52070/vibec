@@ -2,6 +2,11 @@ import type {RouteBox} from './routing';
 export const SIDES=['top','right','bottom','left'] as const;
 export type Side=typeof SIDES[number];
 export type EdgeSides={source?:Side;target?:Side};
+export type StepPlacement={x:number;y:number;width?:number;height?:number;w:number;h:number};
+/** 展开流程图相对卡片内边距定位；头部 38px，摘要及底部留白合计 48px。 */
+export function expandedStepBox(card:RouteBox,step:StepPlacement):RouteBox{
+ return {x:card.x+16+step.x,y:card.y+86+step.y,width:step.width??step.w,height:step.height??step.h};
+}
 export const edgeDash=(kind?:'call'|'then')=>kind==='then'?undefined:'7 5';
 export const EDGE_SIDES_VIEW='framework.v4.edgeSides';
 export const vectors={top:{x:0,y:-1},right:{x:1,y:0},bottom:{x:0,y:1},left:{x:-1,y:0}};
