@@ -11,7 +11,7 @@ use tree_sitter::{Node, Parser};
 struct RawCall {
     name: String,
     qualifier: Option<String>,
-    /// 调用对象表达式（`obj.f()` / `obj->f()` 中的 obj），this 已剥掉为 None
+    /// 调用对象表达式（`obj.f()` / `obj->f()` 中的 obj），保留 this 以区分成员调用。
     object: Option<String>,
     spawn: bool,
     line: u32,
@@ -41,18 +41,6 @@ pub struct RawFile {
     fn_ptr_globals: HashSet<String>,
     fn_ptr_fields: HashSet<(String, String)>,
 }
-
-const STD_COMMON: &[&str] = &[
-    "push", "pop", "push_back", "emplace_back", "emplace", "pop_front", "push_front", "size",
-    "empty", "clear", "get", "reset", "find", "insert", "erase", "begin", "end", "lock",
-    "unlock", "try_lock", "wait", "wait_for", "wait_until", "notify_one", "notify_all", "join",
-    "joinable", "detach", "load", "store", "exchange", "at", "data", "front", "back", "swap",
-    "count", "c_str", "str", "resize", "reserve", "append", "substr", "length", "first",
-    "second", "release", "value", "has_value", "value_or", "what", "fetch_add", "fetch_sub",
-    "compare_exchange_strong", "compare_exchange_weak", "count_ns", "time_since_epoch",
-    "assign", "write", "read", "close", "open", "is_open", "good", "fail", "flush", "seekg",
-    "tellg", "getline", "contains", "cbegin", "cend", "rbegin", "rend", "top", "set",
-];
 
 const SYNC_HINTS: &[&str] = &[
     "mutex", "condition_variable", "queue", "deque", "atomic", "future", "promise",
@@ -356,7 +344,17 @@ fn parse_function(n: Node, src: &[u8], rel: &str, ctx: &Ctx) -> Option<Vec<RawFn
         segs.pop()
     };
     let qual = match &class {
-        Some(c) => format!("{c}::{name}"),
+        Some(c) => {
+            let mut scope = ctx.ns.clone();
+            if ctx.class.is_empty() {
+                scope.extend(segs);
+                scope.push(c.clone());
+            } else {
+                scope.extend(ctx.class.clone());
+            }
+            scope.push(name.clone());
+            scope.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("::")
+        }
         None => {
             let ns: Vec<&str> = ctx.ns.iter().filter(|s| !s.is_empty()).map(|s| s.as_str()).collect();
             if ns.is_empty() { name.clone() } else { format!("{}::{}", ns.join("::"), name) }
@@ -644,9 +642,15 @@ fn raw_call(f: Node, src: &[u8]) -> Option<RawCall> {
     match f.kind() {
         "identifier" => Some(RawCall { name: text(f, src).to_string(), qualifier: None, object: None, spawn: false, line: 0, args: vec![], synthetic: false }),
         "qualified_identifier" => {
-            let mut segs = split_qual(text(f, src));
+            let raw = text(f, src);
+            let mut segs = split_qual(raw);
             let name = segs.pop()?;
-            Some(RawCall { name, qualifier: if segs.is_empty() { None } else { Some(segs.join("::")) }, object: None, spawn: false, line: 0, args: vec![], synthetic: false })
+            let qualifier = if segs.is_empty() {
+                if raw.trim_start().starts_with("::") { Some(String::new()) } else { None }
+            } else {
+                Some(segs.join("::"))
+            };
+            Some(RawCall { name, qualifier, object: None, spawn: false, line: 0, args: vec![], synthetic: false })
         }
         "template_function" => {
             let n = f.child_by_field_name("name")?;
@@ -657,7 +661,7 @@ fn raw_call(f: Node, src: &[u8]) -> Option<RawCall> {
             let name = strip_templates(text(field, src));
             let obj = f.child_by_field_name("argument").map(|a| collapse_ws(text(a, src))).unwrap_or_default();
             let obj = obj.trim_start_matches("this->").trim_start_matches('*').trim().to_string();
-            let object = if obj == "this" || obj.is_empty() { None } else { Some(obj) };
+            let object = Some(obj);
             Some(RawCall { name, qualifier: None, object, spawn: false, line: 0, args: vec![], synthetic: false })
         }
         _ => None,
@@ -808,7 +812,7 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
                 }
                 continue;
             };
-            let (targets, inferred): (Vec<usize>, bool) = resolve(call, f, &my_class, cands, &fns, &classes, &class_idx, &all_derived);
+            let (targets, inferred): (Vec<usize>, bool) = resolve(call, f, &my_class, cands, &fns, &classes, &class_idx, &bases, &globals, &all_derived);
             if targets.is_empty() && !call.synthetic && call.object.is_none() {
                 extern_calls_per_fn[i].push(call.name.clone());
             }
@@ -864,6 +868,52 @@ pub fn link(root: &str, files: Vec<String>, raws: Vec<RawFile>) -> Graph {
     Graph { root: root.to_string(), files, functions, classes, globals, edges, includes: includes.into_iter().collect() }
 }
 
+struct CppTypeCtx<'a> {
+    caller: &'a RawFn,
+    my_class: &'a Option<String>,
+    classes: &'a [ClassInfo],
+    class_idx: &'a HashMap<String, usize>,
+    bases: &'a HashMap<String, Vec<String>>,
+    globals: &'a HashMap<String, (Global, bool)>,
+    cands: &'a [usize],
+    fns: &'a [RawFn],
+    all_derived: &'a dyn Fn(&str) -> Vec<String>,
+}
+
+impl crate::resolve::TypeContext for CppTypeCtx<'_> {
+    fn class_in_type(&self, ty: &str) -> Option<String> {
+        class_in_type(ty, self.class_idx)
+    }
+
+    fn virtual_dispatch(&self, class_name: &str) -> Vec<usize> {
+        let ds = (self.all_derived)(class_name);
+        self.cands
+            .iter()
+            .copied()
+            .filter(|&j| self.fns[j].func.class.as_ref().is_some_and(|x| ds.contains(x)))
+            .collect()
+    }
+
+    fn field_type(&self, class_name: &str, field_name: &str) -> Option<String> {
+        class_has_field(class_name, field_name, self.classes, self.class_idx, self.bases)
+            .map(|f| f.ty.clone())
+    }
+
+    fn variable_type(&self, root_var: &str) -> Option<String> {
+        self.caller
+            .locals
+            .get(root_var)
+            .cloned()
+            .or_else(|| {
+                self.my_class
+                    .as_deref()
+                    .and_then(|c| class_has_field(c, root_var, self.classes, self.class_idx, self.bases))
+                    .map(|f| f.ty.clone())
+            })
+            .or_else(|| self.globals.get(root_var).map(|(g, _)| g.ty.clone()))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve(
     call: &RawCall,
@@ -873,86 +923,30 @@ fn resolve(
     fns: &[RawFn],
     classes: &[ClassInfo],
     class_idx: &HashMap<String, usize>,
+    bases: &HashMap<String, Vec<String>>,
+    globals: &HashMap<String, (Global, bool)>,
     all_derived: &dyn Fn(&str) -> Vec<String>,
 ) -> (Vec<usize>, bool) {
-    let of_class = |c: &str| -> Vec<usize> { cands.iter().copied().filter(|&j| fns[j].func.class.as_deref() == Some(c)).collect() };
-    let virtual_dispatch = |c: &str| -> Vec<usize> {
-        let ds = all_derived(c);
-        cands.iter().copied().filter(|&j| fns[j].func.class.as_ref().is_some_and(|x| ds.contains(x))).collect()
+    let symbols: Vec<crate::resolve::SymbolRef<'_>> = fns
+        .iter()
+        .map(|f| crate::resolve::SymbolRef {
+            qual: &f.func.qual,
+            class: f.func.class.as_deref(),
+            file: &f.func.file,
+        })
+        .collect();
+    let ctx = CppTypeCtx { caller, my_class, classes, class_idx, bases, globals, cands, fns, all_derived };
+    let req = crate::resolve::CallRequest {
+        name: &call.name,
+        qualifier: call.qualifier.as_deref(),
+        object: call.object.as_deref(),
+        caller_qual: &caller.func.qual,
+        caller_class: my_class.as_deref(),
+        caller_file: &caller.func.file,
+        shadowed_by_local_fn_ptr: caller.fn_ptr_locals.contains(&call.name),
+        external_qualifiers: &["std", "boost"],
     };
-
-    if let Some(q) = &call.qualifier {
-        if q.starts_with("std") || q.starts_with("boost") {
-            return (vec![], false);
-        }
-        let last = q.rsplit("::").next().unwrap_or(q);
-        if class_idx.contains_key(last) {
-            return (of_class(last), false);
-        }
-        // 命名空间限定的自由函数
-        let v: Vec<usize> = cands.iter().copied().filter(|&j| fns[j].func.class.is_none() && fns[j].func.qual.ends_with(&format!("{q}::{}", call.name))).collect();
-        if !v.is_empty() {
-            return (v, false);
-        }
-        return (if cands.len() == 1 { cands.to_vec() } else { vec![] }, true);
-    }
-
-    if let Some(obj) = &call.object {
-        // 取对象的“根变量名”：a_.b → a_，ptr->x → ptr
-        let root_var: String = obj.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        let whole_simple = root_var.len() == obj.len();
-        let ty = caller
-            .locals
-            .get(&root_var)
-            .cloned()
-            .or_else(|| my_class.as_ref().and_then(|c| class_idx.get(c)).and_then(|&ci| classes[ci].fields.iter().find(|f| f.name == root_var).map(|f| f.ty.clone())));
-        if let (Some(ty), true) = (&ty, whole_simple) {
-            match class_in_type(ty, class_idx) {
-                Some(cls) => {
-                    let direct = of_class(&cls);
-                    if !direct.is_empty() {
-                        return (direct, false);
-                    }
-                    return (virtual_dispatch(&cls), true);
-                }
-                None => {
-                    // 已知类型但不是项目类（如 std::vector），不连
-                    if !ty.is_empty() && ty != "auto" && !ty.ends_with("auto") {
-                        return (vec![], false);
-                    }
-                }
-            }
-        }
-        if STD_COMMON.contains(&call.name.as_str()) {
-            return (vec![], false);
-        }
-        return (if cands.len() == 1 { cands.to_vec() } else { vec![] }, true);
-    }
-
-    // 裸调用：若同名局部/参数已声明为函数指针，则不连到工程同名函数
-    if caller.fn_ptr_locals.contains(&call.name) {
-        return (vec![], false);
-    }
-    // 裸调用：优先本类，其次本文件自由函数，再次唯一候选
-    if let Some(c) = my_class {
-        let v = of_class(c);
-        if !v.is_empty() {
-            return (v, false);
-        }
-    }
-    let free: Vec<usize> = cands.iter().copied().filter(|&j| fns[j].func.class.is_none()).collect();
-    let same_file: Vec<usize> = free.iter().copied().filter(|&j| fns[j].func.file == caller.func.file).collect();
-    if !same_file.is_empty() {
-        return (same_file, false);
-    }
-    if free.len() == 1 {
-        return (free, false);
-    }
-    if cands.len() == 1 && my_class.is_some() {
-        // 可能是基类方法
-        return (cands.to_vec(), true);
-    }
-    (vec![], false)
+    crate::resolve::resolve_call(&req, cands, &symbols, &ctx)
 }
 
 /// 单个文件里的函数轮廓（ID 规则与 `link` 一致），给 git 审阅时比对新旧版本用

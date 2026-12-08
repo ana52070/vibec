@@ -15,15 +15,16 @@ interface Props {
   onReveal: (rel: string) => void;
   children: ReactNode;
   loop?: ReactNode;
+  ai?: ReactNode;
 }
-export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, ranges, onReveal, children, loop }: Props) {
+export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, ranges, onReveal, children, loop, ai }: Props) {
   const { state: s } = g;
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [ratio, setRatio] = useState(50);
   const [dragging, setDragging] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
-  const showingWorkspace = s.active[0] === "loop" || s.active[0] === "canvas";
+  const showingWorkspace = s.active[0] === "loop" || s.active[0] === "canvas" || s.active[0] === "ai";
   const split = s.active[1] !== null;
   const closeDialog = !!g.closing;
   useEffect(() => {
@@ -59,6 +60,7 @@ export default function EditorWorkspace({ groups: g, canvasLabel, editorProps, r
           onMove={(id, group, index) => g.dispatch({ type: "move", id, group, index })} />
       </div>)}
       <div className="ed-surface et-loop-surface" style={{ gridColumn: 1, gridRow: 2, display: s.active[0] === "loop" ? undefined : "none" }} onPointerDown={() => g.activate(0)}>{loop}</div>
+      <div className="ed-surface et-ai-surface" style={{gridColumn:1,gridRow:2,display:s.active[0]==='ai'?undefined:'none'}} onPointerDown={()=>g.activate(0)}>{ai}</div>
       <div className="ed-surface et-canvas-surface" style={{ gridColumn: 1, gridRow: 2, display: s.active[0] === "canvas" ? undefined : "none" }} onPointerDown={() => g.activate(0)}>{children}</div>
       {s.tabs.map(t => <div className="ed-surface et-file-surface" key={t.id} data-editor-id={t.id} data-group={t.group} style={{ gridColumn: t.group === 0 ? 1 : 3, gridRow: 2, display: s.active[t.group] === t.id ? undefined : "none" }}
         onPointerDown={() => g.activate(t.group)} onFocusCapture={() => g.activate(t.group)}>

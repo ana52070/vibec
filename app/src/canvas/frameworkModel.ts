@@ -16,6 +16,27 @@ export function blockSteps(fn: Fn, blocks: Block[], branch?: string): Step[] {
   });
 }
 export function flattenSteps(steps: Step[]): Step[] { return steps.flatMap(s => [s, ...flattenSteps(s.children)]); }
+export function orderedCallIds(fnId: string, steps: Step[], project: Pick<ProjectView, 'functions' | 'edges'>): string[] {
+  const targets = new Map(project.functions.map(f => [f.id, f]));
+  const calls = [...new Set(project.edges.filter(e => e.kind === 'call' && e.from === fnId).map(e => e.to))];
+  const ordered = flattenSteps(steps)
+    .slice()
+    .sort((a, b) => a.block.line - b.block.line)
+    .flatMap(s => (s.calls ?? []).flatMap(name =>
+      calls.filter(to => {
+        const t = targets.get(to);
+        return name === to || name === t?.qual || name === t?.name;
+      })
+    ));
+  const seen = new Set<string>(), result: string[] = [];
+  for (const id of [...ordered, ...calls]) {
+    if (!seen.has(id) && targets.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  return result;
+}
 // 画布配色固定，独立于应用主题。
 export const THREAD_COLORS = Array.from({length:8},(_,i)=>[`var(--fw-t${i}-bg)`,`var(--fw-t${i}-border)`]);
 export function functionSummary(summary?: string | null): string {
@@ -47,7 +68,7 @@ export function frameworkModel(project: ProjectView, filter: FrameworkFilter = {
   const focus=filter.focusIds ? new Set(filter.focusIds) : null, scope=focus ? new Set(focus):null;
   if(scope&&focus) for(const e of calls) if(focus.has(e.from)||focus.has(e.to)){scope.add(e.from);scope.add(e.to);}
   const issues=new Set(project.findings?.map(f=>f.function).filter(Boolean));
-  const functions=all.filter(f=> (!scope||scope.has(f.id)) && (!filter.threads?.length||filter.threads.some(root=>root===f.id||(project.threadMap.groups[root]??[]).includes(f.id))) &&
+  const functions=all.filter(f=> (!scope||scope.has(f.id)) &&
     (filter.only==='changed' ? filter.touched?.has(f.id) : filter.only==='missing' ? f.status!=='fresh' : filter.only==='findings' ? issues.has(f.id)||project.findings?.some(x=>!x.function&&x.file===f.file&&x.line>=f.line&&x.line<=f.endLine) : true));
   const columns=[...roots,'other'].filter(root=>functions.some(f=>(owner.get(f.id)??'other')===root));
   colors.set('other',THREAD_COLORS[7]);
@@ -61,7 +82,7 @@ export const BOX_WIDTH=224;
 export function stepWindow(steps: Step[], expanded=false): {steps:Step[];hidden:number} {
   return {steps:expanded?steps:steps.slice(0,6),hidden:expanded?0:Math.max(0,steps.length-6)};
 }
-export const FRAMEWORK_VIEW='framework.v2';
+export const FRAMEWORK_VIEW='framework.v4';
 export function entryLabel(fn:Fn|undefined, functions:Fn[]):string {
   if(!fn)return '其他函数';
   return functions.filter(f=>f.name===fn.name).length>1?`${fn.name} · ${fn.file}`:fn.name;
@@ -79,7 +100,11 @@ export function variableAccess(code: string, name: string): {read:boolean;write:
   return {read,write};
 }
 
-/** ????????????????????????? */
+export function variableAccessSteps(steps:Step[],name:string){
+  return flattenSteps(steps).map(step=>({step,...variableAccess(step.block.code,name)})).filter(a=>a.read||a.write);
+}
+
+/** 共用函数的主连线所属的调用者映射。 */
 export function callOwners(model:FrameworkModel,calls=model.calls):Map<string,string>{
  const allowed=new Set(model.layoutFunctions.map(f=>f.id)),roots=new Set(model.roots),seen=new Set<string>(),owners=new Map<string,string>(),out=new Map<string,string[]>();
  for(const c of calls)if(allowed.has(c.from)&&allowed.has(c.to))out.set(c.from,[...(out.get(c.from)??[]),c.to]);

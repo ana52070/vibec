@@ -1,18 +1,15 @@
-import { shortName, type Answer, type Finding, type Fn, type GEdge, type ProjectView } from "./api";
+import { shortName, type Finding, type Fn, type GEdge, type ProjectView } from "./api";
 import { FindingsSection } from "./Findings";
 import StatusBadge from "./ui/StatusBadge";
-import QuestionBox from "./QuestionBox";
 import CodePane from "./CodePane";
 import type { Index } from "./graph";
 import NoteBox from "./NoteBox";
-import { AI_DISCLAIMER, AiBadge, AiReviewList, InspectorFactMeta } from "./SourceBadge";
+import { AI_DISCLAIMER, AiBadge, InspectorFactMeta } from "./SourceBadge";
 import { IndirectSection, SuspectSection } from "./StaleHints";
 
 interface Props {
   findings?: Finding[];
   onFix?: (f: Finding) => void;
-  answer?: Answer;
-  onAnswer: (answer: Answer | null) => void;
   onOpenFile?: (rel: string, line: number) => void;
   onClose: () => void;
   fn: Fn;
@@ -55,7 +52,7 @@ function Links({ title, edges, pick, ix, onSelect }: { title: string; edges: GEd
   );
 }
 
-export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, answer, onAnswer, findings, onFix }: Props) {
+export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus, note, onNote, onOpenFile, findings, onFix }: Props) {
   const a = fn.annotation;
   const [label] = STATUS[fn.status];
   const copy = (s: string) => navigator.clipboard.writeText(s);
@@ -114,7 +111,6 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
                   ))}
                 </ol>
               )}
-              <AiReviewList review={a.review} />
             </div>
           ) : (
             <div className="ins-ann dim small">
@@ -122,7 +118,6 @@ export default function Inspector({ onClose, fn, ix, version, onSelect, onFocus,
             </div>
           )}
           <SuspectSection fn={fn} />
-          {a?.note ? <div className="src-ai-block"><QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} /></div> : <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />}
           {(aiInc.length > 0 || aiOut.length > 0) && (
             <div className="ins-grid">
               <Links title="AI 登记的流入" edges={aiInc} pick={(e) => e.from} ix={ix} onSelect={onSelect} />

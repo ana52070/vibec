@@ -307,6 +307,8 @@ async fn open_project_window(app: AppHandle, path: String) -> R<()> {
     let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let url = format!("index.html?root={}", pct(&root.to_string_lossy()));
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .visible(false)
+        .background_color(settings::window_background(&app))
         .disable_drag_drop_handler()
         .title(format!("{name} — vibec"))
         .inner_size(1600.0, 960.0)
@@ -315,17 +317,20 @@ async fn open_project_window(app: AppHandle, path: String) -> R<()> {
         .build()
         .map_err(err)?;
     if let Some(l) = app.get_webview_window(LAUNCHER) {
-        let _ = l.close();
+        let _ = l.hide();
     }
     Ok(())
 }
 
 fn show_launcher(app: &AppHandle) -> R<()> {
     if let Some(w) = app.get_webview_window(LAUNCHER) {
+        w.show().map_err(err)?;
         let _ = w.unminimize();
         return w.set_focus().map_err(err);
     }
     WebviewWindowBuilder::new(app, LAUNCHER, WebviewUrl::App("index.html?launcher=1".into()))
+        .visible(false)
+        .background_color(settings::window_background(app))
         .disable_drag_drop_handler()
         .title("vibec")
         .inner_size(860.0, 540.0)
@@ -340,6 +345,23 @@ fn show_launcher(app: &AppHandle) -> R<()> {
 #[tauri::command]
 async fn open_launcher(app: AppHandle) -> R<()> {
     show_launcher(&app)
+}
+
+/// 界面与主题就绪后才显示，避免 WebView 初始化的白底窗口。
+#[tauri::command]
+async fn window_ready(window: WebviewWindow) -> R<()> {
+    window.show().map_err(err)
+}
+
+/// 前端完成未保存文件确认后调用；先隐藏，再销毁原生窗口。
+#[tauri::command]
+async fn close_project_window(window: WebviewWindow) -> R<()> {
+    window.hide().map_err(err)?;
+    if let Err(e) = window.destroy() {
+        let _ = window.show();
+        return Err(err(e));
+    }
+    Ok(())
 }
 
 // ---------- 工程窗口里的命令 ----------
@@ -432,11 +454,11 @@ async fn function_blocks(window: WebviewWindow, st: State<'_, AppState>, id: Str
 }
 
 #[tauri::command]
-async fn save_layout(window: WebviewWindow, st: State<'_, AppState>, view: String, positions: BTreeMap<String, [f64; 2]>) -> R<()> {
+async fn save_layout(window: WebviewWindow, st: State<'_, AppState>, view: String, positions: serde_json::Value) -> R<()> {
     let root = root_of(&st, &window)?;
     let _write = LAYOUT_WRITE.lock().map_err(err)?;
     let mut l = store::load_layout(&root).unwrap_or_default();
-    if positions.is_empty() {
+    if positions.as_object().is_some_and(|value| value.is_empty()) {
         l.views.remove(&view);
     } else {
         l.views.insert(view, positions);
@@ -589,6 +611,10 @@ pub fn run() {
         .manage(AppState::default())
         .manage(term::Terminals::default())
         .on_window_event(|w, e| {
+            // 工程窗口由前端先确认未保存内容；启动器与设置窗口可立即隐藏。
+            if matches!(e, WindowEvent::CloseRequested { .. }) && !w.label().starts_with("p-") {
+                let _ = w.hide();
+            }
             if let WindowEvent::Destroyed = e {
                 let app = w.app_handle();
                 app.state::<term::Terminals>().close_window(w.label());
@@ -602,11 +628,19 @@ pub fn run() {
                         tauri::async_runtime::spawn(async move {
                             let _ = show_launcher(&app);
                         });
+                    } else if !others {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Some(launcher) = app.get_webview_window(LAUNCHER) {
+                                let _ = launcher.destroy();
+                            }
+                        });
                     }
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
+            window_ready, close_project_window,
             ai_config, ai_save, ai_test, ai_slugs,
             term::term_spawn,
             term::term_write,

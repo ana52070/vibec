@@ -1,4 +1,5 @@
 :root {
+ --canvas-bg:#FFFFFF;
  color-scheme:light;
  --bg:#FFFFFF; --side:#F7F7F8; --surface:#FFFFFF; --head:#F6F6F7;
  --hover:#F0F0F2; --active:var(--acc-bg); --rule:#E4E4E7; --rule2:#EEEEF0; --rule-strong:#C4C4CC;
@@ -18,6 +19,8 @@
  --shadow-1:0 1px 2px rgba(31,30,29,.06); --shadow-2:0 4px 16px rgba(31,30,29,.08),0 1px 3px rgba(31,30,29,.06); --shadow-3:0 16px 48px rgba(31,30,29,.16);
  --ease:cubic-bezier(.2,.8,.2,1); --duration-fast:120ms; --duration-panel:200ms;
  --paper:var(--surface); --note:var(--amber-soft); --ai-accent:var(--ai); --ai-border:var(--rule-strong);  --ai-text:var(--ai); --set-ui-font-size:14px;
+ /* 画布工具条使用应用主题，节点纸面使用画布自有配色。 */
+ --app-surface:var(--surface);--app-ink:var(--ink);--app-rule:var(--rule);--app-hover:var(--hover);
 }
 [data-theme=warm] {
  --bg:#FAF9F5; --side:#F3F1EA; --surface:#FFFFFF; --head:#F5F3ED;
@@ -86,3 +89,52 @@ input::placeholder,textarea::placeholder { color:var(--mute); }
 .set-segments[aria-label="主题"]{display:grid;grid-template-columns:repeat(2,minmax(100px,1fr));gap:3px}.set-segments[aria-label="主题"]>button:last-child{grid-column:1 / -1}
 
 .v3-pr-author{display:block;margin-top:4px;font-size:12px}
+
+/* 基础控件 */
+button { min-height:32px; transition:background var(--duration-fast) var(--ease),color var(--duration-fast) var(--ease),border-color var(--duration-fast) var(--ease),box-shadow var(--duration-fast) var(--ease); }
+button:disabled { opacity:.5; }
+button.btn-primary,button.ce-primary,.ce-primary { background:var(--accent);color:var(--on-accent);border-color:var(--accent); }
+button.btn-primary:hover:not(:disabled),button.ce-primary:hover:not(:disabled),.ce-primary:hover:not(:disabled) { background:color-mix(in srgb,var(--accent),var(--ink) 10%); }
+.v3-ai-trigger { display:inline-flex;align-items:center;gap:7px;white-space:nowrap; }
+.v3-ai-trigger svg { width:15px;height:15px;flex:none; }
+.app .titlebar .crumb,.app .titlebar .nav-history-btn { color:var(--mute); }
+.app .titlebar .wb-command { box-shadow:inset 0 0 0 1px transparent; }
+.app .titlebar .wb-command:hover { background:var(--surface);border-color:var(--rule-strong); }
+
+/* 文件与函数详情：按可用宽度并排对照，窄面板上下排列。 */
+.app .ex-file-icon,.app .ex-file-icon svg { width:18px;height:18px;flex:0 0 18px; }
+.app .function-detail { display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,1fr);height:100%;min-height:0;width:100%;overflow:hidden; }
+.app .function-detail > .oview { min-width:0; }
+.app .function-detail > .code-pane { border-left:1px solid var(--rule); }
+.app .inspector { height:100%;overflow:auto; }
+.app .inspector > .ins-top { flex:0 0 auto;max-height:none;overflow:visible; }
+.app .inspector > .code-pane { flex:1 0 320px;min-height:320px; }
+.app .function-detail .ohead { padding:20px; }
+.app .function-detail .obody { padding:16px 20px 48px; }
+@media(max-width:1100px) {
+ .app .function-detail { grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(260px,1fr) minmax(280px,1fr);overflow:auto; }
+ .app .function-detail > .code-pane { border-left:0;border-top:1px solid var(--rule); }
+}
+
+/* AI 任务独立工作页。 */
+.app .et-ai-surface { overflow:auto;background:var(--bg); }
+.app .ai-task-page { width:100%;min-width:0;padding:30px 40px 60px;overflow:auto; }
+.app .ai-task-content { max-width:1100px;margin:0 auto; }
+.app .ai-task-content h1 { font-size:26px;margin:0 0 8px;font-weight:600; }
+.app .ai-task-content h2 { font-size:14px;font-weight:600;margin:24px 0 12px; }
+.app .ai-task-content .composer-bar { padding:0 0 20px;border-bottom:1px solid var(--rule);justify-content:space-between; }
+.app .ai-task-content .composer-bar > .btn-primary { display:block; }
+.app .ai-task-content .composer-body { border:0;padding:0;overflow:visible; }
+.app .ai-task-content .composer-items { max-height:none;border:1px solid var(--rule);border-radius:4px; }
+.app .ai-task-content .composer-chip { padding:12px 16px; }
+.app .ai-task-content .composer-suggestions { justify-content:flex-start;flex-wrap:wrap;padding:12px 0; }
+.app .ai-task-content .composer-extra { padding:16px;background:var(--head);margin-top:24px; }
+.app .ai-task-content .composer-extra textarea { width:100%;box-sizing:border-box; }
+.app .ai-task-content .composer-actions { padding:16px 0;background:transparent; }
+.app .ai-draft-summary { border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding-bottom:12px; }
+.app .ai-draft-summary ul { margin:0;padding:0;list-style:none; }
+.app .ai-draft-summary li { display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr);gap:16px;padding:8px 0;border-bottom:1px solid var(--rule2);font-size:12px;overflow-wrap:anywhere; }
+.app .ai-draft-summary p { font-size:12px;overflow-wrap:anywhere; }
+.app .ai-history { display:flex;flex-direction:column;align-items:flex-start;gap:4px;width:100%;white-space:normal; }
+.app .ai-history span { font-size:11px;color:var(--mute); }
+@media(max-width:900px) { .app .ai-task-page { padding:24px 20px 48px; } }

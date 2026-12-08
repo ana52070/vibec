@@ -1,7 +1,7 @@
 // 函数逻辑大纲：像 Keil 的 Call Graph 一样缩进，判断 / 循环 / 调用一行一行往下读
 import { useEffect, useState } from "react";
-import { api, shortName, type Answer, type Block, type Fn } from "./api";
-import QuestionBox from "./QuestionBox";
+import { api, shortName, type Block, type Fn } from "./api";
+import CodePane from './CodePane';
 import { resolveName, type Index } from "./graph";
 import NoteBox from "./NoteBox";
 import { AI_FLOW_TOOLTIP, AiBadge } from "./SourceBadge";
@@ -232,8 +232,6 @@ function Blocks({ fn, c }: { fn: Fn; c: Ctx }) {
 }
 
 interface Props {
-  answer?: Answer;
-  onAnswer: (answer: Answer | null) => void;
   onOpenFile?: (rel: string, line: number) => void;
   fn: Fn;
   ix: Index;
@@ -245,14 +243,14 @@ interface Props {
   changedLines?: (id: string) => [number, number][];
 }
 
-export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover, changedLines, onOpenFile, answer, onAnswer }: Props) {
+export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHover, changedLines, onOpenFile }: Props) {
   const a = fn.annotation;
   const c: Ctx = { ix, fn, depth: 0, onOpen, onOpenFile, onHover, version, changedLines };
   const starters = (ix.inc.get(fn.id) ?? []).filter((e) => e.kind === "spawn" || e.kind === "flow");
   const callers = (ix.inc.get(fn.id) ?? []).filter((e) => e.kind === "call");
   const [stepsOpen, setStepsOpen] = useState(false);
   return (
-    <div className="oview">
+    <div className="function-detail"><div className="oview">
       <div className="ohead">
         <div className="ohead-m">
           {onOpenFile && <button className="ed-source" onClick={() => onOpenFile(fn.file, fn.line)}>打开源码</button>}
@@ -284,7 +282,6 @@ export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHov
           </div>
         )}
         <SuspectSection fn={fn} />
-        {a?.note ? <div className="src-ai-block"><QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} /></div> : <QuestionBox fn={fn} answer={answer} onAnswer={onAnswer} />}
         <NoteBox value={note} onSave={onNote} />
         <div className="octx">
           {starters.map((e) => (
@@ -316,6 +313,6 @@ export default function BlockView({ fn, ix, version, note, onNote, onOpen, onHov
         <Blocks fn={fn} c={c} />
         <div className="oend">函数结束</div>
       </div>
-    </div>
+    </div><CodePane file={fn.file} from={fn.line} to={fn.endLine} version={version} onOpen={onOpenFile}/></div>
   );
 }

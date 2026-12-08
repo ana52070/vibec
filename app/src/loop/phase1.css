@@ -79,3 +79,47 @@ button.btn-merge{color:var(--on-status);background:var(--green);border-color:var
 .need-list{margin-top:16px;border-top:1px solid var(--rule);padding-top:12px}.need-list h3{font-size:13px}.need-row{display:flex;gap:14px;padding:16px 0;border-bottom:1px solid var(--rule2);font-size:13px;line-height:21px}.need-row>div{flex:1;min-width:0}.need-kind{display:inline-block;color:var(--draft);background:var(--draft-bg);padding:1px 7px;border-radius:4px;font-size:11px;margin-left:8px;white-space:nowrap}.need-row del{display:block;color:var(--mute);font-size:12px;margin-top:5px}.need-row p{margin:4px 0;overflow-wrap:anywhere}.need-row small{color:var(--mute);font:10px var(--mono);overflow-wrap:anywhere}.reconcile-view h2{font-weight:500;font-size:22px;margin-top:0}.reconcile-view header p{font-size:12px;color:var(--mute)}.reconcile-symbol{font-size:20px}.need-row.is-ok .reconcile-symbol{color:var(--green)}.need-row.is-missing .reconcile-symbol{color:var(--red)}.need-row.is-extra .reconcile-symbol,.need-row.is-claimed_unverified .reconcile-symbol{color:var(--amber)}.need-row.is-missing .need-kind{background:var(--red-bg);color:var(--red)}.need-row.is-extra .need-kind,.need-row.is-claimed_unverified .need-kind{background:var(--amber-bg);color:var(--amber)}.reconcile-actions{display:flex;gap:12px;margin-top:10px}.reconcile-actions button{font-size:11px;color:var(--accent)}
 
 .v3-root .gt-time{display:flex;align-items:center;gap:5px;white-space:nowrap}.v3-root .gt-time>.ui-identity{min-width:0}.v3-root .gt-time>span:last-child{flex:none}
+
+/* 任务页：待办优先，统计与导航退居次级层级。 */
+.v3-page { padding-top:30px; }
+.v3-page h1,.v3-page .lp-title-row h1 { font-weight:600;letter-spacing:-.02em; }
+.v3-sub,.v3-page .lp-meta { line-height:1.6; }
+.v3-tabs { gap:6px; }
+.v3-tabs button { position:relative;border:0;border-radius:var(--r-sm) var(--r-sm) 0 0; }
+.v3-tabs button.on { border:0;background:var(--accent-soft);color:var(--accent);font-weight:600; }
+.v3-tabs button.on::after { content:'';position:absolute;left:12px;right:12px;bottom:-1px;height:2px;background:var(--accent);border-radius:2px; }
+.v3-tabs button:hover:not(:disabled) { background:var(--hover); }
+.v3-tabs button.on:hover:not(:disabled) { background:var(--accent-soft); }
+.v3-todo-group h3 { display:flex;align-items:center;gap:7px;font-weight:600;color:var(--ink-2); }
+.v3-todo { padding:12px 0;gap:10px; }
+.v3-todo > button:first-child { line-height:1.55; }
+.v3-todo .v3-direct { min-height:28px;padding:2px 0;font-weight:600; }
+.v3-todo-empty { display:flex;align-items:flex-start;gap:10px;padding:10px 0 4px;color:var(--mute); }
+.v3-todo-empty > span { display:grid;place-items:center;width:24px;height:24px;flex:none;border-radius:50%;background:var(--green-soft);color:var(--green);font-weight:700; }
+.v3-todo-empty p { margin:0;font-size:12px;line-height:1.6; }
+.v3-todo-empty strong { display:block;color:var(--ink-2);font-size:13px;margin-bottom:2px; }
+.v3-aside > section.v3-focus { padding:16px;margin:0 0 24px;border:1px solid var(--rule);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--shadow-1); }
+.v3-focus > h4 { color:var(--ink);font-weight:600;margin-bottom:14px; }
+.v3-stats { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px; }
+.v3-stats p { margin:0;padding:10px 8px;background:var(--surface-2);border-radius:var(--r-sm);font-size:11px;line-height:1.5; }
+.v3-stats b { display:block;color:var(--ink);font-size:18px;font-weight:600;line-height:1.4; }
+
+/* 审阅和验收：检查结果保持可见，决策操作拥有稳定位置。 */
+.v3-review-checks,.v3-final-checks { position:static;margin-top:24px;border-color:var(--rule-strong);box-shadow:none; }
+.v3-review-checks .v3-check:last-of-type,.v3-final-checks .v3-check:last-of-type { border-bottom:1px solid var(--rule2); }
+.v3-root .lp-footer { min-height:64px;padding:12px 16px;background:var(--surface);gap:10px; }
+.v3-root .lp-footer .lp-muted { line-height:1.5; }
+.v3-root .lp-footer button { min-height:34px; }
+.v3-root .lp-footer .btn-merge { padding-left:18px;padding-right:18px;font-weight:600; }
+.v3-check > i.ok { color:var(--on-status); }
+.v3-check small { line-height:1.55; }
+
+@media(max-width:1200px) {
+ .v3-page,.lp-page.v3-page { padding-left:24px;padding-right:24px; }
+ .v3-review-checks,.v3-final-checks { bottom:8px; }
+}
+@media(max-width:900px) {
+ .v3-aside { grid-template-columns:1fr; }
+ .v3-stats { max-width:360px; }
+ .v3-review-checks,.v3-final-checks { position:static; }
+}

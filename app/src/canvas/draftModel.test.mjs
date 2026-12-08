@@ -1,5 +1,18 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as calls from './draftModel.ts';
+test('手动调用草稿去重、拒绝自身、可撤销且需求往返保留目标',()=>{
+ const p={functions:[{id:'a#A',name:'A'},{id:'a#B',name:'B'}],edges:[]};
+ const d=calls.callDraft(p,[],'a#A','a#B','bottom','top','call-1');
+ assert.equal(d.kind,'add_call');assert.equal(d.fnId,'a#A');assert.equal(d.after,'a#B');
+ assert.equal(calls.callDraft(p,[d],'a#A','a#B'),null);
+ assert.equal(calls.callDraft({...p,edges:[{from:'a#A',to:'a#B',kind:'call'}]},[],'a#A','a#B'),null);
+ assert.equal(calls.callDraft(p,[],'a#A','a#A'),null);
+ assert.equal(calls.callDraft(p,[],'a#A','missing'),null);
+ const need=calls.draftNeeds([d])[0];assert.equal(need.text,'让 A 调用 B');
+ const restored=calls.needsToDrafts([need])[0];assert.equal(restored.fnId,'a#A');assert.equal(restored.after,'a#B');
+ assert.ok(calls.callDraft(p,[],'a#A','a#B'));
+});
 import {draftNeeds, applyStepDrafts, reconcileColors, draftLocations} from './draftModel.ts';
 const step=(id,text)=>({id,fnId:'src/a.c#f',text,offset:1,block:{line:2,kind:'stmt',code:'x++;'},children:[],calls:[],missing:false});
 test('草稿生成需求保留稳定锚点、原文和新文',()=>{
@@ -37,4 +50,16 @@ test('已提交需求重建移动位置和共享变量名称及关系',async()=>
  const {needsToDrafts}=await import('./draftModel.ts');
  const ds=[{id:'m',kind:'move',fnId:'f',stepKey:'s',before:'步骤',index:0},{id:'v',kind:'new_var',fnId:'src/a.c#f',name:'g_new',meta:{fnIds:['src/a.c#f'],access:'write'}},{id:'d',kind:'del_var',name:'g_old'}];
  const rebuilt=needsToDrafts(draftNeeds(ds));assert.equal(rebuilt[0].index,0);assert.equal(rebuilt[1].name,'g_new');assert.equal(rebuilt[1].meta.access,'write');assert.equal(rebuilt[2].name,'g_old');
+});
+test('自由卡片需求往返保留文字、尺寸、步骤锚点及附近函数',()=>{
+ const ds=[{id:'card',kind:'free_card',text:'异常时记录日志',x:20,y:30,w:280,h:180},{id:'link',kind:'free_link',from:'card',to:'src/a.c#f:2'}];
+ const p={functions:[{id:'src/a.c#f',name:'f',file:'src/a.c',line:10,endLine:30}],layout:{views:{}}};
+ const ns=calls.draftNeeds(ds,p,{'src/a.c#f':[0,0]});
+ assert.ok(ns[0].text.includes('异常时记录日志'));assert.ok(ns[0].text.includes('src/a.c:12'));assert.ok(ns[0].text.includes('附近函数'));
+ const restored=calls.needsToDrafts(ns);assert.equal(restored[0].x,20);assert.equal(restored[0].text,'异常时记录日志');assert.equal(restored[1].to,'src/a.c#f:2');
+});
+test('issue 关闭后自由卡片转入归档，其他开放 issue 的卡片继续显示',()=>{
+ const need=id=>({id,kind:'free_card',text:id,canvas:{id,kind:'free_card',text:id,x:0,y:0,w:280,h:160}});
+ const out=calls.issueDrafts([{status:'closed',needs:[need('closed')]},{status:'cancelled',needs:[need('cancelled')]},{status:'in_progress',needs:[need('active')]}]);
+ assert.deepEqual(out.pending.map(d=>d.id),['active']);assert.deepEqual(out.archived.map(d=>d.id),['closed','cancelled']);
 });

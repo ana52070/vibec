@@ -1,4 +1,5 @@
 import { deriveAccent } from './themeModel';
+import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useSyncExternalStore } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -65,8 +66,18 @@ export function useResolvedTheme() {
 }
 export function SettingsEffects() {
   const settings = useSettings(), theme = useResolvedTheme();
+  useEffect(()=>{
+    if(!inTauri) return;
+    let disposed=false;
+    // 隐藏的 WebView 会暂停动画帧；用下一个任务等待 React 提交主题，避免等待首帧死锁。
+    void initialize().catch(console.error).then(()=>new Promise<void>(resolve=>setTimeout(resolve,0))).then(()=>{
+      if(!disposed) return invoke('window_ready');
+    }).catch(console.error);
+    return ()=>{disposed=true;};
+  },[]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    document.documentElement.style.setProperty('--canvas-bg', settings['canvas.background']);
     const colors = deriveAccent(settings['appearance.accent'], theme);
     for (const [key, value] of Object.entries({'--accent': colors.accent, '--acc-bg': colors.background, '--on-accent': colors.onAccent})) document.documentElement.style.setProperty(key, value);
     document.documentElement.style.setProperty('--set-ui-font-size', `${settings['appearance.uiFontSize']}px`);

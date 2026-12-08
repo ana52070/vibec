@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { api, isLibrary, shortName, type Fn, type ProjectView, type GitStatus } from "./api";
 import { buildChangeTree, changeMap, fileCounts, visibleRows } from "./ExplorerTree";
 import ContextMenu, { type MenuItem, type MenuState } from "./ContextMenu";
+import FileIcon from './ui/FileIcon';
 
 export interface ExplorerProps {
   project: ProjectView;
@@ -31,11 +32,6 @@ function save(key: string, value: unknown) {
 }
 
 const Dot = ({ fn }: { fn: Fn }) => <i className={`ex-dot ex-dot-${fn.status}`} title={{ fresh: "说明最新", stale: "待重读", missing: "未说明" }[fn.status]} />;
-function FileIcon({ name }: { name: string }) {
-  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  const kind = ["c", "h", "cpp", "hpp", "cc", "cxx", "hh", "hxx"].includes(ext) ? ext : "other";
-  return <span className={`ex-file-icon ex-icon-${kind}`} aria-hidden="true">{kind === 'other' ? MI.spec : MI.code}</span>;
-}
 
 export default function Explorer({ project, version, currentFile, reveal, selectedFn, onOpenFile, onOpenFn, onLocate, onRenamed, onBeforeRename, onBeforeDelete, onDeleted, onRefresh }: ExplorerProps) {
   const expandedKey = `vibec.explorer.expanded:${project.root}`;
@@ -54,7 +50,6 @@ export default function Explorer({ project, version, currentFile, reveal, select
   useEffect(() => { if (edit) { input.current?.focus(); input.current?.select(); } }, [edit?.path, edit?.kind]);
   const [excluded, setExcluded] = useState<string[]>([]);
   const query = "";
-  const [changedOnly, setChangedOnly] = useState(false);
   const [gitStatus, setGitStatus] = useState<GitStatus>({staged:[],unstaged:[]});
   const [gitError, setGitError] = useState('');
   useEffect(() => {
@@ -96,7 +91,7 @@ export default function Explorer({ project, version, currentFile, reveal, select
     setSelection({path:rel.replace(/\/$/, ''),directory:rel.endsWith('/')});
   }, [currentFile, reveal?.key]);
 
-  const tree = useMemo(() => buildChangeTree([...dirs, ...files, ...(edit && edit.kind !== "rename" ? [edit.path + (edit.kind === "dir" ? "/" : "")] : [])], changes, changedOnly), [files, dirs, edit?.path, edit?.kind, changes, changedOnly]);
+  const tree = useMemo(() => buildChangeTree([...dirs, ...files, ...(edit && edit.kind !== "rename" ? [edit.path + (edit.kind === "dir" ? "/" : "")] : [])], changes, false), [files, dirs, edit?.path, edit?.kind, changes]);
   const rows = useMemo(() => visibleRows(tree, expanded, query), [tree, expanded, query]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => activeRow.current?.scrollIntoView({ block: "nearest" }));
@@ -189,7 +184,6 @@ export default function Explorer({ project, version, currentFile, reveal, select
   );
   return <aside className="ex-explorer" aria-label="工程资源管理器">
     {section("files", "资源管理器", files.length, <>
-      <div className="file-segments ex-file-filter" role="group" aria-label="文件范围">{[[false,'全部文件'],[true,'只看改动']] .map(([value,label])=><button key={String(value)} aria-pressed={changedOnly===value} onClick={()=>setChangedOnly(value as boolean)}>{label as string}</button>)}</div>
       {gitError && <div className="ex-error" role="alert">Git 状态读取失败：{gitError}</div>}
       {loading && <div className="ex-empty" role="status">正在读取文件列表…</div>}
       {error && <div className="ex-error" role="alert">{error}<button onClick={() => setRetry((v) => v + 1)}>重试</button></div>}
@@ -216,7 +210,7 @@ export default function Explorer({ project, version, currentFile, reveal, select
             onContextMenu={e => showMenu(e, { path: node.path, directory })}
             style={{ paddingLeft: 10 + depth * 14, '--tree-indent': `${depth * 14}px` } as CSSProperties} title={node.path} onClick={() => { setSelection({ path: node.path, directory }); directory ? setExpanded((old) => toggle(old, node.path)) : onOpenFile(node.path); }}>
             {depth>0 && <span className="ex-guides" aria-hidden="true">{Array.from({length:depth},(_,i)=><i key={i} style={{left:17+i*14}}/>)}</span>}
-            {directory ? <><span className={`ex-chevron ${open ? "ex-open" : ""}`} aria-hidden="true">›</span><span className="ex-folder" aria-hidden="true" /></> : <><span className="ex-indent" /><span className={`ex-git-letter ex-git-${change?.status ?? ""}`}>{change?.status ?? ""}</span><FileIcon name={node.name} /></>}
+            {directory ? <><span className={`ex-chevron ${open ? "ex-open" : ""}`} aria-hidden="true">›</span><FileIcon name={node.name} directory open={open}/></> : <><span className="ex-indent" /><span className={`ex-git-letter ex-git-${change?.status ?? ""}`}>{change?.status ?? ""}</span><FileIcon name={node.name} /></>}
             <span className="ex-label" style={{ color: library ? "var(--mute)" : undefined }}>{node.name}{directory && !!node.changeCount && <span className="ex-change-count"> ({node.changeCount})</span>}</span>
             {!directory && change && <span className="ex-numstat" title="相对 HEAD 的已保存改动">{change.additions != null && <span>+{change.additions}</span>}{change.deletions != null && <span>−{change.deletions}</span>}{change.additions===null && '二进制'}</span>}
             {library && <span className="sc-badge" title="库代码：保留解析与跳转，不进入画布和待说明列表">库</span>}

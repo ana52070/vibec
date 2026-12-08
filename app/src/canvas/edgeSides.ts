@@ -1,0 +1,31 @@
+import type {RouteBox} from './routing';
+export const SIDES=['top','right','bottom','left'] as const;
+export type Side=typeof SIDES[number];
+export type EdgeSides={source?:Side;target?:Side};
+export const edgeDash=(kind?:'call'|'then')=>kind==='then'?undefined:'7 5';
+export const EDGE_SIDES_VIEW='framework.v4.edgeSides';
+export const vectors={top:{x:0,y:-1},right:{x:1,y:0},bottom:{x:0,y:1},left:{x:-1,y:0}};
+export function autoSides(a:RouteBox,b:RouteBox,step=false):Required<EdgeSides>{
+ const dx=b.x+b.width/2-a.x-a.width/2,dy=b.y+b.height/2-a.y-a.height/2;
+ // 按中心位移的主方向选边；步骤出口保持与步骤同高。
+ const horizontal=Math.abs(dx)>=Math.abs(dy);
+ return {source:step?(dx<0?'left':'right'):horizontal?(dx<0?'left':'right'):(dy<0?'top':'bottom'),target:horizontal?(dx<0?'right':'left'):(dy<0?'bottom':'top')};
+}
+// 布局子视图沿用坐标接口的二元组；-1 表示该端仍自动选边。
+export function readSides(layout:Record<string,[number,number]>,id:string):EdgeSides{
+ const pair=layout[id];return pair?{...(SIDES[pair[0]]?{source:SIDES[pair[0]]}:{}),...(SIDES[pair[1]]?{target:SIDES[pair[1]]}:{})}:{};
+}
+export function writeSides(layout:Record<string,[number,number]>,id:string,value:EdgeSides|null):Record<string,[number,number]>{
+ const next={...layout};if(!value||!value.source&&!value.target)delete next[id];else next[id]=[value.source?SIDES.indexOf(value.source):-1,value.target?SIDES.indexOf(value.target):-1];return next;
+}
+export function handleSide(handle:string|null|undefined):Side|undefined{
+ return SIDES.find(side=>handle===`source:${side}`||handle===`target:${side}`||handle?.endsWith(`:${side}`));
+}
+type Endpoints={source:string;target:string;sourceHandle?:string|null;targetHandle?:string|null};
+export function reconnectedSides(edge:Endpoints,next:Endpoints,current:EdgeSides):EdgeSides|null{
+ if(edge.source!==next.source||edge.target!==next.target)return null;
+ const sourceChanged=edge.sourceHandle!==next.sourceHandle,targetChanged=edge.targetHandle!==next.targetHandle;
+ if(sourceChanged===targetChanged)return null;
+ const side=handleSide(sourceChanged?next.sourceHandle:next.targetHandle);
+ return side?{...current,[sourceChanged?'source':'target']:side}:null;
+}

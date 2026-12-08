@@ -125,7 +125,7 @@ export interface ProjectView {
   /** 打开时 .vibec/SKILL.md 的同步结果：created / updated / same */
   skill?: string;
   findings?: Finding[];
-  layout: { views: Record<string, Record<string, [number, number]>>; notes?: Record<string, string>; stickies?: Sticky[]; answers?: Record<string, Answer> };
+  layout: { views: Record<string, Record<string, [number, number]>> & { 'framework.v3'?: Record<string, import('./canvas/programPages').PageState> }; notes?: Record<string, string>; stickies?: Sticky[]; answers?: Record<string, Answer> };
 }
 
 export interface Answer {
@@ -320,7 +320,7 @@ const web = {
     if (!r.ok) throw new Error(await r.text());
     return (await r.json()) as Block[];
   },
-  saveLayout: async (view: string, positions: Record<string, [number, number]>) => {
+  saveLayout: async (view: string, positions: Record<string, [number, number]> | Record<string, import('./canvas/programPages').PageState>) => {
     const r = await fetch("/__vibec/layout", { method: "POST", body: JSON.stringify({ view, positions }) });
     if (!r.ok) throw new Error(await r.text());
   },
@@ -377,7 +377,7 @@ export const api = inTauri
       fileLineChanges: (rel: string) => invoke<LineChanges>("file_line_changes", { rel }),
       readFile: (rel: string) => invoke<string>("read_file", { rel }),
       blocks: (id: string) => invoke<Block[]>("function_blocks", { id }),
-      saveLayout: (view: string, positions: Record<string, [number, number]>) => invoke<void>("save_layout", { view, positions }),
+      saveLayout: (view: string, positions: Record<string, [number, number]> | Record<string, import('./canvas/programPages').PageState>) => invoke<void>("save_layout", { view, positions }),
       saveNotes: (notes: Record<string, string>, stickies: Sticky[]) => invoke<void>("save_notes", { notes, stickies }),
       gitInfo: (ref?: string, author?: string) => invoke<GitInfo>("git_info", { logRef: ref || null, author: author || null }),
       gitChanges: (target: string) => invoke<Changes>("git_changes", { target }),
@@ -469,8 +469,8 @@ export const terminalApi = {
 };
 
 // ---------- v0.2.0 协作循环：双端统一契约 ----------
-export interface Draft { id:string; kind: 'modify'|'add'|'delete'|'move'|'new_fn'|'new_thread'|'new_var'|'del_var'; fnId?:string; stepKey?:string; before?:string; after?:string; index?:number; name?:string; meta?:Record<string,unknown> }
-export interface Need {id:string;kind:Draft['kind'];fnId?:string;stepKey?:string;before?:string;after?:string;text:string}
+export interface Draft { id:string; kind: 'modify'|'add'|'delete'|'move'|'new_fn'|'new_thread'|'new_var'|'del_var'|'add_call'|'free_card'|'free_link'; fnId?:string; stepKey?:string; before?:string; after?:string; index?:number; name?:string; meta?:Record<string,unknown>; text?:string; x?:number; y?:number; w?:number; h?:number; from?:string; to?:string }
+export interface Need {id:string;kind:Draft['kind'];fnId?:string;stepKey?:string;before?:string;after?:string;text:string;canvas?:Draft}
 export interface Reconcile {items:{needId:string;status:'ok'|'claimed_unverified'|'missing'}[];extra:string[]}
 export interface AnnotateTask {fnIds?:string[];allMissing?:boolean;stale?:boolean}
 export interface LoopIssue {

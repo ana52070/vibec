@@ -38,6 +38,8 @@ pub async fn open_settings(app: AppHandle) -> Result<(), String> {
         return window.set_focus().map_err(|e| e.to_string());
     }
     WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("index.html?settings=1".into()))
+        .visible(false)
+        .background_color(window_background(&app))
         .disable_drag_drop_handler()
         .title("设置 - vibec").decorations(false).inner_size(880.0, 620.0)
         .min_inner_size(720.0, 480.0).center().build().map_err(|e| e.to_string())?;
@@ -61,4 +63,12 @@ pub async fn open_settings_directory(app: AppHandle) -> Result<(), String> {
 }
 pub fn show_launcher_on_close(app: &AppHandle) -> bool {
     read(app).ok().and_then(|v| v.get("general.showLauncherOnClose").and_then(Value::as_bool)).unwrap_or(true)
+}
+
+pub fn window_background(app: &AppHandle) -> tauri::window::Color {
+    let theme = read(app).ok().and_then(|v| v.get("appearance.theme").and_then(Value::as_str).map(str::to_owned));
+    let dark = theme.as_deref() == Some("dark") || (theme.as_deref() == Some("system") && app.webview_windows().values().any(|w| w.theme().ok() == Some(tauri::Theme::Dark)));
+    if dark { tauri::window::Color(24,24,27,255) }
+    else if theme.as_deref() == Some("warm") { tauri::window::Color(250,249,245,255) }
+    else { tauri::window::Color(255,255,255,255) }
 }

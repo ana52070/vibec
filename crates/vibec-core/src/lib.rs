@@ -9,6 +9,7 @@ pub mod blocks;
 pub mod ai;
 pub mod checks;
 pub mod cpp;
+pub mod resolve;
 pub mod git;
 pub mod model;
 pub mod flow;

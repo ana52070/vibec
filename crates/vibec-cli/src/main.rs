@@ -79,7 +79,8 @@ enum Cmd {
         #[arg(long)]
         expected_mtime: Option<u64>,
     },
-    /// 列出用户已回答、等待 AI 处理的问题
+    /// 读取历史回答数据（兼容旧工程）
+    #[command(hide = true)]
     Answers {
         #[arg(long)]
         json: bool,

@@ -12,7 +12,7 @@ import { resolveName, type Index } from "./graph";
 import ContextMenu, { type MenuItem, type MenuState } from "./ContextMenu";
 import { newIssue, selectionIssueBody, selectionLineRange } from './issueEntry';
 import { cppExtensions } from "./codeTheme";
-import { answerStatus } from "./answers";
+
 import { useSettings, useResolvedTheme } from './settings';
 
 export interface EditorProps {
@@ -389,8 +389,6 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
             if (f.status === "stale") { const stale = document.createElement("p"); stale.className = "ed-stale"; stale.textContent = "代码已改，说明待更新"; dom.append(stale); }
             const ol = document.createElement("ol"); for (const step of f.annotation!.steps) { const li = document.createElement("li"); li.textContent = step; ol.append(li); } dom.append(ol);
             if (f.annotation!.note) { const note = document.createElement("p"); note.textContent = f.annotation!.note; dom.append(note); }
-            const answer = latest.current.project.layout.answers?.[f.id];
-            if (answer) { const status = document.createElement("p"); status.textContent = `你的回答：${answer.ignored ? "忽略" : answer.choice} · ${answerStatus(f, answer)}`; dom.append(status); }
             return { dom };
           } };
         }),
@@ -457,7 +455,7 @@ const Editor = forwardRef<EditorHandle, EditorProps>(function Editor(props, ref)
     catch (e) { setError(String(e)); }
   };
   return <div className="ed-editor">
-    <div className="ed-toolbar"><span className="ed-path" title={props.rel}>{props.rel}{isDirty && " ●"}</span><button disabled={!cursorFn} onClick={() => cursorFn && props.onLocate(cursorFn)}>在画布上定位</button><button disabled={!cursorFn} onClick={() => cursorFn && props.onOpenFn(cursorFn)}>看逻辑</button><button disabled={!isDirty || large} onClick={() => void save()}>保存</button></div>
+
     {conflict && <div className="ed-conflict">磁盘上的文件被修改了（可能是 AI 改的）<button onClick={() => void useDisk()}>用磁盘版本</button><button onClick={() => void keepMine()}>保留我的修改（下次保存会覆盖）</button></div>}
     {large && <div className="ed-notice">文件超过 2MB，当前以只读方式打开。</div>}
     {error && <div className="ed-error" role="alert" onClick={() => setError("")}>{error}</div>}

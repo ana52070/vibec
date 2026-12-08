@@ -69,6 +69,7 @@ export default function Settings() {
         {card('你的头像','上传 PNG、JPEG 或 WebP，最大 512KB，保存为 128 × 128 像素。',<div className="set-avatar-control"><UserAvatar size={48}/><input className="set-upload" type="file" aria-label="上传头像" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)run(prepareAvatar(file).then(v=>updateSetting('appearance.avatar',v)));}}/><button disabled={!settings['appearance.avatar']} onClick={()=>set('appearance.avatar','')}>恢复默认头像</button></div>,'avatar',Icon.info,settings['appearance.avatar']?'自定义图片':'名字首字')}
       </>}
       {group === 'ai' && <AiSettings />}
+      {group === 'canvas' && card('画布背景色', '设置所有画布的底色，实时生效并同步到其他窗口。', <AccentSetting label="画布背景色" swatches={['#FFFFFF','#F7F7F8','#F5F2EA','#EAF2F8','#18181B']} value={settings['canvas.background']} onChange={v=>set('canvas.background',v)}/>, 'canvas-background', Icon.palette, settings['canvas.background'])}
       {error && <div className="set-error" role="alert">{error}</div>}
       {items.filter(item => item.key.startsWith(group + '.')).map(item => {
         const value = settings[item.key];
@@ -92,9 +93,9 @@ export default function Settings() {
   </div>;
 }
 
-function AccentSetting({value,onChange}:{value:string;onChange:(value:string)=>void}) {
+function AccentSetting({value,onChange,label='强调色',swatches=ACCENT_SWATCHES}:{value:string;onChange:(value:string)=>void;label?:string;swatches?:string[]}) {
   const [draft,setDraft]=useState(value);
   useEffect(()=>setDraft(value),[value]);
   const valid=normalizeAccent(draft);
-  return <div><div className="set-colors">{ACCENT_SWATCHES.map(color=><button key={color} style={{'--swatch':color} as import('react').CSSProperties} aria-label={`强调色 ${color}`} aria-pressed={value===color} onClick={()=>onChange(color)}/>)}</div><div className="set-color-input"><input type="color" aria-label="强调色取色器" value={value} onChange={e=>onChange(e.target.value)}/><input type="text" aria-label="自定义强调色" aria-invalid={!valid} value={draft} placeholder="#4F46E5" onChange={e=>{setDraft(e.target.value);const c=normalizeAccent(e.target.value);if(c && e.target.value.trim().length===7)onChange(c);}} onBlur={()=>{if(valid)onChange(valid);}}/>{!valid&&<small role="status">输入 #RGB 或 #RRGGBB</small>}</div></div>;
+  return <div><div className="set-colors">{swatches.map(color=><button key={color} style={{'--swatch':color} as import('react').CSSProperties} aria-label={`${label} ${color}`} aria-pressed={value===color} onClick={()=>onChange(color)}/>)}</div><div className="set-color-input"><input type="color" aria-label={`${label}取色器`} value={value} onChange={e=>onChange(e.target.value)}/><input type="text" aria-label={`自定义${label}`} aria-invalid={!valid} value={draft} placeholder="#RRGGBB" onChange={e=>{setDraft(e.target.value);const c=normalizeAccent(e.target.value);if(c && e.target.value.trim().length===7)onChange(c);}} onBlur={()=>{if(valid)onChange(valid);}}/>{!valid&&<small role="status">输入 #RGB 或 #RRGGBB</small>}</div></div>;
 }

@@ -21,7 +21,7 @@ export function closeCandidates(s: GroupsState, group: GroupId, id: string, kind
 function reconcile(s: GroupsState): GroupsState {
   const active: GroupsState["active"] = [...s.active];
   for (const g of [0, 1] as const) {
-    if (!(g === 0 && (active[g] === "canvas" || active[g] === "loop")) && !s.tabs.some(t => t.group === g && t.id === active[g])) {
+    if (!(g === 0 && (active[g] === "canvas" || active[g] === "loop" || active[g] === "ai")) && !s.tabs.some(t => t.group === g && t.id === active[g])) {
       if (g === 0) active[0] = s.tabs.filter(t => t.group === 0).at(-1)?.id ?? "loop";
       else active[1] = s.tabs.filter(t => t.group === 1).at(-1)?.id ?? null;
     }

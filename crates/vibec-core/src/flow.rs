@@ -1933,6 +1933,7 @@ pub fn render_prompt(
     out.push_str("所有 AI 提交必须填写 agent 为 harness 自己的小写短名：claude-code、codex、gemini-cli、opencode、cline、openclaw、qwen-code、cursor、antigravity（未知短名原样保留）。desc.json 顶层 agent 覆盖 PR、教程和汇总；replies 与 tutorial 条目可分别填写 agent。单独写教程与汇总也填写 agent；annotate 顶层或每个 functions 条目填写 agent。不要冒用其他代理。\n");
     for i in st.issues.iter().filter(|i| issues.contains(&i.id)) {
         if !i.needs.is_empty() {
+            out.push_str(&canvas::free_cards_prompt(&i.needs));
             out.push_str("\n### 本 issue 的需求清单（来自用户画布）\n");
             for n in &i.needs { out.push_str(&format!("- [{}] {}（函数 {}；步骤 {}；原文 {:?} → 新文 {:?}）\n", n.id, n.text, n.fn_id.as_deref().unwrap_or("新建"), n.step_key.as_deref().unwrap_or("无"), n.before, n.after)); }
             out.push_str("在 pr submit 的 desc.json 中声明 fulfills: [\"needId\", ...]，只列本 PR 已实现的需求 ID；vibec 将核实函数 diff。\n");

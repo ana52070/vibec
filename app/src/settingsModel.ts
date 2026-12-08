@@ -11,6 +11,7 @@ export const DEFAULTS = {
   'editor.highlightActiveLine': true,
   'editor.autoSave': 'off' as 'off' | 'blur' | 'afterDelay',
   'files.encoding': 'auto' as 'auto' | 'utf8' | 'gbk', 'files.exclude': '',
+  'canvas.background': '#FFFFFF',
   'canvas.cardsPerLane': 4, 'canvas.lanesPerRow': 5, 'canvas.detail': false,
   'terminal.shell': '',
   'prompt.extra': '', 'prompt.includeSkillPath': true,
@@ -36,6 +37,7 @@ export function mergeSettings(value: unknown): Settings {
     Object.assign(result, { [key]: v });
   }
   result['appearance.accent'] = normalizeAccent(result['appearance.accent']) ?? ACCENT_DEFAULT;
+  result['canvas.background'] = normalizeAccent(result['canvas.background']) ?? '#FFFFFF';
   if (!validAvatar(result['appearance.avatar'])) result['appearance.avatar'] = '';
   return result;
 }

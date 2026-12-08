@@ -60,10 +60,10 @@ pub struct Annotation {
     /// 需要注意的地方（坑、风险、物理单位）
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
-    /// 需要用户确认时提供的选项
+    /// 历史问答选项，仅兼容读取；界面不再展示，也不要求生成
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
-    /// 本轮改动意图、人工确认点和验证方法
+    /// 历史审阅说明，兼容既有数据；不再要求生成问答
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub review: Vec<String>,
     /// unix 秒
@@ -105,7 +105,7 @@ fn one() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Layout {
     #[serde(default)]
-    pub views: BTreeMap<String, BTreeMap<String, [f64; 2]>>,
+    pub views: BTreeMap<String, serde_json::Value>,
     /// 函数 ID → 用户备注
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub notes: BTreeMap<String, String>,
@@ -223,4 +223,59 @@ pub fn ensure_skill(root: &Path) -> Result<&'static str> {
 
 pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn store_layout_round_trips_nested_pages_alongside_legacy_views() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "vibec-store-layout-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()
+        ));
+        let fixture = json!({
+            "views": {
+                "legacy": { "function-a": [12.5, -8.0] },
+                "framework.v3": {
+                    "project": {
+                        "positions": { "module-a": [100.0, 200.5] },
+                        "expanded": ["module-a"],
+                        "expandedTools": ["tool-a"],
+                        "viewport": { "x": -30.5, "y": 40.0, "zoom": 0.75 }
+                    },
+                    "module:src/main.rs": {
+                        "positions": {}, "expanded": [], "expandedTools": []
+                    }
+                }
+            },
+            "notes": { "function-a": "保留备注" }
+        });
+        std::fs::create_dir_all(dir(&root))?;
+        std::fs::write(dir(&root).join("layout.json"), serde_json::to_string(&fixture)?)?;
+        let result = (|| -> Result<()> {
+            let mut layout = load_layout(&root)?;
+            layout.notes.insert("function-b".into(), "新增备注".into());
+            save_layout(&root, &layout)?;
+            let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir(&root).join("layout.json"))?)?;
+            assert_eq!(saved["views"], fixture["views"]);
+            assert_eq!(saved["notes"]["function-a"], "保留备注");
+            assert_eq!(saved["notes"]["function-b"], "新增备注");
+            assert_eq!(serde_json::to_value(load_layout(&root)?)?["views"], fixture["views"]);
+            Ok(())
+        })();
+        std::fs::remove_dir_all(&root)?;
+        result
+    }
+
+    #[test]
+    fn store_layout_preserves_legacy_flat_positions() -> Result<()> {
+        let fixture = json!({ "views": { "framework": { "function-a": [12.5, -8.0] }, "empty": {} } });
+        let layout: Layout = serde_json::from_value(fixture.clone())?;
+        assert_eq!(serde_json::to_value(layout)?["views"], fixture["views"]);
+        Ok(())
+    }
 }

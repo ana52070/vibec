@@ -13,8 +13,8 @@ export function layoutNear(nodes:NearCard[],calls:NearCall[],roots:string[],save
  const collision=(r:Rect)=>keys(r).some(k=>(buckets.get(k)??[]).some(b=>r.x<b.x+WIDTH+GAP&&r.x+WIDTH+GAP>b.x&&r.y<b.y+b.height+GAP&&r.y+r.height+GAP>b.y));
  const put=(id:string,x:number,y:number)=>{const r={x,y,height:byId.get(id)!.height};positions[id]=[x,y];placed.push(r);for(let col=0;col<columns;col++){const cx=PAD+col*DX;if(cx<x+WIDTH+GAP&&cx+WIDTH+GAP>x){const lane=lanes[col];const at=lane.findIndex(b=>b.y>y);if(at<0)lane.push(r);else lane.splice(at,0,r);}}for(const k of keys(r)){const list=buckets.get(k)??[];list.push(r);buckets.set(k,list);}};
  const nextSlot=(height:number):[number,number]=>{let best:[number,number]=[PAD,Infinity];for(let col=0;col<columns;col++){let y=PAD;for(const r of lanes[col]){if(y+height+GAP<=r.y)break;y=Math.max(y,r.y+r.height+GAP);}if(y<best[1])best=[PAD+col*DX,y];}return best;};
- // 手动锚点先占位，展开造成的锚点冲突只向下避让，不回写用户输入。
- for(const n of nodes){const anchor=saved[n.id];if(!anchor||!anchor.every(Number.isFinite))continue;let [x,y]=anchor;while(collision({x,y,height:n.height}))y=Math.min(...placed.filter(b=>x<b.x+WIDTH+GAP&&x+WIDTH+GAP>b.x&&y<b.y+b.height+GAP&&y+n.height+GAP>b.y).map(b=>b.y+b.height+GAP));put(n.id,x,y);}
+ // 用户锚点精确保留；新增卡片在其余空间中自动避让。
+ for(const n of nodes){const anchor=saved[n.id];if(anchor?.every(Number.isFinite))put(n.id,...anchor);}
  const outgoing=new Map<string,NearCall[]>();for(const c of calls)if(byId.has(c.from)&&byId.has(c.to)){const xs=outgoing.get(c.from)??[];if(!xs.some(x=>x.to===c.to))xs.push(c);outgoing.set(c.from,xs);}
  const visited=new Set<string>(),entries=new Set(roots);
  const visit=(id:string)=>{if(visited.has(id)||!byId.has(id))return;visited.add(id);if(!positions[id])put(id,...nextSlot(byId.get(id)!.height));

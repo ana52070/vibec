@@ -17,10 +17,11 @@ export function roundedPath(points: Point[], radius = 10): string {
 }
 
 /** 优先使用列间通道；被卡片阻挡时在卡片外沿的可见网格上寻找最短正交路径。 */
-export function routeFlow(start: Point, end: Point, boxes: RouteBox[], channel: number, sourceSide: number, targetSide: number, offset = 0): Point[] {
+export function routeFlow(start: Point, end: Point, boxes: RouteBox[], channel: number, sourceSide: number|Point, targetSide: number|Point, offset = 0): Point[] {
   const gap = 18 + offset;
-  const a = { x: start.x + sourceSide * gap, y: start.y };
-  const b = { x: end.x + targetSide * gap, y: end.y };
+  const sv=typeof sourceSide==='number'?{x:sourceSide,y:0}:sourceSide,tv=typeof targetSide==='number'?{x:targetSide,y:0}:targetSide;
+  const a = { x: start.x + sv.x * gap, y: start.y + sv.y * gap };
+  const b = { x: end.x + tv.x * gap, y: end.y + tv.y * gap };
   const clear = (p: Point, q: Point) => !boxes.some(r => p.x === q.x
     ? p.x > r.x - 8 && p.x < r.x + r.width + 8 && Math.max(p.y, q.y) > r.y - 8 && Math.min(p.y, q.y) < r.y + r.height + 8
     : p.y > r.y - 8 && p.y < r.y + r.height + 8 && Math.max(p.x, q.x) > r.x - 8 && Math.min(p.x, q.x) < r.x + r.width + 8);

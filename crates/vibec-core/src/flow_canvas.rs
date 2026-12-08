@@ -19,6 +19,20 @@ pub struct Draft {
     pub name: Option<String>,
     #[serde(default)]
     pub meta: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +48,8 @@ pub struct Need {
     #[serde(default)]
     pub after: Option<String>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<Draft>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,11 +141,15 @@ pub(super) fn write_drafts(root: &Path, drafts: &[Draft]) -> Result<()> {
                 "new_thread",
                 "new_var",
                 "del_var",
+                "add_call",
+                "free_card",
+                "free_link",
             ]
             .contains(&d.kind.as_str())
         {
             bail!("草稿 ID 重复、为空或类型无效");
         }
+        validate_free_draft(d)?;
     }
     write_json(&data_dir(root)?.join("drafts.json"), &drafts)
 }
@@ -162,10 +182,18 @@ pub(super) fn parse_needs(action: &Value) -> Result<Vec<Need>> {
                 "new_thread",
                 "new_var",
                 "del_var",
+                "add_call",
+                "free_card",
+                "free_link",
             ]
             .contains(&n.kind.as_str())
         {
             bail!("需求 ID/文本不能为空且 ID 不可重复");
+        }
+        if n.kind == "free_card" || n.kind == "free_link" {
+            let d = n.canvas.as_ref().context("自由卡片需求缺少画布数据")?;
+            if d.id != n.id || d.kind != n.kind { bail!("画布数据与需求标识不一致"); }
+            validate_free_draft(d)?;
         }
     }
     Ok(needs)
@@ -176,6 +204,29 @@ pub(super) fn clear_submitted(root: &Path, needs: &[Need]) -> Result<()> {
         .filter(|d| !needs.iter().any(|n| n.id == d.id))
         .collect::<Vec<_>>();
     write_drafts(root, &drafts)
+}
+
+fn validate_free_draft(d: &Draft) -> Result<()> {
+    if d.kind == "free_card" {
+        if d.text.is_none() || ![d.x, d.y, d.w, d.h].iter().all(|v| v.is_some_and(f64::is_finite))
+            || d.w.unwrap_or(0.0) < 120.0 || d.h.unwrap_or(0.0) < 80.0 {
+            bail!("自由卡片需要文字、有限坐标和有效尺寸（至少 120×80）");
+        }
+    } else if d.kind == "free_link" {
+        if d.from.as_ref().is_none_or(|s| s.trim().is_empty())
+            || d.to.as_ref().is_none_or(|s| s.trim().is_empty()) || d.from == d.to {
+            bail!("自由连线需要两个不同的有效端点");
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn free_cards_prompt(needs: &[Need]) -> String {
+    let cards: Vec<_> = needs.iter().filter(|n| n.kind == "free_card").collect();
+    if cards.is_empty() { return String::new(); }
+    let mut out = String::from("\n### 用户在画布上的自由卡片\n以下是用户的语义需求。结合卡片文字、连接的函数/步骤（文件:行）与附近函数理解意图，再修改真实代码；不要把卡片坐标当成代码执行顺序。\n");
+    for n in cards { out.push_str(&format!("- [{}] {}\n", n.id, n.text)); }
+    out
 }
 pub(super) fn append_needs(root: &Path, action: &Value) -> Result<()> {
     let id = req_u32(action, "issueId")?;

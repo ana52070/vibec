@@ -13,6 +13,8 @@
     "windows": [
       {
         "label": "launcher",
+        "visible": false,
+        "backgroundColor": "#FFFFFF",
         "title": "vibec",
         "url": "index.html?launcher=1",
         "width": 860,

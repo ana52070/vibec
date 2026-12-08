@@ -141,7 +141,7 @@ export function QuickOpen({ open, onClose, files, project, loopState, onOpenFile
   }, [open,parsed.query,parsed.functionsOnly,project.root,options]);
   const items = useMemo(() => {
     const commands = [
-      ['交给 AI',()=>composer.setExpanded(true)],['新建 issue',()=>window.dispatchEvent(new CustomEvent('vibec:new-issue',{detail:{}}))],['任务 · 工作区改动',()=>{setPendingRoute({page:'home',tab:'worktree'});window.dispatchEvent(new Event('vibec:open-loop'));}],['设置',()=>void api.openSettings()],['终端',()=>window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,code:'Backquote'}))],
+      ['AI 任务草稿',()=>composer.setExpanded(true)],['新建 issue',()=>window.dispatchEvent(new CustomEvent('vibec:new-issue',{detail:{}}))],['任务 · 工作区改动',()=>{setPendingRoute({page:'home',tab:'worktree'});window.dispatchEvent(new Event('vibec:open-loop'));}],['设置',()=>void api.openSettings()],['终端',()=>window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,code:'Backquote'}))],
     ] as const;
     const commandItems:QuickItem[] = commands.filter(([label])=>fuzzyMatch(label,query.replace(/^>\s*/,''))).map(([label,run])=>({kind:'command',key:label,rel:'',label,detail:'命令',summary:'',indices:[],score:0,run}));
     if(query.startsWith('>')) return commandItems;

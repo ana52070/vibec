@@ -1,152 +1,558 @@
-import { memo, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Background, BaseEdge, Controls, ControlButton, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, useUpdateNodeInternals, useNodesState, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Background, BaseEdge, ConnectionMode, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useNodesState, type Connection, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
 import { api, type Block, type Draft, type Fn, type LoopState, type ProjectView } from '../api';
 import PrBadges from './PrBadges';
 import { functionProgress, type FunctionPr } from './progress';
-import { blockSteps, BOX_WIDTH, flattenSteps, frameworkModel, functionSummary, hoverHighlights, placeFramework, routeCall, callOwners, FRAMEWORK_VIEW, entryLabel, variableAccess, type FrameworkFilter, type Step } from './frameworkModel';
+import { roundedPath } from './routing';
+import { finishPositions, snapAlignment, type AlignmentGuide, type Positions } from './interaction';
+import { blockSteps, BOX_WIDTH, frameworkModel, functionSummary, orderedCallIds, routeCall, FRAMEWORK_VIEW, entryLabel, variableAccess, variableAccessSteps, type FrameworkFilter, type Step } from './frameworkModel';
 import { createBlockLoader } from './blockLoader';
 import type { RouteBox } from './routing';
 import './framework.css';
-import { applyStepDrafts, draftLabels, type DraftStep, type ReconcileColor } from './draftModel';
+import FlowContents from './FlowContents';
+import FreeCard, {type FreeCardNode} from './FreeCard';
+import {layoutFlow, visibleFlowStep, type FlowLayout} from './flowLayout';
+import {createCanvasHistory, type CanvasHistory} from './canvasHistory';
+import {updateSetting, useSettings} from '../settings';
+import { buildCallForest, DEFAULT_CARD_HEIGHT, protectedFunctionIds, instanceCallEdge, type ForestLayout } from './callTree';
+import { createElkLayout } from './elkLayout';
+import { createLayoutGate } from './layoutGate';
+import { applyStepDrafts, callDraft, draftLabels, type ReconcileColor } from './draftModel';
+import { autoSides, edgeDash, EDGE_SIDES_VIEW, handleSide, readSides, reconnectedSides, SIDES, vectors, writeSides } from './edgeSides';
+import { pageForFunction, pageProject, programPages, readPageState, type PageState } from './programPages';
 
-const blockKey=(fn:Fn)=>`${fn.id}:${fn.hash}`;
-const loadBlocks=createBlockLoader(id=>api.blocks(id));
-export const loadFunctionBlocks=(root:string,fn:Fn)=>loadBlocks(`${root}:${fn.id}:${fn.hash}`,fn.id);
-export type FrameworkSelection = {kind:'function';fnId:string} | {kind:'step';fnId:string;step:Step} | {kind:'variable';name:string};
+const blockKey = (fn: Fn) => `${fn.id}:${fn.hash}`;
+const loadBlocks = createBlockLoader(id => api.blocks(id));
+export const loadFunctionBlocks = (root: string, fn: Fn) => loadBlocks(`${root}:${fn.id}:${fn.hash}`, fn.id);
+export type FrameworkSelection = { kind: 'function'; fnId: string } | { kind: 'step'; fnId: string; step: Step } | { kind: 'variable'; name: string };
 export interface FrameworkProps {
-  drafts?:Draft[]; editing?:boolean; colors?:Record<string,ReconcileColor>; intents?:Record<string,string>; onDraft?:(d:Draft)=>void; onNewFunction?:(fn:Fn,step:Step)=>void; onAnnotate?:(id:string)=>void;
-  project:ProjectView; focusIds?:string[]; readOnly?:boolean; thumbnail?:boolean; height?:number|string;
-  filter?:FrameworkFilter; loopState?:LoopState|null; selected?:string|null; selection?:FrameworkSelection|null;
-  onCreate?:(kind:'new_thread'|'new_var')=>void;
-  onSelect?:(selection:FrameworkSelection|null)=>void; onOpenFull?:(id:string)=>void;
+  onPositionsChange?: (positions: Positions) => void; editableDraftIds?: string[];
+  history?: CanvasHistory; onRemoveDrafts?: (ids: string[]) => void; archivedDrafts?: Draft[];
+  drafts?: Draft[]; editing?: boolean; colors?: Record<string, ReconcileColor>; intents?: Record<string, string>; onDraft?: (d: Draft) => void; onNewFunction?: (fn: Fn, step: Step) => void; onAnnotate?: (id: string) => void;
+  project: ProjectView; focusIds?: string[]; readOnly?: boolean; thumbnail?: boolean; height?: number | string;
+  pageKey?: string | null; onPageChange?: (key: string) => void;
+  filter?: FrameworkFilter; loopState?: LoopState | null; selected?: string | null; selection?: FrameworkSelection | null;
+  onCreate?: (kind: 'new_thread' | 'new_var') => void;
+  onSelect?: (selection: FrameworkSelection | null) => void; onOpenFull?: (id: string) => void;
+  onExpandedToolsChange?: (ids: string[]) => void;
+  toggleToolRef?: { current: ((id: string) => void) | null };
 }
-type FunctionData={editing?:boolean;colorState?:ReconcileColor;intent?:string;onDraft?:(d:Draft)=>void;onNewFunction?:(fn:Fn,step:Step)=>void;onAnnotate?:(id:string)=>void;fn:Fn;root:string;storageScope:string;color:string[];creator?:string;previewScale:number;previewFlip:boolean;previewOffset:number;hovered:boolean;expanded:boolean;steps?:Step[];error?:string;prs?:FunctionPr[];focus:boolean;thumbnail:boolean;active:string|null;
-  load:()=>void;toggle:()=>void;pick:(step?:Step)=>void;hover:(step?:Step|null)=>void;onRows:(ids:string[],offsets:Record<string,number>)=>void};
-type FunctionNode=Node<FunctionData,'function'>;
-type VariableData={draftKind?:Draft['kind'];name:string;users:string;pick:()=>void;hover:(on:boolean)=>void;active:boolean};
-type AnyNode=FunctionNode|Node<VariableData,'variable'>;
-const FunctionBox=memo(({id,data:d,selected}:NodeProps<FunctionNode>)=>{
-  const [editor,setEditor]=useState<{step?:Step;add:boolean;text:string}|null>(null);
-  const emit=(kind:Draft['kind'],step?:Step,after?:string,index?:number)=>d.onDraft?.({id:crypto.randomUUID(),kind,fnId:id,stepKey:step?.id,before:step?.text,after,index});
-  const save=()=>{if(!editor)return;const t=editor.text.trim();if(t&&(editor.add||t!==editor.step?.text))emit(editor.add?'add':'modify',editor.step,t,editor.step?Math.max(0,flattenSteps(d.steps??[]).findIndex(s=>s.id===editor.step!.id)):undefined);setEditor(null);};
-  const input=()=><input autoFocus className="fw-inline nodrag nopan" aria-label={editor?.add?'新增步骤白话':'改写步骤白话'} placeholder="随便写一句：这一步要做什么" value={editor?.text??''} onChange={e=>setEditor(v=>v?{...v,text:e.target.value}:v)} onClick={e=>e.stopPropagation()} onBlur={save} onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter')save();if(e.key==='Escape')setEditor(null);}}/>;
-  useEffect(()=>{if((d.expanded||d.hovered)&&!d.steps&&!d.error)d.load();},[d.expanded,d.hovered,d.steps,d.error]);
-  const visible=useMemo(()=>flattenSteps(d.steps??[]),[d.steps]);
-  const boxRef=useRef<HTMLDivElement>(null);
-  const rowIds=visible.map(s=>s.id).join('|');
-  useLayoutEffect(()=>{const box=boxRef.current;if(!box)return;const report=()=>{const rect=box.getBoundingClientRect(),scale=rect.height/box.offsetHeight||1;const offsets=Object.fromEntries([...box.querySelectorAll<HTMLElement>('[data-step-id]')].map(row=>[row.dataset.stepId!,Math.round((row.getBoundingClientRect().top-rect.top+row.getBoundingClientRect().height/2)/scale-20)]));d.onRows(d.expanded?visible.map(s=>s.id):[],offsets);};report();const observer=new ResizeObserver(report);observer.observe(box);return()=>observer.disconnect();},[id,rowIds,d.expanded]);
-  const rows=(steps:Step[],depth=0)=>steps.map((raw,index)=>{const s=raw as DraftStep;return <div key={s.id}>
-    <div data-step-id={s.id} className={`fw-step nodrag nopan ${s.block.kind==='if'||s.block.kind==='switch'?'decision':''} ${s.missing?'missing':''} ${d.active===s.id?'selected':''} ${s.draftKind?'draft-'+s.draftKind:''} ${d.colorState?'reconcile-'+d.colorState:''}`} style={{marginLeft:depth*10}} role="button" tabIndex={0} aria-label={`${s.text} · 第 ${s.block.line} 行`} onKeyDown={e=>{if(e.key==='Enter')d.pick(s);}} onClick={e=>{e.stopPropagation();d.pick(s);}} onMouseEnter={()=>d.hover(s)} onMouseLeave={()=>d.hover()}>
-      <Handle id={`step:${s.id}`} type="source" position={Position.Right}/>
-      {s.draftKind&&<small className="fw-draft-label">{draftLabels[s.draftKind]}</small>}{s.before&&s.before!==s.text&&<del className="fw-before">{s.before}</del>}{editor?.step?.id===s.id&&!editor.add?input():<span className="fw-step-text">{s.block.kind==='loop'&&<span className="fw-loop">↻ </span>}{s.branch&&<small>{s.branch} → </small>}{s.text}</span>}
-      {s.missing&&<button className="fw-missing" title="交给 AI 补写" onClick={e=>{e.stopPropagation();d.onAnnotate?.(id);}}>缺说明 · 补写</button>}
-      {!!s.calls.length&&<small className="fw-call" title={s.calls.join('、')}>↗ {s.calls.join(' · ')}</small>}
-      {d.editing&&<div className="fw-edit-tools" onClick={e=>e.stopPropagation()}>{([['✎','改写这一步'],['↑','上移'],['↓','下移'],['＋','在下面加一步'],['↗','从这一步调用新函数'],['✕','删掉这一步']] as const).map(([symbol,label],i)=><button key={label} title={label} aria-label={label} onClick={()=>{if(i===0)setEditor({step:s,add:false,text:s.text});else if(i===3)setEditor({step:s,add:true,text:''});else if(i===4)d.onNewFunction?.(d.fn,s);else emit(i===5?'delete':'move',s,undefined,Math.max(0,Math.min(steps.length-1,index+(i===1?-1:1))));}}>{symbol}</button>)}</div>}
-    </div>{editor?.step?.id===s.id&&editor.add&&<div className="fw-step draft-add">{input()}</div>}{rows(s.children,depth+1)}
-  </div>;});
-  const toggle=()=>{d.toggle();d.pick();};
-  const summary=d.fn.annotation?.summary;
-  return <div ref={boxRef} className={`fw-box ${d.expanded?'is-expanded':''} ${selected?'selected':''} ${d.focus?'focus':''} ${d.fn.hash==='draft'?'draft-new':''} ${d.colorState?'reconcile-'+d.colorState:''}`} style={{'--thread-bg':d.color[0],'--thread-border':d.color[1]} as CSSProperties} onClick={e=>{e.stopPropagation();if(!d.expanded)toggle();}} onMouseEnter={()=>d.hover()} onMouseLeave={()=>d.hover(null)}>
-    <Handle id="head" type="target" position={Position.Left} style={{top:20}}/><Handle id="access" type="source" position={Position.Right} style={{top:20}}/>
-    <div className="fw-header" role="button" tabIndex={0} aria-expanded={d.expanded} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}}} onClick={e=>{e.stopPropagation();toggle();}}><strong title={d.fn.name}>{d.fn.name}{!d.fn.name.endsWith(')')&&'()'}</strong><small className="fw-entry" title={d.root}>{d.root}</small><div className="fw-badges nodrag nopan" onClick={e=>e.stopPropagation()}><PrBadges prs={d.prs}/>{d.fn.status!=='fresh'&&<i className={`fw-dot ${d.fn.status}`} title={d.fn.status==='stale'?'说明过期':'缺说明'}/>}</div></div>
-    <p className={`fw-summary ${summary?.trim()?'':'missing'}`} title={summary||'缺说明'}>{functionSummary(summary)}</p>
-    {d.expanded&&<><div className="fw-steps">{d.steps ? d.steps.length?rows(d.steps):<p className="fw-status">没有可展示的逻辑块</p> : d.error?<button className="nodrag" onClick={d.load}>加载失败 · 重试</button>:<p className="fw-status">正在读取逻辑块…</p>}</div>
-    {d.editing&&<div className="nodrag nopan">{editor?.add&&!editor.step?input():<button className="fw-add-step" onClick={()=>setEditor({add:true,text:''})}>＋ 加一步</button>}</div>}</>}
-    {d.hovered&&!d.expanded&&!d.thumbnail&&<div className={`fw-preview-wrap nodrag nopan nowheel ${d.previewFlip?'flip':''}`} style={{transform:`scale(${d.previewScale})`,top:d.previewOffset}} onClick={e=>e.stopPropagation()}><div className="fw-preview" role="dialog" aria-label={`${d.fn.name} 白话步骤`}><strong>{d.fn.name} · 白话步骤</strong><div className="fw-preview-list">{d.steps?visible.length?visible.map(step=><button key={step.id} className="fw-preview-step" onClick={()=>{d.toggle();d.pick(step);}}><span>{step.block.kind==='if'||step.block.kind==='switch'?'◇':step.block.kind==='loop'?'↻':step.calls.length?'↗':'·'}</span><span>{step.branch&&`${step.branch} → `}{step.text}</span></button>):<p>没有可展示的逻辑块</p>:d.error?<button onClick={d.load}>加载失败 · 重试</button>:<p>正在读取逻辑块…</p>}</div></div></div>}
-  </div>;
-});
-const VariableBox=memo(({data:d}:NodeProps<Node<VariableData,'variable'>>)=><div className={`fw-variable ${d.active?'selected':''} ${d.draftKind?'draft-'+d.draftKind:''}`} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')d.pick();}} onClick={d.pick} onMouseEnter={()=>d.hover(true)} onMouseLeave={()=>d.hover(false)}><Handle type="target" position={Position.Left}/>{d.draftKind&&<span className="fw-draft-label">{draftLabels[d.draftKind]}</span>}<strong>{d.name}</strong><small>{d.users}</small></div>);
-type RouteData={boxes:RouteBox[];mode?:'read'|'write';offset:number;highlight?:boolean;dim?:boolean;shared?:boolean};
-function CallEdge(p:EdgeProps<Edge<RouteData>>) {
-  const d=p.data!;
-  const local=d.boxes;
-  const points=useMemo(()=>routeCall({x:p.sourceX,y:p.sourceY},{x:p.targetX,y:p.targetY},local,(p.sourceX+p.targetX)/2,1,-1,d.offset),[p.sourceX,p.sourceY,p.targetX,p.targetY,local,d.offset]);
-  return <BaseEdge id={p.id} path={points.map((a,i)=>`${i?'L':'M'}${a.x},${a.y}`).join(' ')} markerEnd={p.markerEnd} style={{stroke:d.mode==='write'?'#4b739d':d.mode==='read'?'#87709e':d.highlight?'#526b86':'#8291a3',opacity:d.mode?.8:d.highlight?.95:d.dim?.08:d.shared?.10:.28,strokeWidth:d.mode?1.5:d.highlight?2:1,strokeDasharray:d.mode==='read'?'3 5':d.mode==='write'?'8 4':undefined}}/>;
+type FunctionData = {
+  expanded: boolean; toggle: () => void; graph?: FlowLayout; toggleDeep: (id: string) => void;
+  reference: boolean; jump: () => void; editing?: boolean; colorState?: ReconcileColor; intent?: string;
+  fn: Fn; root: string; storageScope: string; color: string[]; creator?: string;
+  hovered: boolean;
+  steps?: Step[]; error?: string; prs?: FunctionPr[]; focus: boolean; thumbnail: boolean;
+  load: () => void; pick: (step?: Step) => void; hover: (step?: Step | null) => void;
+};
+type FunctionNode = Node<FunctionData, 'function'>;
+type VariableData = { draftKind?: Draft['kind']; name: string; users: string; pick: () => void; hover: (on: boolean) => void; active: boolean };
+type AnyNode = FreeCardNode | FunctionNode | Node<VariableData, 'variable'>;
+
+const FunctionBox = memo(({ data: d, selected }: NodeProps<FunctionNode>) => (
+ <div className={`fw-box ${d.expanded ? 'is-expanded' : ''} ${selected ? 'selected' : ''} ${d.focus ? 'focus' : ''} ${d.colorState ? 'reconcile-'+d.colorState : ''}`}
+  style={{'--thread-bg':d.color[0],'--thread-border':d.color[1],width:d.graph?d.graph.width+32:BOX_WIDTH} as CSSProperties}
+  onClick={e=>{e.stopPropagation();d.pick();}} onDoubleClick={e=>{e.stopPropagation();d.toggle();}}>
+  <Handle id="head" type="target" position={Position.Left} style={{top:20}} isConnectable={false}/>
+  <Handle id="access" type="source" position={Position.Right} style={{top:20}} isConnectable={false}/>
+  {SIDES.flatMap(side=>(['source','target'] as const).map(type=><Handle key={`${type}:${side}`} id={`${type}:${side}`} type={type} position={side as Position} className={`fw-port fw-port-${type}`} isConnectable={d.editing}/>))}
+  <div className="fw-header"><strong title={d.fn.name}>{d.fn.name}{!d.fn.name.endsWith(')')&&'()'}</strong><div className="fw-badges nodrag nopan"><PrBadges prs={d.prs}/></div>
+   {!d.thumbnail&&<button className="fw-expand nodrag nopan" aria-label={`${d.expanded?'收起':'展开'} ${d.fn.name}`} aria-expanded={d.expanded} onClick={e=>{e.stopPropagation();d.toggle();}}>{d.expanded?'−':'＋'}</button>}
+  </div>
+  <p className="fw-summary" title={d.fn.annotation?.summary}>{functionSummary(d.fn.annotation?.summary)}</p>
+  {d.expanded&&(d.graph?<FlowContents graph={d.graph} pick={s=>d.pick(s)} toggle={d.toggleDeep} editing={d.editing} marker={'flow-'+encodeURIComponent(d.fn.id).replaceAll('%','_')}/>:<button className="nodrag nopan" onClick={e=>{e.stopPropagation();d.load();}}>{d.error?'加载失败，重试':'正在读取步骤…'}</button>)}
+ </div>
+));
+
+const VariableBox = memo(({ data: d }: NodeProps<Node<VariableData, 'variable'>>) => (
+  <div className={`fw-variable ${d.active ? 'selected' : ''} ${d.draftKind ? 'draft-' + d.draftKind : ''}`} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') d.pick(); }} onClick={d.pick} onMouseEnter={() => d.hover(true)} onMouseLeave={() => d.hover(false)}>
+    <Handle type="target" position={Position.Left} />
+    {d.draftKind && <span className="fw-draft-label">{draftLabels[d.draftKind]}</span>}
+    <strong>{d.name}</strong>
+    <small>{d.users}</small>
+  </div>
+));
+
+type RouteData = { kind?: 'call' | 'then'; straight?: boolean; points?: { x: number; y: number }[]; boxes: RouteBox[]; mode?: 'read' | 'write'; offset: number; highlight?: boolean; dim?: boolean; shared?: boolean; draft?: boolean };
+function CallEdge(p: EdgeProps<Edge<RouteData>>) {
+  const d = p.data!;
+  const local = d.boxes;
+  const points = useMemo(
+    () => d.straight
+      ? [{ x: p.sourceX, y: p.sourceY }, { x: p.targetX, y: p.targetY }]
+      : d.points ?? routeCall({ x: p.sourceX, y: p.sourceY }, { x: p.targetX, y: p.targetY }, local, (p.sourceX + p.targetX) / 2, vectors[p.sourcePosition], vectors[p.targetPosition], d.offset),
+    [d.straight, p.sourceX, p.sourceY, p.targetX, p.targetY, p.sourcePosition, p.targetPosition, local, d.offset, d.points],
+  );
+  const isThen = d.kind === 'then';
+  const stroke = d.draft ? '#477dc0' : d.mode === 'write' ? '#4b739d' : d.mode === 'read' ? '#87709e' : isThen ? (d.highlight || p.selected ? '#647990' : '#9aa8b8') : (d.highlight || p.selected ? '#526b86' : '#8291a3');
+  const opacity = d.draft ? .95 : d.mode ? .8 : d.highlight || p.selected ? .95 : d.dim ? .25 : d.shared ? .10 : isThen ? .52 : .58;
+  const strokeWidth = d.draft ? 1.8 : d.mode ? 1.5 : d.highlight || p.selected ? (isThen ? 1.4 : 1.8) : (isThen ? 1.05 : 1.3);
+  const strokeDasharray = d.mode === 'read' ? '3 5' : d.mode === 'write' ? '8 4' : edgeDash(d.kind);
+  return <BaseEdge id={p.id} path={roundedPath(points, 6)} markerEnd={p.markerEnd} style={{ stroke, opacity, strokeWidth, strokeDasharray }} />;
 }
-const nodeTypes={function:FunctionBox,variable:VariableBox},edgeTypes={call:CallEdge};
-function Inner(p:FrameworkProps){
-  const {project,readOnly=false}=p,thumbnail=p.thumbnail??(readOnly&&!!p.focusIds),rf=useReactFlow<AnyNode>();
-  const [context,setContext]=useState<{x:number;y:number}|null>(null);
-  const frameRef=useRef<HTMLDivElement>(null);
-  const progress=useMemo(()=>functionProgress(p.loopState??null),[p.loopState]);
-  const model=useMemo(()=>frameworkModel(project,{...p.filter,focusIds:p.focusIds,touched:new Set(progress.keys())}),[project,p.filter,p.focusIds,progress]);
-  const [expanded,setExpanded]=useState<Map<string,boolean>>(new Map()),[blocks,setBlocks]=useState<Record<string,Block[]>>({}),[errors,setErrors]=useState<Record<string,string>>({});
-  const steps=useMemo(()=>Object.fromEntries(project.functions.filter(f=>blocks[blockKey(f)]||f.hash==='draft').map(f=>{
-    const drafts=(p.drafts??[]).filter(d=>d.fnId===f.id);
-    const link=(ss:Step[]):Step[]=>ss.map(s=>({...s,children:link(s.children),calls:[...s.calls,...drafts.filter(d=>d.kind==='new_fn'&&d.stepKey===s.id).map(d=>String(d.meta?.targetId))]}));
-    return [f.id,link(applyStepDrafts(blockSteps(f,blocks[blockKey(f)]??[]),drafts))];
-  })),[project,blocks,p.drafts]);
-  const [rowOffsets,setRowOffsets]=useState<Record<string,Record<string,number>>>({});
-  const [rows,setRows]=useState<Record<string,string[]>>({}),[hover,setHover]=useState<FrameworkSelection|null>(null),[pin,setPin]=useState<FrameworkSelection|null>(null);
-  const updateInternals=useUpdateNodeInternals(),pendingRows=useRef<Record<string,string[]>>({}),rowFrame=useRef(0);
-  const reportRows=(id:string,ids:string[],offsets:Record<string,number>)=>{setRowOffsets(old=>JSON.stringify(old[id]??{})===JSON.stringify(offsets)?old:{...old,[id]:offsets});pendingRows.current[id]=ids;if(!rowFrame.current)rowFrame.current=requestAnimationFrame(()=>{rowFrame.current=0;const batch=pendingRows.current;pendingRows.current={};setRows(old=>{const changed=Object.entries(batch).filter(([id,ids])=>(old[id]??[]).join('|')!==ids.join('|'));return changed.length?{...old,...Object.fromEntries(changed)}:old;});updateInternals(Object.keys(batch));});};
-  useEffect(()=>()=>cancelAnimationFrame(rowFrame.current),[]);
-  useEffect(()=>{if(p.selection!==undefined)setPin(p.selection);},[p.selection]);
-  const [nodes,setNodes,applyChanges]=useNodesState<AnyNode>([]),[saved,setSaved]=useState(()=>project.layout.views[FRAMEWORK_VIEW]??{});
-  const [heights,setHeights]=useState<Map<string,number>>(new Map());
-  const onNodesChange=useCallback((changes:Parameters<typeof applyChanges>[0])=>{applyChanges(changes);},[applyChanges]);
-  const saveChain=useRef(Promise.resolve());const root=project.root;
-  const open=(f:Fn)=>!thumbnail&&(expanded.get(f.id)??false);
-  const read=useCallback((f:Fn)=>{if(f.hash==='draft'){setBlocks(old=>({...old,[blockKey(f)]:[]}));return;}setErrors(old=>{if(!old[blockKey(f)])return old;const next={...old};delete next[blockKey(f)];return next;});loadFunctionBlocks(root,f).then(bs=>setBlocks(old=>({...old,[blockKey(f)]:bs})),e=>setErrors(old=>({...old,[blockKey(f)]:String(e)})));},[root]);
-  // ??????????????????????????????
-  useEffect(()=>{let cancelled=false,cursor=0;const result:Record<string,Block[]>={};const callers=new Set(model.calls.map(c=>c.from));const queue=model.layoutFunctions.filter(f=>callers.has(f.id)&&f.hash!=='draft');
-    const worker=async()=>{while(cursor<queue.length){const f=queue[cursor++];try{result[blockKey(f)]=await loadFunctionBlocks(root,f);}catch{/* ??????????????? */}if(cancelled)return;}};
-    void Promise.all(Array.from({length:Math.min(4,queue.length)},worker)).then(()=>{if(!cancelled&&Object.keys(result).length)setBlocks(old=>({...old,...result}));});return()=>{cancelled=true;};
-  },[model,root]);
-  const pick=(s:FrameworkSelection)=>{setPin(s);p.onSelect?.(s);if(thumbnail&&s.kind!=='variable')p.onOpenFull?.(s.fnId);};
-  const active=hover??pin;
-  const hoveredId=hover&&hover.kind!=='variable'?hover.fnId:null;
-  const highlighted=useMemo(()=>hoverHighlights(project.edges,hoveredId),[project.edges,hoveredId]);
-  const nearCalls=useMemo(()=>model.calls.map(c=>{const target=project.functions.find(f=>f.id===c.to);const list=flattenSteps(steps[c.from]??[]);const index=list.findIndex(s=>s.calls.some(name=>name===c.to||name===target?.name||name===target?.qual));return {...c,y:(!thumbnail&&(expanded.get(c.from)??false))&&index>=0?rowOffsets[c.from]?.[list[index].id]:undefined,order:index<0?Infinity:index};}).sort((a,b)=>a.order-b.order),[model,project,steps,expanded,rowOffsets,thumbnail]);
-  // 结构、块加载和展开改变时重排；拖动后保存的位置始终优先。
-  useEffect(()=>{
-    const sizes=new Map(model.layoutFunctions.map(f=>[f.id,open(f)?heights.get(f.id)??(94+(flattenSteps(steps[f.id]??[]).length||2)*46):72]));
 
-    const used=new Set(model.functions.flatMap(f=>[...f.globals,...f.writes]));
-    const variables=project.globals.filter(v=>used.has(v.name)||p.drafts?.some(d=>d.name===v.name));
-    const rect=frameRef.current?.getBoundingClientRect();
-    const positions=placeFramework(model,sizes,thumbnail?{}:saved,nearCalls,rect?rect.width/rect.height:1.6,variables.map(v=>({id:`g:${v.name}`,height:92})));
-    const byId=new Map(project.functions.map(f=>[f.id,f]));
-    const fresh:AnyNode[]=model.functions.map(f=>{const [x,y]=positions[f.id],owner=model.owner.get(f.id)??'other';return {id:f.id,type:'function',position:{x,y},width:BOX_WIDTH,initialWidth:BOX_WIDTH,initialHeight:sizes.get(f.id),dragHandle:'.fw-header',selected:p.selected===f.id,zIndex:hoveredId===f.id?1000:open(f)?10:1,style:{opacity:hoveredId&&!highlighted.has(f.id)?.28:1},
-      data:{editing:!readOnly&&!thumbnail&&!!p.onDraft,colorState:p.colors?.[f.id],intent:p.intents?.[f.id],onDraft:p.onDraft,onNewFunction:p.onNewFunction,onAnnotate:p.onAnnotate,fn:f,storageScope:project.root,root:entryLabel(byId.get(owner),project.functions),color:model.colors.get(owner)!,previewScale:1/rf.getZoom(),previewFlip:rf.flowToScreenPosition({x:x+BOX_WIDTH,y}).x+330>(frameRef.current?.getBoundingClientRect().right??innerWidth),previewOffset:Math.min(0,((frameRef.current?.getBoundingClientRect().bottom??innerHeight)-rf.flowToScreenPosition({x,y}).y-410)/rf.getZoom()),creator:project.edges.filter(e=>e.kind==='spawn'&&e.to===f.id).map(e=>byId.get(e.from)?.name).filter(Boolean).join('、'),hovered:hoveredId===f.id,expanded:open(f),steps:steps[f.id],error:errors[blockKey(f)],prs:progress.get(f.id),focus:!!p.focusIds?.includes(f.id),thumbnail,active:active?.kind==='step'?active.step.id:null,
-      load:()=>read(f),toggle:()=>{userView.current=true;setHeights(old=>{const next=new Map(old);next.delete(f.id);return next;});setExpanded(new Map([[f.id,!open(f)]]));},pick:(step?:Step)=>pick(step?{kind:'step',fnId:f.id,step}:{kind:'function',fnId:f.id}),hover:(step?:Step|null)=>setHover(step===null?null:step?{kind:'step',fnId:f.id,step}:{kind:'function',fnId:f.id}),onRows:(ids:string[],offsets:Record<string,number>)=>reportRows(f.id,ids,offsets)}};});
+const nodeTypes = { free: FreeCard, function: FunctionBox, variable: VariableBox }, edgeTypes = { call: CallEdge };
 
-    variables.forEach(v=>{const [x,y]=positions[`g:${v.name}`];const users=model.functions.filter(f=>f.globals.includes(v.name)||f.writes.includes(v.name));fresh.push({id:`g:${v.name}`,type:'variable',position:{x,y},width:224,initialHeight:92,draggable:false,data:{draftKind:p.drafts?.filter(d=>(d.kind==='new_var'||d.kind==='del_var')&&d.name===v.name).at(-1)?.kind,name:v.name,users:users.map(f=>`${f.name} ${f.writes.includes(v.name)?'写':'读'}`).join(' · '),active:active?.kind==='variable'&&active.name===v.name,pick:()=>pick({kind:'variable',name:v.name}),hover:on=>setHover(on?{kind:'variable',name:v.name}:null)}});});
-    setNodes(old=>fresh.map(n=>{const previous=old.find(x=>x.id===n.id);return previous?{...previous,...n,position:previous.dragging?previous.position:n.position,measured:previous.measured}:n;}));
-  },[model,steps,expanded,errors,rows,rowOffsets,saved,progress,p.selected,active,read,heights,p.editing,p.colors,p.intents,p.onDraft,p.onNewFunction,p.onAnnotate]);
-  useEffect(()=>{setHeights(old=>{const changed=nodes.filter(n=>n.type==='function'&&n.measured?.height&&old.get(n.id)!==n.measured.height);if(!changed.length)return old;const next=new Map(old);changed.forEach(n=>next.set(n.id,n.measured!.height!));return next;});},[nodes]);
-  // 框架图定位：只改变视口，不改变用户布局。
-  const lastSelected=useRef<string|null>(null);
-  useEffect(()=>{if(p.selected&&p.selected!==lastSelected.current){const n=nodes.find(n=>n.id===p.selected);if(n){lastSelected.current=p.selected;void rf.setViewport({x:48-n.position.x*.9,y:64-n.position.y*.9,zoom:.9},{duration:200});}}},[p.selected,nodes,rf]);
-  const initialized=useRef(false),userView=useRef(false);
-  const geometry=nodes.map(n=>`${n.id}:${n.position.x}:${n.position.y}:${n.measured?.height??n.initialHeight}`).join('|');
-  useEffect(()=>{if(!nodes.length||userView.current&&!thumbnail)return;const timer=setTimeout(()=>{initialized.current=true;void rf.fitView({padding:.1,maxZoom:thumbnail?.8:1});},220);return()=>clearTimeout(timer);},[geometry,thumbnail,rf]);
-  const relayout=()=>{setContext(null);userView.current=false;setSaved({});project.layout.views[FRAMEWORK_VIEW]={};initialized.current=false;saveChain.current=saveChain.current.catch(()=>{}).then(()=>api.saveLayout(FRAMEWORK_VIEW,{})).catch(e=>setErrors(old=>({...old,layout:String(e)})));requestAnimationFrame(()=>void rf.fitView({padding:.1,maxZoom:1}));};
-  const obstacleGeometry=nodes.map(n=>`${n.position.x}:${n.position.y}:${n.measured?.width??n.width}:${n.measured?.height??n.initialHeight}`).join('|');
-  const routeBoxes=useMemo(()=>nodes.map(n=>({...n.position,width:n.measured?.width??n.width??BOX_WIDTH,height:n.measured?.height??n.initialHeight??72})),[obstacleGeometry]);
-  const edges=useMemo(()=>{
-    const result:Edge<RouteData>[]=[],ids=new Set(nodes.map(n=>n.id));
-    const obstacles=(_from:string,_to:string)=>routeBoxes;
-    const firstCaller=callOwners(model,nearCalls);
-    for(const e of project.edges){if(e.kind!=='call'||!ids.has(e.from)||!ids.has(e.to))continue;
-      result.push({id:`call:${e.from}:${e.to}`,source:e.from,target:e.to,sourceHandle:(()=>{const target=project.functions.find(f=>f.id===e.to),step=flattenSteps(steps[e.from]??[]).find(s=>s.calls.some(name=>name===e.to||name===target?.name||name===target?.qual));return step&&(rows[e.from]??[]).includes(step.id)?`step:${step.id}`:'access';})(),targetHandle:'head',type:'call',markerEnd:{type:MarkerType.ArrowClosed,width:10,height:10,color:'#8291a3'},data:{boxes:obstacles(e.from,e.to),offset:0,shared:firstCaller.get(e.to)!==e.from,highlight:!!hoveredId&&(e.from===hoveredId||e.to===hoveredId),dim:!!hoveredId&&e.from!==hoveredId&&e.to!==hoveredId}});
+function Inner(p: FrameworkProps) {
+  const { project, readOnly = false } = p, thumbnail = p.thumbnail ?? (readOnly && !!p.focusIds), rf = useReactFlow<AnyNode>();
+  const paginated = !p.focusIds && !thumbnail;
+  const pages = useMemo(() => paginated ? programPages(project) : [], [paginated, project]);
+  const [internalPageKey, setInternalPageKey] = useState<string | null>(null);
+  const activePage = useMemo(() => paginated ? (pages.find(pg => pg.key === (p.pageKey ?? internalPageKey)) ?? pages[0] ?? null) : null, [paginated, pages, p.pageKey, internalPageKey]);
+  const pageKey = activePage?.key ?? null;
+  const selectPage = (key: string) => { if (key === pageKey) return; if (p.onPageChange) p.onPageChange(key); else setInternalPageKey(key); };
+  const prevPropSelected = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!paginated || !p.selected || p.selected === prevPropSelected.current) return;
+    prevPropSelected.current = p.selected;
+    if (activePage?.ids.has(p.selected)) return;
+    const target = pageForFunction(pages, p.selected);
+    if (target) selectPage(target.key);
+  }, [paginated, p.selected, pages, activePage]);
+  const activeProject = useMemo(() => activePage ? pageProject(project, activePage) : project, [project, activePage]);
+  const initialPageState = useMemo(() => paginated && pageKey ? readPageState(project, pageKey) : { positions: {}, expanded: [], expandedTools: [] }, []);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const pan = useRef<{ pointer: number; x: number; y: number; viewport: { x: number; y: number; zoom: number } } | null>(null);
+  const progress = useMemo(() => functionProgress(p.loopState ?? null), [p.loopState]);
+  const model = useMemo(() => frameworkModel(activeProject, { ...p.filter, focusIds: p.focusIds, touched: new Set(progress.keys()) }), [activeProject, p.filter, p.focusIds, progress]);
+  const [expanded,setExpanded] = useState<Set<string>>(()=>new Set(initialPageState.expanded));
+  const settings=useSettings();
+  const [deepOpen,setDeepOpen] = useState<Set<string>>(new Set());
+  const fitCanvas=()=>rf.fitView({padding:thumbnail ? .1 : {top:'64px',left:'30px',right:'70px',bottom:'28px'},maxZoom:1});
+  const [snap,setSnap] = useState(true), [dots,setDots] = useState(true), [menu,setMenu] = useState<'settings'|'help'|null>(null), [showArchived,setShowArchived] = useState(false);
+  const [guides,setGuides] = useState<AlignmentGuide[]>([]);
+  const ownHistory = useRef(createCanvasHistory()), history = p.history ?? ownHistory.current;
+  const [,historyVersion] = useState(0);
+  useEffect(()=>history.subscribe(()=>historyVersion(v=>v+1)),[history]);
+  const [blocks, setBlocks] = useState<Record<string, Block[]>>({}), [errors, setErrors] = useState<Record<string, string>>({});
+  const steps = useMemo(() => Object.fromEntries(activeProject.functions.filter(f => blocks[blockKey(f)] || f.hash === 'draft').map(f => {
+    const drafts = (p.drafts ?? []).filter(d => d.fnId === f.id);
+    const link = (ss: Step[]): Step[] => ss.map(s => ({ ...s, children: link(s.children), calls: [...s.calls, ...drafts.filter(d => d.kind === 'new_fn' && d.stepKey === s.id).map(d => String(d.meta?.targetId))] }));
+    return [f.id, link(applyStepDrafts(blockSteps(f, blocks[blockKey(f)] ?? []), drafts))];
+  })), [activeProject, blocks, p.drafts]);
+  const flowGraphs = useMemo(()=>Object.fromEntries([...expanded].filter(id=>steps[id]).map(id=>[id,layoutFlow(steps[id],deepOpen)])),[expanded,steps,deepOpen]);
+  const [hover, setHover] = useState<FrameworkSelection | null>(null), [pin, setPin] = useState<FrameworkSelection | null>(null);
+  useEffect(() => { if (p.selection !== undefined) setPin(p.selection); }, [p.selection]);
+  const [nodes, setNodes, applyChanges] = useNodesState<AnyNode>([]), [saved, setSaved] = useState<Record<string, [number, number]>>(() => initialPageState.positions);
+  const layoutGate = useRef(createLayoutGate());
+  const savedRef = useRef(saved); savedRef.current = saved;
+  const [edgeLayout, setEdgeLayout] = useState(() => project.layout.views[EDGE_SIDES_VIEW] ?? {}), edgeLayoutRef = useRef(edgeLayout);
+  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const reconnecting = useRef<Edge | null>(null);
+  const pendingConnection = useRef<{ source: string; target: string; sides: ReturnType<typeof readSides> } | null>(null);
+  const drag = useRef(false), positionsRef = useRef<Positions>({ ...initialPageState.positions });
+  const pendingLayoutSave = useRef(false);
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  const [heights, setHeights] = useState<Map<string, number>>(new Map());
+  const onNodesChange = useCallback((changes: Parameters<typeof applyChanges>[0]) => { applyChanges(changes); }, [applyChanges]);
+  const saveChain = useRef(Promise.resolve()); const root = project.root;
+  const saveEdgeLayout = (next: Record<string, [number, number]>) => { edgeLayoutRef.current = next; setEdgeLayout(next); project.layout.views[EDGE_SIDES_VIEW] = next; saveChain.current = saveChain.current.catch(() => {}).then(() => api.saveLayout(EDGE_SIDES_VIEW, next)).catch(e => setErrors(old => ({ ...old, layout: String(e) }))); };
+  const changeEdgeLayout=(next:Record<string,[number,number]>)=>{const before=edgeLayoutRef.current;saveEdgeLayout(next);history.push({undo:()=>saveEdgeLayout(before),redo:()=>saveEdgeLayout(next)});};
+  const restoreEdge = (id: string) => changeEdgeLayout(writeSides(edgeLayoutRef.current, id, null));
+  const connect = (c: Connection) => {
+    if(readOnly||thumbnail||!p.onDraft)return;
+    const from=nodes.find(n=>n.id===c.source),to=nodes.find(n=>n.id===c.target);if(!from||!to)return;
+    if(from.type==='free'||to.type==='free'||c.sourceHandle?.startsWith('step-')||c.targetHandle?.startsWith('step-')){
+      const endpoint=(n:AnyNode,h:string|null|undefined)=>h?.startsWith('step-')?h.slice(h.indexOf(':')+1):n.type==='function'?n.data.fn.id:n.id;
+      const a=endpoint(from,c.sourceHandle),b=endpoint(to,c.targetHandle);
+      if(a===b||p.drafts?.some(d=>d.kind==='free_link'&&d.from===a&&d.to===b))return;
+      p.onDraft({id:crypto.randomUUID(),kind:'free_link',from:a,to:b});return;
     }
-    for(const draft of p.drafts??[]){if(!active||draft.kind!=='new_var'||!draft.name)continue;for(const fnId of Array.isArray(draft.meta?.fnIds)?draft.meta.fnIds:[]){const target=`g:${draft.name}`;if(typeof fnId!=='string'||!ids.has(fnId)||!ids.has(target)||(active.kind==='variable'?active.name!==draft.name:active.fnId!==fnId))continue;result.push({id:`draft-access:${draft.id}:${fnId}`,source:fnId,target,sourceHandle:'access',type:'call',data:{boxes:obstacles(fnId,target),mode:draft.meta?.access==='write'?'write':'read',offset:0}});}}
-    if(active){const names=active.kind==='variable'?[active.name]:project.globals.map(v=>v.name);for(const name of names){const target=`g:${name}`;if(!ids.has(target))continue;
-      for(const n of nodes){if(n.type!=='function'||(active.kind!=='variable'&&n.id!==active.fnId))continue;
-        const ss=active.kind==='step'?[active.step]:flattenSteps(steps[n.id]??[]).filter(s=>s.children.length===0);
-        for(const s of ss){const access=variableAccess(s.block.code,name);for(const mode of ['read','write'] as const){if(!access[mode])continue;const visible=(rows[n.id]??[]).includes(s.id);result.push({id:`${mode}:${s.id}:${name}`,source:n.id,target,sourceHandle:visible?`step:${s.id}`:'access',type:'call',data:{boxes:obstacles(n.id,target),mode,offset:0},markerEnd:{type:MarkerType.ArrowClosed,width:10,height:10,color:mode==='write'?'var(--accent)':'var(--ai)'}});}}
+    const source=handleSide(c.sourceHandle),target=handleSide(c.targetHandle),d=from.type==='function'&&to.type==='function'?callDraft(activeProject,p.drafts??[],from.data.fn.id,to.data.fn.id,source,target):null;
+    if(d){pendingConnection.current={source:c.source,target:d.after!,sides:{source,target}};p.onDraft(d);}
+  };
+  const reconnect = (edge: Edge, c: Connection) => { if (readOnly || thumbnail) return; const next = reconnectedSides(edge, c, readSides(edgeLayoutRef.current, edge.id)); if (next) changeEdgeLayout(writeSides(edgeLayoutRef.current, edge.id, next)); };
+  const read = useCallback((f: Fn) => { if (f.hash === 'draft') { setBlocks(old => ({ ...old, [blockKey(f)]: [] })); return; } setErrors(old => { if (!old[blockKey(f)]) return old; const next = { ...old }; delete next[blockKey(f)]; return next; }); loadFunctionBlocks(root, f).then(bs => setBlocks(old => ({ ...old, [blockKey(f)]: bs })), e => setErrors(old => ({ ...old, [blockKey(f)]: String(e) }))); }, [root]);
+  useEffect(()=>{for(const id of expanded){const f=activeProject.functions.find(f=>f.id===id);if(f&&!blocks[blockKey(f)]&&!errors[blockKey(f)])read(f);}},[expanded,activeProject,read]);
+  // 预取调用者步骤，供顺序链排序使用。
+  useEffect(() => {
+    let cancelled = false, cursor = 0; const result: Record<string, Block[]> = {};
+    const callers = new Set(model.calls.map(c => c.from));
+    const queue = model.layoutFunctions.filter(f => callers.has(f.id) && f.hash !== 'draft');
+    const worker = async () => { while (cursor < queue.length) { const f = queue[cursor++]; try { result[blockKey(f)] = await loadFunctionBlocks(root, f); } catch { /* 展开或详情加载时显示错误并允许重试 */ } if (cancelled) return; } };
+    void Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker)).then(() => { if (!cancelled && Object.keys(result).length) setBlocks(old => ({ ...old, ...result })); });
+    return () => { cancelled = true; };
+  }, [model, root]);
+  useEffect(() => { if (pin?.kind !== 'variable') return; for (const f of activeProject.functions) if (f.globals.includes(pin.name) || f.writes.includes(pin.name)) read(f); }, [pin, activeProject, read]);
+  const lastSelected = useRef<string | null>(null);
+  const pick = (s: FrameworkSelection) => {
+    if (s.kind !== 'variable') lastSelected.current = s.fnId;
+    setPin(s);
+    p.onSelect?.(s);
+    if (thumbnail && s.kind !== 'variable') p.onOpenFull?.(s.fnId);
+  };
+  const active = hover ?? pin;
+  const hoveredId = hover && hover.kind !== 'variable' ? hover.fnId : null;
+  const [expandedTools, setExpandedTools] = useState<Set<string>>(() => new Set(initialPageState.expandedTools));
+  const initialized = useRef(!!initialPageState.viewport), userView = useRef(!!initialPageState.viewport);
+  const pendingViewport = useRef<{ x: number; y: number; zoom: number } | null>(initialPageState.viewport ?? null);
+  const appliedPageKey = useRef<string>(paginated ? (pageKey ?? '') : '__unpaginated__');
+  const persistPage = useCallback((patch: Partial<PageState>) => {
+    if (!paginated || !pageKey || readOnly) return;
+    const views = project.layout.views as unknown as Record<string, Record<string, PageState> | undefined>;
+    const prevViews = views[FRAMEWORK_VIEW] ?? {};
+    const current = readPageState(project, pageKey);
+    const nextPage: PageState = {
+      positions: patch.positions ?? current.positions,
+      expanded: patch.expanded ?? current.expanded,
+      expandedTools: patch.expandedTools ?? current.expandedTools,
+      ...('viewport' in patch ? (patch.viewport ? { viewport: patch.viewport } : {}) : current.viewport ? { viewport: current.viewport } : {}),
+    };
+    const nextAll: Record<string, PageState> = { ...prevViews, [pageKey]: nextPage };
+    views[FRAMEWORK_VIEW] = nextAll;
+    saveChain.current = saveChain.current.catch(() => {}).then(() => api.saveLayout(FRAMEWORK_VIEW, nextAll)).catch(e => setErrors(old => ({ ...old, layout: String(e) })));
+  }, [paginated, pageKey, readOnly, project]);
+  const persistPageRef = useRef(persistPage); persistPageRef.current = persistPage;
+  const toggleTool = useCallback((id: string) => {
+    setExpandedTools(old => {
+      const next = new Set(old);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      persistPageRef.current({ expandedTools: [...next] });
+      return next;
+    });
+  }, []);
+  useEffect(() => { p.onExpandedToolsChange?.([...expandedTools]); }, [expandedTools, p.onExpandedToolsChange]);
+  useEffect(() => {
+    if (!p.toggleToolRef) return;
+    p.toggleToolRef.current = toggleTool;
+    return () => { if (p.toggleToolRef) p.toggleToolRef.current = null; };
+  }, [toggleTool, p.toggleToolRef]);
+  useEffect(() => {
+    const nextToken = paginated ? (pageKey ?? '') : '__unpaginated__';
+    if (appliedPageKey.current === nextToken) return;
+    appliedPageKey.current = nextToken;
+    const nextState = paginated && pageKey ? readPageState(project, pageKey) : { positions: {}, expanded: [], expandedTools: [] };
+    savedRef.current = nextState.positions;
+    setSaved(nextState.positions);
+    positionsRef.current = { ...nextState.positions };
+    setExpandedTools(new Set(nextState.expandedTools));
+    setExpanded(new Set(nextState.expanded));
+    setHeights(new Map());
+    setLaid(null);
+    setNodes([]);
+    setSelectedEdge(null);
+    setHover(null);
+    setPin(null);
+    pendingViewport.current = nextState.viewport ?? null;
+    userView.current = !!nextState.viewport;
+    initialized.current = !!nextState.viewport;
+  }, [project, pageKey, paginated, setNodes]);
+  const draftCallEdges = useMemo(() => (p.drafts ?? []).filter(d => d.kind === 'add_call' && d.fnId && d.after).map(d => ({ from: d.fnId!, to: d.after!, kind: 'call' as const, inferred: false })), [p.drafts]);
+  const callOrder = useMemo(() => {
+    const projectWithCalls = { functions: activeProject.functions, edges: [...activeProject.edges, ...draftCallEdges] };
+    return Object.fromEntries(model.functions.map(f => [f.id, orderedCallIds(f.id, steps[f.id] ?? [], projectWithCalls)]));
+  }, [model, steps, activeProject, draftCallEdges]);
+  const forest = useMemo(() => {
+    const protectedIds = protectedFunctionIds(
+      [...progress.keys(), ...(p.focusIds ?? []), ...Object.keys(p.intents ?? {}), ...(thumbnail ? model.functions.map(f => f.id) : []), ...(pin?.kind === 'variable' ? activeProject.functions.filter(f => f.globals.includes(pin.name) || f.writes.includes(pin.name)).map(f => f.id) : [])],
+      [...(p.drafts ?? []), ...(p.loopState?.drafts ?? [])],
+      p.loopState?.issues.flatMap(i => i.needs ?? []) ?? [],
+    );
+    const edges = [...activeProject.edges, ...draftCallEdges];
+    model.functions.forEach(f=>protectedIds.add(f.id));
+    const tree=buildCallForest({ ...activeProject, edges }, { visibleIds: new Set(model.functions.map(f => f.id)), protectedIds, expandedTools, callOrder, uniqueFunctions:true });
+    tree.nodes.forEach(n=>{n.width=flowGraphs[n.fn.id]?flowGraphs[n.fn.id].width+32:BOX_WIDTH;});
+    return tree;
+  }, [activeProject, model, progress, p.focusIds, p.drafts, p.loopState, p.intents, pin, expandedTools, callOrder, thumbnail, draftCallEdges, flowGraphs]);
+  useEffect(() => {
+    const pending = pendingConnection.current; if (!pending) return;
+    const edge = instanceCallEdge(forest, pending.source, pending.target);
+    if (edge) { pendingConnection.current = null; saveEdgeLayout(writeSides(edgeLayoutRef.current, edge.id, pending.sides)); }
+  }, [forest]);
+  const [laid, setLaid] = useState<ForestLayout | null>(null);
+  const engine = useRef<ReturnType<typeof createElkLayout> | null>(null), layoutRequest = useRef(0);
+  useEffect(() => { const instance = createElkLayout(); engine.current = instance; return () => { instance.dispose(); engine.current = null; }; }, []);
+  const sizes = Object.fromEntries(forest.nodes.map(n => [n.id, flowGraphs[n.fn.id] ? flowGraphs[n.fn.id].height + 104 : DEFAULT_CARD_HEIGHT]));
+  const layoutKey = JSON.stringify([pageKey, forest.nodes.map(n => [n.id, n.width, sizes[n.id]]), forest.edges, layoutVersion]);
+  useEffect(() => {
+    const version = ++layoutRequest.current;
+    const timer = setTimeout(() => layoutGate.current.run(() => {
+      if (!engine.current) return;
+      void engine.current.layout(forest, sizes).then(result => {
+        if (version !== layoutRequest.current) return;
+        layoutGate.current.receive(() => {
+          if (version !== layoutRequest.current) return;
+          positionsRef.current = { ...result.positions, ...savedRef.current };
+          setLaid(result);
+          if (pendingLayoutSave.current) { pendingLayoutSave.current = false; savePositions([]); }
+        });
+      }, error => { if (version === layoutRequest.current) setErrors(old => ({ ...old, layout: String(error) })); });
+    }), 60);
+    return () => { clearTimeout(timer); layoutRequest.current++; };
+  }, [layoutKey]);
+  useEffect(() => {
+    if (!laid) return;
+    const used = new Set(model.functions.flatMap(f => [...f.globals, ...f.writes]));
+    const variables = thumbnail?[]:activeProject.globals.filter(v => used.has(v.name) || p.drafts?.some(d => d.name === v.name));
+    const positions = positionsRef.current;
+    const byId = new Map(activeProject.functions.map(f => [f.id, f]));
+    const maxY = laid.trees.length ? Math.max(...laid.trees.map(t => t.y + t.height)) : 0;
+    const fresh: AnyNode[] = forest.nodes.filter(n => positions[n.id]).map(instance => {
+      const f = instance.fn;
+      const [x, y] = positions[instance.id], owner = model.colors.has(instance.tree) ? instance.tree : 'other';
+      return {
+        id: instance.id, type: 'function', position: { x, y }, width: instance.width, initialWidth: instance.width, initialHeight: sizes[instance.id],
+        selected: p.selected === f.id, zIndex: hoveredId === f.id ? 1000 : 1,
+        style: { opacity: p.filter?.threads?.length && !p.filter.threads.some(r=>r===f.id||project.threadMap.groups[r]?.includes(f.id)) ? .25 : 1 },
+        data: {
+          expanded: expanded.has(f.id), graph: flowGraphs[f.id],
+          toggle: ()=>{if(thumbnail)return; const next=new Set(expanded); if(next.has(f.id))next.delete(f.id);else {next.add(f.id);if(!steps[f.id])read(f);} setExpanded(next);persistPage({expanded:[...next]});},
+          toggleDeep: id=>setDeepOpen(old=>{const next=new Set(old);if(next.has(id))next.delete(id);else next.add(id);return next;}),
+          reference: instance.reference,
+          jump: () => { const n = nodes.find(n => n.id === instance.primaryId); if (n) void rf.setViewport({ x: 60 - n.position.x * .9, y: 80 - n.position.y * .9, zoom: .9 }, { duration: 240 }); },
+          editing: !readOnly && !thumbnail && !!p.onDraft, colorState: p.colors?.[f.id], intent: p.intents?.[f.id],
+          fn: f, storageScope: project.root, root: entryLabel(byId.get(owner), activeProject.functions), color: model.colors.get(owner)!,
+          creator: activeProject.edges.filter(e => e.kind === 'spawn' && e.to === f.id).map(e => byId.get(e.from)?.name).filter(Boolean).join('、'),
+          hovered: hoveredId === f.id, steps: steps[f.id], error: errors[blockKey(f)], prs: progress.get(f.id),
+          focus: !!p.focusIds?.includes(f.id), thumbnail,
+          load: () => read(f),
+          pick: (step?: Step) => pick(step ? { kind: 'step', fnId: f.id, step } : { kind: 'function', fnId: f.id }),
+          hover: (step?: Step | null) => setHover(step === null ? null : step ? { kind: 'step', fnId: f.id, step } : { kind: 'function', fnId: f.id }),
+        },
+      };
+    });
+
+    variables.forEach(v => {
+      const [x, y] = savedRef.current[`g:${v.name}`] ?? [16 + (variables.indexOf(v) % 4) * 248, maxY + 80 + Math.floor(variables.indexOf(v) / 4) * 116];
+      const users = model.functions.filter(f => f.globals.includes(v.name) || f.writes.includes(v.name));
+      fresh.push({
+        id: `g:${v.name}`, type: 'variable', position: { x, y }, width: 224, initialHeight: 92, draggable: false,
+        data: {
+          draftKind: p.drafts?.filter(d => (d.kind === 'new_var' || d.kind === 'del_var') && d.name === v.name).at(-1)?.kind,
+          name: v.name, users: users.map(f => `${f.name} ${f.writes.includes(v.name) ? '写' : '读'}`).join(' · '),
+          active: active?.kind === 'variable' && active.name === v.name,
+          pick: () => pick({ kind: 'variable', name: v.name }), hover: on => setHover(on ? { kind: 'variable', name: v.name } : null),
+        },
+      });
+    });
+    for(const d of (thumbnail?[]:[...(p.drafts??[]),...(showArchived?p.archivedDrafts??[]:[])]).filter(d=>d.kind==='free_card')) {
+      const editable=!readOnly&&!thumbnail&&!(p.archivedDrafts??[]).some(a=>a.id===d.id)&&(!p.editableDraftIds||p.editableDraftIds.includes(d.id));
+      fresh.push({id:d.id,type:'free',position:{x:d.x??0,y:d.y??0},style:{width:d.w??280,height:d.h??160},width:d.w??280,height:d.h??160,draggable:editable,
+       data:{draft:d,editing:editable,save:d=>p.onDraft?.(d)}});
+    }
+    setNodes(old => fresh.map(n => { const previous = old.find(x => x.id === n.id); return previous ? { ...previous, ...n, position: drag.current ? previous.position : n.position, selected: previous.selected, measured: previous.measured } : n; }));
+  }, [laid, forest, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, persistPage]);
+  useEffect(() => {
+    setHeights(old => {
+      const changed = nodes.filter(n => n.type === 'function' && n.measured?.height && old.get(n.id) !== n.measured.height);
+      if (!changed.length) return old;
+      const next = new Map(old); changed.forEach(n => next.set(n.id, n.measured!.height!));
+      return next;
+    });
+  }, [nodes]);
+  // 框架图定位：只改变视口，不改变用户布局。
+  useEffect(() => {
+    if (!p.selected) { lastSelected.current = null; return; }
+    if (p.selected !== lastSelected.current) {
+      const n = nodes.find(n => n.type === 'function' && n.data.fn.id === p.selected);
+      if (n) {
+        lastSelected.current = p.selected;
+        userView.current = true;
+        pendingViewport.current = null;
+        void rf.setViewport({ x: 48 - n.position.x * .9, y: 64 - n.position.y * .9, zoom: .9 }, { duration: 200 });
       }
-    }}
+    }
+  }, [p.selected, nodes, rf]);
+  useEffect(() => {
+    if (!nodes.length || !pendingViewport.current) return;
+    const vp = pendingViewport.current;
+    pendingViewport.current = null;
+    void rf.setViewport(vp);
+  }, [laid, nodes.length, rf]);
+  const geometry = nodes.map(n => `${n.id}:${n.position.x}:${n.position.y}:${n.measured?.height ?? n.initialHeight}`).join('|');
+  useEffect(()=>{p.onPositionsChange?.(Object.fromEntries(nodes.filter(n=>n.type==='function').map(n=>[n.data.fn.id,[n.position.x,n.position.y]])));},[geometry,p.onPositionsChange]);
+  useEffect(() => {
+    if (!nodes.length || pendingViewport.current || (userView.current && !thumbnail)) return;
+    const timer = setTimeout(() => { initialized.current = true; void rf.fitView({ padding: paginated && pages.length > 0 && !thumbnail ? { top: '54px', left: '6%', right: '6%', bottom: '52px' } : .1, maxZoom: thumbnail ? .8 : 1 }); }, 220);
+    return () => clearTimeout(timer);
+  }, [geometry, thumbnail, rf, paginated, pages.length]);
+  const relayout = () => {
+    if (drag.current) return;
+    saveEdgeLayout({});
+    userView.current = false;
+    pendingViewport.current = null;
+    positionsRef.current = {};
+    pendingLayoutSave.current = true;
+    setLayoutVersion(v => v + 1);
+    setSaved({});
+    savedRef.current = {};
+    initialized.current = false;
+    persistPage({ positions: {}, viewport: undefined });
+  };
+  const obstacleGeometry = nodes.map(n => `${n.position.x}:${n.position.y}:${n.measured?.width ?? n.width}:${n.measured?.height ?? n.initialHeight}`).join('|');
+  const savePositions = (dragged: AnyNode[]) => {
+    const next = finishPositions(savedRef.current, dragged);
+    positionsRef.current = finishPositions(positionsRef.current, dragged);
+    savedRef.current = next; setSaved(next);
+    persistPage({ positions: next });
+  };
+  const dragBefore=useRef<Positions>({});
+  const startNodeDrag = () => { userView.current = true; drag.current = true; dragBefore.current={...savedRef.current,...Object.fromEntries(nodes.map(n=>[n.id,[n.position.x,n.position.y] as [number,number]]))}; layoutGate.current.freeze(); setHover(null); };
+  const alignNode = (_:unknown,node:AnyNode,group:AnyNode[]) => {
+    if(!snap)return;const ids=new Set((group.length?group:[node]).map(n=>n.id));
+    const box=(n:AnyNode)=>({id:n.id,...n.position,width:n.measured?.width??n.width??BOX_WIDTH,height:n.measured?.height??n.height??DEFAULT_CARD_HEIGHT});
+    const result=snapAlignment(box(node),nodes.filter(n=>!ids.has(n.id)).map(box),rf.getZoom());setGuides(result.guides);
+    const dx=result.position.x-node.position.x,dy=result.position.y-node.position.y;
+    const updates=new Map((group.length?group:[node]).map(n=>[n.id,{x:n.position.x+dx,y:n.position.y+dy}]));
+    setNodes(old=>old.map(n=>updates.has(n.id)?{...n,position:updates.get(n.id)!}:n));
+  };
+  const restorePositions=(pos:Positions)=>{savedRef.current=pos;positionsRef.current={...positionsRef.current,...pos};setSaved(pos);setNodes(old=>old.map(n=>pos[n.id]?{...n,position:{x:pos[n.id][0],y:pos[n.id][1]}}:n));persistPage({positions:pos});};
+  const finishNodeDrag = (_: unknown, node: AnyNode, dragged: AnyNode[]) => {
+    const ids=new Set((dragged.length?dragged:[node]).map(n=>n.id));const final=rf.getNodes().filter(n=>ids.has(n.id));
+    history.begin();
+    const functions=final.filter(n=>n.type!=='free');
+    if(functions.length){savePositions(functions);const before=dragBefore.current,after={...savedRef.current};history.push({undo:()=>restorePositions(before),redo:()=>restorePositions(after)});}
+    for(const n of final)if(n.type==='free')p.onDraft?.({...n.data.draft,x:n.position.x,y:n.position.y});
+    history.end();setGuides([]);drag.current = false; layoutGate.current.release();
+  };
+  const routeBoxes = useMemo(() => nodes.map(n => ({ ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT })), [obstacleGeometry]);
+  const edges = useMemo(() => {
+    const result: Edge<RouteData>[] = [], ids = new Set(nodes.map(n => n.id));
+    const obstacles = (_from: string, _to: string) => routeBoxes;
+    const pushCall = (e: typeof forest.edges[number]) => {
+      const { from, to, id, kind = 'call' } = e;
+      if (!ids.has(from) || !ids.has(to)) return;
+      const source = nodes.find(n => n.id === from)!, targetNode = nodes.find(n => n.id === to)!;
+      if (source.type !== 'function' || targetNode.type !== 'function') return;
+      const box = (n: AnyNode) => ({ ...n.position, width: n.measured?.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT });
+      const manual = readSides(edgeLayout, id), automatic = autoSides(box(source), box(targetNode));
+      const sourceSide = manual.source ?? automatic.source, targetSide = manual.target ?? automatic.target;
+      const manualRoute = !!manual.source || !!manual.target;
+      const originalSource = laid?.positions[from], originalTarget = laid?.positions[to];
+      const moved = !!originalSource && !!originalTarget && (source.position.x !== originalSource[0] || source.position.y !== originalSource[1] || targetNode.position.x !== originalTarget[0] || targetNode.position.y !== originalTarget[1]);
+      const straight = !manualRoute && !moved;
+      const callerFnId = e.callerFnId ?? source.data.fn.id;
+      const draft = !!e.draft || !!p.drafts?.some(d => d.kind === 'add_call' && d.fnId === callerFnId && d.after === targetNode.data.fn.id);
+      const highlight = !!hoveredId && (source.data.fn.id === hoveredId || targetNode.data.fn.id === hoveredId || (kind === 'then' && callerFnId === hoveredId));
+      const isThen = kind === 'then';
+      const defaultSourceHandle = isThen ? 'source:bottom' : 'access';
+      const defaultTargetHandle = isThen ? 'target:top' : 'head';
+      const markerColor = draft ? '#477dc0' : isThen ? (highlight || selectedEdge === id ? '#647990' : '#9aa8b8') : (highlight || selectedEdge === id ? '#526b86' : '#8291a3');
+      result.push({
+        id, source: from, target: to,
+        sourceHandle: straight ? defaultSourceHandle : `source:${sourceSide}`,
+        targetHandle: straight ? defaultTargetHandle : `target:${targetSide}`,
+        type: 'call', selected: selectedEdge === id, reconnectable: !readOnly && !thumbnail,
+        markerEnd: { type: MarkerType.ArrowClosed, width: isThen ? 7 : 10, height: isThen ? 7 : 10, color: markerColor },
+        data: { kind, straight, boxes: obstacles(from, to), offset: 0, draft, highlight, dim: !!p.filter?.threads?.length && !p.filter.threads.some(r=>r===source.data.fn.id||project.threadMap.groups[r]?.includes(source.data.fn.id)) },
+      });
+    };
+    forest.edges.forEach(pushCall);
+    // 展开后，调用虚线落在对应步骤；兄弟顺序实线继续保留。
+    for(const from of nodes)if(from.type==='function'&&expanded.has(from.data.fn.id)){
+      const caller=from.data.fn, graph=flowGraphs[caller.id];if(!graph)continue;
+      for(const call of activeProject.edges.filter(e=>e.kind==='call'&&e.from===caller.id)){
+        const target=nodes.find(n=>n.type==='function'&&n.data.fn.id===call.to);if(!target||target.type!=='function')continue;
+        const step=graph.items.find(i=>i.step?.calls.some(name=>[target.data.fn.id,target.data.fn.name,target.data.fn.qual].includes(name)));
+        if(!step)continue;
+        const existing=result.find(e=>e.source===from.id&&e.target===target.id&&e.data?.kind==='call');
+        if(existing){existing.sourceHandle=`step-source:${step.id}`;existing.zIndex=5;existing.data={...existing.data!,straight:false};}
+        else result.push({id:`expanded-call:${from.id}:${target.id}`,source:from.id,target:target.id,sourceHandle:`step-source:${step.id}`,targetHandle:'head',type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#8291a3'},data:{kind:'call',boxes:routeBoxes,offset:0}});
+      }
+    }
+    const endpoint=(id:string|undefined,source:boolean)=>{
+      if(!id)return;
+      const free=nodes.find(n=>n.id===id&&n.type==='free');
+      if(free)return {node:free.id,handle:source?'source:right':'target:left'};
+      const n=nodes.find(n=>n.type==='function'&&(id===n.data.fn.id||id.startsWith(n.data.fn.id+':')));
+      if(n?.type!=='function')return;
+      const step=expanded.has(n.data.fn.id)?visibleFlowStep(flowGraphs[n.data.fn.id],id):undefined;
+      return {node:n.id,handle:step?`step-${source?'source':'target'}:${step.id}`:(source?'access':'head')};
+    };
+
+    for(const d of [...(p.drafts??[]),...(showArchived?p.archivedDrafts??[]:[])])if(d.kind==='free_link'){const a=endpoint(d.from,true),b=endpoint(d.to,false);if(a&&b)result.push({id:d.id,source:a.node,target:b.node,sourceHandle:a.handle,targetHandle:b.handle,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#477dc0'},data:{boxes:routeBoxes,offset:0,draft:true}});}
+
+    for (const draft of p.drafts ?? []) {
+      if (!active || draft.kind !== 'new_var' || !draft.name) continue;
+      const target = `g:${draft.name}`; if (!ids.has(target)) continue;
+      for (const n of nodes) {
+        if (n.type !== 'function' || !Array.isArray(draft.meta?.fnIds) || !draft.meta.fnIds.includes(n.data.fn.id) || (active.kind === 'variable' ? active.name !== draft.name : active.fnId !== n.data.fn.id)) continue;
+        result.push({ id: `draft-access:${draft.id}:${n.id}`, source: n.id, target, sourceHandle: 'access', type: 'call', data: { boxes: obstacles(n.id, target), mode: draft.meta?.access === 'write' ? 'write' : 'read', offset: 0 } });
+      }
+    }
+    if (active) {
+      const names = active.kind === 'variable' ? [active.name] : activeProject.globals.map(v => v.name);
+      for (const name of names) {
+        const target = `g:${name}`; if (!ids.has(target)) continue;
+        for (const n of nodes) {
+          if (n.type !== 'function' || (active.kind !== 'variable' && n.data.fn.id !== active.fnId)) continue;
+          const accesses = active.kind === 'step' ? [{ step: active.step, ...variableAccess(active.step.block.code, name) }] : variableAccessSteps(steps[n.data.fn.id] ?? [], name);
+          for (const { step: _s, ...access } of accesses) {
+            for (const mode of ['read', 'write'] as const) {
+              if (!access[mode]) continue;
+              result.push({ id: `${mode}:${n.id}:${_s.id}:${name}`, source: n.id, target, sourceHandle: 'access', type: 'call', data: { boxes: obstacles(n.id, target), mode, offset: 0 }, markerEnd: { type: MarkerType.ArrowClosed, width: 10, height: 10, color: mode === 'write' ? 'var(--accent)' : 'var(--ai)' } });
+            }
+          }
+        }
+      }
+    }
     return result;
-  },[project,nodes,steps,rows,active,p.drafts,model,nearCalls]);
-  return <div ref={frameRef} className={`framework ${thumbnail?'thumbnail':''}`} style={{height:p.height??'100%'}} aria-label={thumbnail?'框架图缩略图':'函数框架图'}>
-    <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} onlyRenderVisibleElements={!p.focusIds} defaultViewport={{x:8,y:5,zoom:.82}} minZoom={.035} maxZoom={2} nodesDraggable={!readOnly&&!thumbnail} nodesConnectable={false} deleteKeyCode={null} zoomOnDoubleClick={false} panOnDrag={[0,1,2]} onPaneContextMenu={e=>{if(readOnly||thumbnail)return;e.preventDefault();const rect=frameRef.current!.getBoundingClientRect();setContext({x:Math.min(e.clientX-rect.left,rect.width-195),y:Math.min(e.clientY-rect.top,rect.height-120)});}} onMoveStart={e=>{if(e)userView.current=true;setContext(null);}} onPaneClick={()=>{setContext(null);setPin(null);setExpanded(new Map());p.onSelect?.(null);}} onNodeDragStop={(_,node)=>{const next={...saved,[node.id]:[node.position.x,node.position.y] as [number,number]};setSaved(next);project.layout.views[FRAMEWORK_VIEW]=next;saveChain.current=saveChain.current.catch(()=>{}).then(()=>api.saveLayout(FRAMEWORK_VIEW,next)).catch(e=>setErrors(old=>({...old,layout:String(e)})));}}>
-      <Background gap={18} size={1} color="#c4cdd8"/>{!thumbnail&&<Controls showInteractive={false} position="bottom-right"><ControlButton title="重新排版" aria-label="重新排版" onClick={relayout}>↔</ControlButton></Controls>}
-      {errors.layout&&<Panel position="top-left"><span role="alert">布局保存失败：{errors.layout}</span></Panel>}
-    </ReactFlow>
-    {context&&<div className="fw-context" role="menu" style={{left:context.x,top:context.y}} onKeyDown={e=>{if(e.key==='Escape')setContext(null);}}>{p.onCreate&&<><button role="menuitem" onClick={()=>{setContext(null);p.onCreate?.('new_thread');}}>新建线程 / 中断</button><button role="menuitem" onClick={()=>{setContext(null);p.onCreate?.('new_var');}}>新建共享变量</button></>}<button role="menuitem" onClick={relayout}>重新排版</button></div>}
-    {!model.functions.length&&<div className="fw-empty">当前筛选没有匹配的函数</div>}
-  </div>;
+  }, [activeProject, nodes, steps, active, p.drafts, model, forest, laid, edgeLayout, selectedEdge, readOnly, thumbnail, routeBoxes, hoveredId, expanded, flowGraphs, p.filter, showArchived, p.archivedDrafts]);
+  return (
+    <div
+      ref={frameRef}
+      className={`framework ${thumbnail ? 'thumbnail' : ''}`}
+      style={{ height: p.height ?? '100%' }}
+      onContextMenu={e => e.preventDefault()}
+      onPointerDownCapture={e => {
+        if(e.button===0&&!(e.target as HTMLElement).closest('input,textarea,button,[contenteditable=true]'))e.currentTarget.focus({preventScroll:true});
+        if (e.button !== 2) return;
+        // 右键使用统一的指针捕获，不受节点和步骤的 nopan 包装影响。
+        e.preventDefault(); userView.current = true; setHover(null);
+        pan.current = { pointer: e.pointerId, x: e.clientX, y: e.clientY, viewport: rf.getViewport() };
+        e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.classList.add('is-panning');
+      }}
+      onPointerMoveCapture={e => { const start = pan.current; if (!start || start.pointer !== e.pointerId) return; e.preventDefault(); void rf.setViewport({ ...start.viewport, x: start.viewport.x + e.clientX - start.x, y: start.viewport.y + e.clientY - start.y }); }}
+      onPointerUpCapture={e => { if (pan.current?.pointer !== e.pointerId) return; pan.current = null; e.currentTarget.releasePointerCapture(e.pointerId); e.currentTarget.classList.remove('is-panning'); if (paginated && !readOnly && !thumbnail) persistPage({ viewport: rf.getViewport() }); }}
+      onLostPointerCapture={e => { pan.current = null; e.currentTarget.classList.remove('is-panning'); }}
+      onDoubleClick={e=>{if(readOnly||thumbnail||!p.onDraft||!(e.target as HTMLElement).closest('.react-flow__pane'))return;const point=rf.screenToFlowPosition({x:e.clientX,y:e.clientY});p.onDraft({id:crypto.randomUUID(),kind:'free_card',text:'',x:point.x,y:point.y,w:280,h:160});}}
+      tabIndex={0}
+      onKeyDown={e=>{if((e.target as HTMLElement).closest('input,textarea,[contenteditable=true]'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?history.redo():history.undo();}if((e.key==='Delete'||e.key==='Backspace')&&p.onRemoveDrafts){const ids=nodes.filter(n=>n.selected&&n.type==='free').map(n=>n.id);if(selectedEdge&&p.drafts?.some(d=>d.id===selectedEdge))ids.push(selectedEdge);if(ids.length){e.preventDefault();p.onRemoveDrafts(ids);}}}}
+      data-layout-ms={laid?.elapsed}
+      data-instances={forest.nodes.length}
+      aria-label={thumbnail ? '框架图缩略图' : '函数框架图'}
+    >
+      <ReactFlow
+        proOptions={{hideAttribution:true}}
+        nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
+        onlyRenderVisibleElements={!p.focusIds} defaultViewport={{ x: 8, y: 5, zoom: .9 }} minZoom={.035} maxZoom={2}
+        nodesDraggable={!readOnly && !thumbnail} nodesConnectable={!readOnly && !thumbnail && !!p.onDraft}
+        connectionMode={ConnectionMode.Loose} connectionRadius={24} edgesReconnectable={!readOnly && !thumbnail} reconnectRadius={12}
+        onConnect={connect} onReconnectStart={(_, edge) => { reconnecting.current = edge; }} onReconnect={reconnect} onReconnectEnd={() => { reconnecting.current = null; }}
+        isValidConnection={c => reconnecting.current ? c.source === reconnecting.current.source && c.target === reconnecting.current.target : c.source !== c.target && nodes.some(n => n.id === c.source && (n.type === 'function'||n.type==='free')) && nodes.some(n => n.id === c.target && (n.type === 'function'||n.type==='free'))}
+        onConnectEnd={(event, state) => { if (reconnecting.current || state.isValid || !state.fromNode) return; const point = 'clientX' in event ? event : event.changedTouches[0]; const id = document.elementFromPoint(point.clientX, point.clientY)?.closest('.react-flow__node-function')?.getAttribute('data-id'); if (id) connect({ source: state.fromNode.id, target: id, sourceHandle: state.fromHandle?.id ?? null, targetHandle: null }); }}
+        onEdgeClick={(_, edge) => setSelectedEdge(edge.id)} onEdgeDoubleClick={(_, edge) => { if (!readOnly && !thumbnail) restoreEdge(edge.id); }}
+        deleteKeyCode={null} zoomOnDoubleClick={false} panOnDrag={false} selectionOnDrag={!readOnly && !thumbnail} selectionMode={SelectionMode.Partial} paneDragThreshold={4}
+        onMoveStart={e => { if (e) userView.current = true; }}
+        onMoveEnd={(e, viewport) => { if (e && paginated && !readOnly && !thumbnail) persistPage({ viewport }); }}
+        onPaneClick={() => { setSelectedEdge(null); setPin(null); p.onSelect?.(null); }}
+        onNodeDragStart={startNodeDrag} onNodeDrag={alignNode} onNodeDragStop={finishNodeDrag} onSelectionDragStart={startNodeDrag}
+      >
+        {dots&&<Background gap={20} size={.6} color="#e9e9e9"/>}
+        {!thumbnail&&<Panel position="center-right" className="fw-toolbar nodrag nopan">
+         <button title="画布设置" aria-label="画布设置" onClick={()=>setMenu(menu==='settings'?null:'settings')}>⚙</button>
+         <div><button title="放大" aria-label="放大" onClick={()=>{userView.current=true;void rf.zoomIn();}}>＋</button><button title="重置缩放" aria-label="重置缩放" onClick={()=>{userView.current=true;void rf.zoomTo(1);}}>↻</button><button title="适应视图" aria-label="适应视图" onClick={()=>void fitCanvas()}>⛶</button><button title="缩小" aria-label="缩小" onClick={()=>{userView.current=true;void rf.zoomOut();}}>−</button></div>
+         <div><button title="撤销" aria-label="撤销" disabled={!history.canUndo()} onClick={history.undo}>↶</button><button title="重做" aria-label="重做" disabled={!history.canRedo()} onClick={history.redo}>↷</button></div>
+         <button title="快捷键说明" aria-label="快捷键说明" onClick={()=>setMenu(menu==='help'?null:'help')}>?</button>
+        </Panel>}
+        {menu&&<Panel position="center-right" className="fw-tool-popover nodrag nopan nowheel">
+         <button className="fw-pop-close" aria-label="关闭画布菜单" onClick={()=>setMenu(null)}>×</button>
+         {menu==='help'?<><strong>快捷键与操作</strong><dl><dt>选中 / 多选</dt><dd>单击 / 空白处左键拉框</dd><dt>平移 / 缩放</dt><dd>右键拖动 / 滚轮</dd><dt>新建自由卡片</dt><dd>双击空白处</dd><dt>展开函数</dt><dd>双击卡片 / 右上角 ＋</dd><dt>撤销 / 重做</dt><dd>Ctrl+Z / Ctrl+Shift+Z</dd><dt>删除草稿卡片与连线</dt><dd>Delete</dd></dl></>:<><strong>画布设置</strong><label>背景色<input aria-label="画布背景色" type="color" value={settings['canvas.background']} onChange={e=>{void updateSetting('canvas.background',e.target.value).catch(error=>setErrors(old=>({...old,layout:String(error)})));}}/></label><label><input type="checkbox" checked={snap} onChange={e=>setSnap(e.target.checked)}/>吸附对齐</label><label><input type="checkbox" checked={dots} onChange={e=>setDots(e.target.checked)}/>显示点阵</label><button onClick={()=>{relayout();setMenu(null);}}>重新排版</button><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>查看已归档自由卡片（{p.archivedDrafts?.filter(d=>d.kind==='free_card').length??0}）</label></>}
+        </Panel>}
+        {selectedEdge && !readOnly && !thumbnail && <Panel position="top-right"><button className="fw-reset-edge nodrag nopan" onClick={() => restoreEdge(selectedEdge)}>恢复自动</button></Panel>}
+        {((paginated && pages.length > 0) || errors.layout) && (
+          <Panel position="top-left" className="fw-top-left">
+            {paginated && pages.length > 0 && (pages.length <= 4
+              ? <div className="fw-pages nodrag nopan" role="tablist" aria-label="程序入口">{pages.map(pg => <button key={pg.key} type="button" role="tab" aria-selected={pg.key === pageKey} className={`fw-page-tab ${pg.key === pageKey ? 'is-active' : ''}`} title={pg.label} onClick={() => selectPage(pg.key)}>{pg.label}</button>)}</div>
+              : <select className="fw-page-select nodrag nopan" aria-label="程序入口" value={pageKey ?? ''} onChange={e => selectPage(e.target.value)}>{pages.map(pg => <option key={pg.key} value={pg.key}>{pg.label}</option>)}</select>)}
+            {errors.layout && <span className="fw-layout-error" role="alert">布局保存失败：{errors.layout}</span>}
+          </Panel>
+        )}
+      </ReactFlow>
+      {!!guides.length&&<svg className="fw-alignment" aria-hidden="true">{guides.map((g,i)=>{const a=rf.flowToScreenPosition(g.axis==='x'?{x:g.value,y:g.from}:{x:g.from,y:g.value}),b=rf.flowToScreenPosition(g.axis==='x'?{x:g.value,y:g.to}:{x:g.to,y:g.value}),r=frameRef.current!.getBoundingClientRect();return <line key={i} x1={a.x-r.left} y1={a.y-r.top} x2={b.x-r.left} y2={b.y-r.top}/>;})}</svg>}
+      {!model.functions.length && <div className="fw-empty">当前筛选没有匹配的函数</div>}
+    </div>
+  );
 }
-export default function Framework(p:FrameworkProps){return <ReactFlowProvider><Inner key={p.project.root} {...p}/></ReactFlowProvider>;}
+export default function Framework(p: FrameworkProps) { return <ReactFlowProvider><Inner key={p.project.root} {...p} /></ReactFlowProvider>; }

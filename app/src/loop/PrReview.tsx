@@ -400,7 +400,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
 
           <section className="lp-impact-card" aria-label="影响范围">
             <div className="lp-section-head"><h2>影响范围</h2><span className="lp-muted">函数与调用关系</span></div>
-            {p.project&&<Framework project={p.project} readOnly colors={colors} focusIds={[...new Set([...needs.flatMap(n=>n.fnId?[n.fnId]:[]),...pr.touchedFunctions,...(changes?.functions.map(f=>f.id)??[])])]} onSelect={s=>{if(s&&s.kind!=='variable')p.onLocateFunction?.(s.fnId);}} height={550}/> }
+            {p.project&&<Framework project={p.project} readOnly colors={colors} focusIds={[...new Set([...needs.flatMap(n=>n.fnId?[n.fnId]:[]),...pr.touchedFunctions,...(changes?.functions.map(f=>f.id)??[])])]} onSelect={s=>{if(s&&s.kind!=='variable')p.onLocateFunction?.(s.fnId);}} height="max(520px, calc(100dvh - 290px))"/> }
           </section>
           <div className="lp-comments-wrap">
             <div className="lp-section-head">
@@ -656,7 +656,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
               disabled={busy || !reviewReady(pr)}
               onClick={() => void run({ type: 'merge_pr', prId: pr.id, expectedHead: pr.head })}
             >
-              合并进 feat
+              {busy ? '正在处理…' : '合并进 feat'}
             </button>
           </>
         )}

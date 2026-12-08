@@ -1,8 +1,21 @@
 ﻿import type {Draft, Need, Reconcile, ProjectView} from '../api';
 import type {Step} from './frameworkModel';
+import type {Side} from './edgeSides';
+export function callDraft(project:Pick<ProjectView,'functions'|'edges'>,drafts:Draft[],from:string,to:string,fromSide?:Side,toSide?:Side,id=crypto.randomUUID()):Draft|null{
+ if(from===to||![from,to].every(id=>project.functions.some(f=>f.id===id))||project.edges.some(e=>e.kind==='call'&&e.from===from&&e.to===to)||drafts.some(d=>d.kind==='add_call'&&d.fnId===from&&d.after===to))return null;
+ return {id,kind:'add_call',fnId:from,after:to,meta:{fromFnId:from,toFnId:to,fromSide,toSide}};
+}
 export type DraftStep=Step & {draftKind?:Draft['kind'];before?:string;draftId?:string;intent?:string};
-export const draftLabels:Record<Draft['kind'],string>={modify:'你改的',add:'你加的',delete:'你删的',move:'调顺序',new_fn:'你新建的',new_thread:'你新建的',new_var:'你新建的',del_var:'你删的'};
-export function draftNeeds(drafts:Draft[]):Need[]{return drafts.map(d=>{
+export const draftLabels:Record<Draft['kind'],string>={modify:'你改的',add:'你加的',delete:'你删的',move:'调顺序',new_fn:'你新建的',new_thread:'你新建的',new_var:'你新建的',del_var:'你删的',add_call:'你加的调用',free_card:'自由卡片',free_link:'自由连线'};
+export function draftNeeds(drafts:Draft[],project?:Pick<ProjectView,'functions'>,positions:Record<string,[number,number]>={}):Need[]{return drafts.map(d=>{
+ if(d.kind==='free_card'){
+  const describe=(id:string)=>{const f=project?.functions.find(f=>id===f.id||id.startsWith(f.id+':'));if(!f)return drafts.find(c=>c.id===id)?.text??id;const offset=id===f.id?0:Number(id.slice(f.id.length+1));return `${f.name}（${f.file}:${f.line+(Number.isFinite(offset)?offset:0)}）`;};
+  const links=drafts.filter(l=>l.kind==='free_link'&&(l.from===d.id||l.to===d.id)).map(l=>describe(l.from===d.id?l.to!:l.from!));
+  const nearby=(project?.functions??[]).map(f=>{const point=positions[f.id]??Object.entries(positions).find(([id])=>id.startsWith(encodeURIComponent(f.id)+'@'))?.[1];return {f,distance:point?Math.hypot(point[0]-(d.x??0),point[1]-(d.y??0)):Infinity};}).filter(x=>x.distance<800).sort((a,b)=>a.distance-b.distance).slice(0,3).map(x=>describe(x.f.id));
+  return {id:d.id,kind:d.kind,text:`${d.text?.trim()||'空白自由卡片'}\n连接：${links.join('、')||'无'}${nearby.length?'\n附近函数：'+nearby.join('、'):''}`,canvas:{...d}};
+ }
+ if(d.kind==='free_link')return {id:d.id,kind:d.kind,text:`自由卡片关联：${d.from} → ${d.to}`,canvas:{...d}};
+ if(d.kind==='add_call')return {id:d.id,kind:d.kind,fnId:d.fnId,after:d.after,text:`让 ${d.fnId?.split('#').pop()} 调用 ${d.after?.split('#').pop()}`};
  const name=d.fnId?.split('#').pop()??d.name??'共享变量',position=typeof d.index==='number'?`第 ${d.index+1} 步`:'步骤';
  const detail=d.kind==='modify'?`「${d.before??''}」→「${d.after??''}」`:d.kind==='add'?`加入「${d.after??''}」`:d.kind==='delete'?`删除「${d.before??''}」`:d.kind==='move'?`将「${d.before??''}」移到${position}`:d.kind==='del_var'?`删除共享变量 ${d.name}`:`新建${d.kind==='new_var'?'共享变量':d.kind==='new_thread'?'线程 / 中断':'函数'} ${d.name??d.after??''}${d.kind==='new_var'&&Array.isArray(d.meta?.fnIds)&&d.meta.fnIds.length?`（${d.meta.fnIds.map(id=>String(id).split('#').pop()).join('、')} ${d.meta.access==='write'?'写':'读'}）`:''}`;
  return {id:d.id,kind:d.kind,fnId:d.kind==='new_fn'||d.kind==='new_thread'?String(d.meta?.targetId??d.fnId??''):d.fnId,stepKey:d.stepKey,before:d.kind==='del_var'?d.name:d.before,after:d.kind==='move'?String(d.index??0):d.kind==='new_var'?d.name:d.after,text:d.kind.startsWith('new_')||d.kind==='del_var'?detail:`${name} ${d.kind==='modify'?position+'：':''}${detail}`};
@@ -42,9 +55,15 @@ export function projectWithDrafts(project:ProjectView,drafts:Draft[]):ProjectVie
 
 }
 
-export function needsToDrafts(needs:Need[]):Draft[]{return needs.map(n=>({
+export function needsToDrafts(needs:Need[]):Draft[]{return needs.map(n=>n.canvas?{...n.canvas}:({
  id:n.id,kind:n.kind,fnId:n.kind==='new_fn'&&n.stepKey?n.stepKey.slice(0,n.stepKey.lastIndexOf(':')):n.fnId,stepKey:n.stepKey,before:n.before,after:n.after,
  index:n.kind==='move'?Number(n.after??0):undefined,
  name:n.kind==='new_var'?n.after:n.kind==='del_var'?n.before:n.fnId?.split('#').pop(),
  meta:{targetId:n.fnId,fnIds:n.kind==='new_var'&&n.fnId?[n.fnId]:[],access:n.text.includes(' 写')?'write':'read'}
 }));}
+
+export function issueDrafts(issues:{status:string;needs?:Need[]}[]):{pending:Draft[];archived:Draft[]}{
+ const pending:Draft[]=[],archived:Draft[]=[];
+ for(const issue of issues){const ds=needsToDrafts(issue.needs??[]);if(issue.status==='closed'||issue.status==='cancelled')archived.push(...ds.filter(d=>d.kind==='free_card'||d.kind==='free_link'));else pending.push(...ds);}
+ return {pending,archived};
+}

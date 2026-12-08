@@ -731,7 +731,7 @@ function FinalPage(p: Props) {
             disabled={busy || editing || dirty || changed || !!reason}
             onClick={() => void run({ type: 'merge_final', issueId: issue.id })}
           >
-            合入 main
+            {busy ? '正在处理…' : '合入 main'}
           </button>
         )}
       </footer>

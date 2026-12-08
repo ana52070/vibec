@@ -906,6 +906,20 @@ fn canvas_needs_roundtrip_append_and_prompt() {
 }
 
 #[test]
+fn canvas_call_draft_and_need_roundtrip() {
+    let p = repo();
+    let draft = json!({"id":"call-1","kind":"add_call","fnId":"a.cpp#f","after":"a.cpp#g","meta":{"fromFnId":"a.cpp#f","toFnId":"a.cpp#g","fromSide":"bottom","toSide":"top"}});
+    flow::save_drafts(&p, vec![serde_json::from_value(draft.clone()).unwrap()]).unwrap();
+    assert_eq!(serde_json::to_value(&flow::read_drafts(&p).unwrap()[0]).unwrap()["meta"], draft["meta"]);
+    let need = json!({"id":"call-1","kind":"add_call","fnId":"a.cpp#f","after":"a.cpp#g","text":"让 f 调用 g"});
+    let st = act(&p, json!({"type":"create_issue","title":"增加调用","needs":[need]}));
+    assert_eq!(st.issues[0].needs[0].after.as_deref(), Some("a.cpp#g"));
+    assert!(flow::read_drafts(&p).unwrap().is_empty());
+    assert!(flow::build_prompt(&p, vec![1], vec![], String::new()).unwrap().contains("让 f 调用 g"));
+    std::fs::remove_dir_all(p).unwrap();
+}
+
+#[test]
 fn canvas_drafts_shared_lock_old_data_and_annot_prompt() {
     let p=repo();
     let draft:flow::Draft=serde_json::from_value(json!({"id":"d","kind":"modify","fnId":"a.cpp#f","stepKey":"a.cpp#f:0","before":"旧","after":"新"})).unwrap();
@@ -963,4 +977,27 @@ fn canvas_fulfills_survives_storage_and_reconcile_cache_tracks_appended_needs() 
     assert_eq!(st.prs[0].reconcile.as_ref().unwrap().items.len(),2);assert_eq!(st.prs[0].reconcile.as_ref().unwrap().items[1].status,"missing");
     assert_eq!(flow::state(&p).unwrap().prs[0].fulfills,["one"]);
     git(&p,&["worktree","remove",wt.to_str().unwrap()]);std::fs::remove_dir_all(p).unwrap();
+}
+#[test]
+fn free_cards_round_trip_issue_and_prompt() {
+    let p=repo();
+    let cards=json!([
+        {"id":"card","kind":"free_card","text":"参数错误时显示帮助","x":12.5,"y":-20,"w":280,"h":160},
+        {"id":"link","kind":"free_link","from":"card","to":"a.cpp#f:0"}
+    ]);
+    flow::save_drafts(&p,serde_json::from_value(cards.clone()).unwrap()).unwrap();
+    let saved=serde_json::to_value(flow::read_drafts(&p).unwrap()).unwrap();
+    assert_eq!(saved[0]["x"],12.5);assert_eq!(saved[1]["to"],"a.cpp#f:0");
+    let needs=json!([
+        {"id":"card","kind":"free_card","text":"参数错误时显示帮助\n连接：f（a.cpp:1）\n附近函数：f（a.cpp:1）","canvas":cards[0]},
+        {"id":"link","kind":"free_link","text":"卡片关联到 f","canvas":cards[1]}
+    ]);
+    let st=act(&p,json!({"type":"create_issue","title":"帮助信息","needs":needs}));
+    assert!(st.drafts.is_empty());
+    assert_eq!(serde_json::to_value(&st.issues[0].needs).unwrap()[0]["canvas"]["w"].as_f64(),Some(280.0));
+    let prompt=flow::build_prompt(&p,vec![1],vec![],String::new()).unwrap();
+    assert!(prompt.contains("用户在画布上的自由卡片"));
+    assert!(prompt.contains("参数错误时显示帮助")&&prompt.contains("a.cpp:1")&&prompt.contains("语义需求"));
+    assert!(flow::save_drafts(&p,serde_json::from_value(json!([{"id":"bad","kind":"free_card","w":-1}])).unwrap()).is_err());
+    std::fs::remove_dir_all(p).unwrap();
 }
