@@ -1001,3 +1001,80 @@ fn free_cards_round_trip_issue_and_prompt() {
     assert!(flow::save_drafts(&p,serde_json::from_value(json!([{"id":"bad","kind":"free_card","w":-1}])).unwrap()).is_err());
     std::fs::remove_dir_all(p).unwrap();
 }
+
+
+#[test]
+fn build_prompt_full_handles_unsubmitted_drafts_and_annotate_without_duplicate_extra() {
+    assert_eq!(flow::render_unsubmitted_drafts_prompt(&[]), "");
+
+    let p = repo();
+    let _feat = issue(&p);
+    let drafts: Vec<flow::Draft> = serde_json::from_value(json!([
+        {"id": "c1", "kind": "free_card", "text": "参数校验失败提示", "x": 10.0, "y": 20.0, "w": 240.0, "h": 140.0},
+        {"id": "c2", "kind": "free_card", "text": "   ", "x": 300.0, "y": 20.0, "w": 200.0, "h": 120.0},
+        {"id": "l1", "kind": "free_link", "from": "c1", "to": "a.cpp#f:0"},
+        {"id": "m1", "kind": "modify", "fnId": "a.cpp#f", "stepKey": "a.cpp#f:0", "before": "返回1", "after": "返回校验码"},
+        {"id": "call1", "kind": "add_call", "fnId": "a.cpp#f", "after": "a.cpp#helper", "name": "helper"},
+        {"id": "fn1", "kind": "new_fn", "fnId": "a.cpp#helper", "name": "helper", "after": "辅助校验函数"}
+    ])).unwrap();
+    flow::save_drafts(&p, drafts).unwrap();
+
+    // 1. include_drafts = false（含 build_prompt_with_annotate 向后兼容）不输出未提交草稿
+    let without_drafts = flow::build_prompt_full(&p, vec![1], vec![], "附加约束".into(), None, false).unwrap();
+    assert!(!without_drafts.contains("未提交的画布草稿与自由卡片"));
+    assert!(!without_drafts.contains("参数校验失败提示"));
+    assert!(!without_drafts.contains("返回校验码"));
+    let compat = flow::build_prompt_with_annotate(&p, vec![1], vec![], "附加约束".into(), None).unwrap();
+    assert_eq!(compat, without_drafts);
+
+    // 2. 有选定 issue + include_drafts = true
+    let with_issue = flow::build_prompt_full(&p, vec![1], vec![], "附加约束".into(), None, true).unwrap();
+    assert!(with_issue.contains("## 未提交的画布草稿与自由卡片"));
+    assert!(with_issue.contains("- [自由卡片 c1] 参数校验失败提示（连接：a.cpp#f:0）"), "{with_issue}");
+    assert!(with_issue.contains("- [自由卡片 c2] 空白自由卡片"), "{with_issue}");
+    assert!(with_issue.contains("- [自由连线 l1] c1 → a.cpp#f:0"), "{with_issue}");
+    assert!(with_issue.contains("- [m1] 修改步骤（类型：modify；函数：a.cpp#f；步骤：a.cpp#f:0；原：返回1 → 新：返回校验码）"), "{with_issue}");
+    assert!(with_issue.contains("- [call1] 新增调用（类型：add_call；名称：helper；函数：a.cpp#f；新：a.cpp#helper）"), "{with_issue}");
+    assert!(with_issue.contains("- [fn1] 新建函数（类型：new_fn；名称：helper；函数：a.cpp#helper；新：辅助校验函数）"), "{with_issue}");
+    let drafts_idx = with_issue.find("## 未提交的画布草稿与自由卡片").unwrap();
+    let extra_idx = with_issue.find("## 附加要求").unwrap();
+    assert!(drafts_idx < extra_idx);
+    assert_eq!(with_issue.matches("## 附加要求").count(), 1);
+    assert_eq!(with_issue.matches("附加约束").count(), 1);
+
+    // 3. 无选定 issue / 仅草稿场景（annotate = None）仍包含 SKILL.md、固定规矩与草稿段
+    let skill = vibec_core::store::skill_path(&p);
+    let _ = std::fs::remove_file(&skill);
+    let drafts_only = flow::build_prompt_full(&p, vec![], vec![], "仅草稿附加".into(), None, true).unwrap();
+    assert!(skill.is_file());
+    assert!(drafts_only.contains(&skill.display().to_string()));
+    assert!(drafts_only.contains("## 固定规矩"));
+    assert!(drafts_only.contains("## 未提交的画布草稿与自由卡片"));
+    assert!(drafts_only.contains("参数校验失败提示"));
+    assert!(drafts_only.find("## 未提交的画布草稿与自由卡片").unwrap() < drafts_only.find("## 附加要求").unwrap());
+    assert_eq!(drafts_only.matches("## 附加要求").count(), 1);
+
+    // 4. annotate + include_drafts 同时开启（有 issue 与无 issue 两种情况）不重复输出 extra
+    let task = flow::AnnotateTask { fn_ids: vec!["a.cpp#f".into()], all_missing: true, stale: false };
+    let annot_with_issue = flow::build_prompt_full(&p, vec![1], vec![], "不重复附加".into(), Some(task.clone()), true).unwrap();
+    assert!(annot_with_issue.contains("## 未提交的画布草稿与自由卡片"));
+    assert!(annot_with_issue.contains("## 补写白话说明（annot）"));
+    assert!(annot_with_issue.find("## 未提交的画布草稿与自由卡片").unwrap() < annot_with_issue.find("## 附加要求").unwrap());
+    assert_eq!(annot_with_issue.matches("## 附加要求").count(), 1, "{annot_with_issue}");
+    assert_eq!(annot_with_issue.matches("不重复附加").count(), 1, "{annot_with_issue}");
+
+    let annot_drafts_only = flow::build_prompt_full(&p, vec![], vec![], "仅草稿标注附加".into(), Some(task), true).unwrap();
+    assert!(annot_drafts_only.contains(&skill.display().to_string()));
+    assert!(annot_drafts_only.contains("## 未提交的画布草稿与自由卡片"));
+    assert!(annot_drafts_only.contains("## 补写白话说明（annot）"));
+    assert!(annot_drafts_only.find("## 未提交的画布草稿与自由卡片").unwrap() < annot_drafts_only.find("## 附加要求").unwrap());
+    assert_eq!(annot_drafts_only.matches("## 附加要求").count(), 1, "{annot_drafts_only}");
+    assert_eq!(annot_drafts_only.matches("仅草稿标注附加").count(), 1, "{annot_drafts_only}");
+
+    // 5. drafts 为空时即使 include_drafts = true 也不输出草稿段
+    flow::save_drafts(&p, vec![]).unwrap();
+    let empty_drafts = flow::build_prompt_full(&p, vec![1], vec![], String::new(), None, true).unwrap();
+    assert!(!empty_drafts.contains("未提交的画布草稿与自由卡片"));
+
+    std::fs::remove_dir_all(p).unwrap();
+}

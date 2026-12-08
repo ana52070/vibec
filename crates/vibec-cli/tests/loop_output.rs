@@ -220,3 +220,47 @@ fn pr_summary_includes_sections_anchors_checks_and_registered_version() {
         "有效通过报告应引导合并：{accepted}"
     );
 }
+
+#[test]
+fn loop_prompt_include_drafts_renders_unsubmitted_drafts_only_when_enabled() {
+    let r = Repo::new();
+    let drafts = json!([
+        {"id": "card-cli", "kind": "free_card", "text": "CLI 草稿自由卡片", "x": 10.0, "y": 20.0, "w": 200.0, "h": 120.0},
+        {"id": "link-cli", "kind": "free_link", "from": "card-cli", "to": "main.c#main:0"},
+        {"id": "mod-cli", "kind": "modify", "fnId": "main.c#main", "stepKey": "main.c#main:0", "before": "返回0", "after": "返回错误码"},
+        {"id": "call-cli", "kind": "add_call", "fnId": "main.c#main", "after": "main.c#init", "name": "init"}
+    ]);
+    flow::save_drafts(&r.0, serde_json::from_value(drafts).unwrap()).unwrap();
+
+    let without_drafts = r.run(&["loop", "prompt", "--extra", "CLI 附加要求"]);
+    assert!(!without_drafts.contains("未提交的画布草稿与自由卡片"));
+    assert!(!without_drafts.contains("CLI 草稿自由卡片"));
+    assert!(without_drafts.contains("CLI 附加要求"));
+
+    let with_drafts = r.run(&["loop", "prompt", "--include-drafts", "--extra", "CLI 附加要求"]);
+    assert!(with_drafts.contains("未提交的画布草稿与自由卡片"), "{with_drafts}");
+    assert!(
+        with_drafts.contains("- [自由卡片 card-cli] CLI 草稿自由卡片（连接：main.c#main:0）"),
+        "{with_drafts}"
+    );
+    assert!(
+        with_drafts.contains("- [自由连线 link-cli] card-cli → main.c#main:0"),
+        "{with_drafts}"
+    );
+    assert!(
+        with_drafts.contains("mod-cli") && with_drafts.contains("返回错误码"),
+        "{with_drafts}"
+    );
+    assert!(
+        with_drafts.contains("call-cli") && with_drafts.contains("main.c#init"),
+        "{with_drafts}"
+    );
+    let drafts_pos = with_drafts.find("## 未提交的画布草稿与自由卡片").unwrap();
+    let extra_pos = with_drafts.find("## 附加要求").unwrap();
+    assert!(drafts_pos < extra_pos, "草稿段应位于附加要求之前");
+    assert_eq!(with_drafts.matches("## 附加要求").count(), 1);
+
+    let json_text: String =
+        serde_json::from_str(&r.run(&["loop", "prompt", "--include-drafts", "--json"])).unwrap();
+    assert!(json_text.contains("CLI 草稿自由卡片"));
+}
