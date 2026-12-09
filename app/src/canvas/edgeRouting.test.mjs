@@ -90,3 +90,12 @@ test('CallEdge 移除拖动专用直线退化，且卡片宽度无 CSS 过渡延
   const boxRule = css.match(/\.fw-box\s*\{[^}]*\}/)?.[0] ?? '';
   assert.equal(/transition:[^;]*\bwidth\b/.test(boxRule), false, '.fw-box 不能对 width 做 CSS 过渡，避免 ResizeObserver 测到过期句柄中心');
 });
+
+test('拖动预览在近路被挡时仍使用贴端口的圆角正交折线', () => {
+  const start = { x: 0, y: 10 }, end = { x: 260, y: 60 };
+  const points = computeCallEdgePoints(start, end, [box(100, 18, 52, 35)], 'right', 'left', 0, 1, true);
+  assert.deepEqual(points[0], start);
+  assert.deepEqual(points.at(-1), end);
+  assert.ok(roundedPath(points, 6).includes(' Q'));
+  assert.ok(points.slice(1).every((point, i) => point.x === points[i].x || point.y === points[i].y));
+});

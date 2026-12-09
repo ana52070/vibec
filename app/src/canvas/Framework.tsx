@@ -73,29 +73,29 @@ const FunctionBox = memo(({ data: d, selected }: NodeProps<FunctionNode>) => (
  </div>
 ));
 
-type RouteData = { kind?: 'call' | 'then'; points?: { x: number; y: number }[]; boxes: RouteBox[]; mode?: 'read' | 'write'; offset: number; highlight?: boolean; dim?: boolean; shared?: boolean; draft?: boolean };
+type CanvasRouteBox = RouteBox & { id: string };
+type RouteData = { kind?: 'call' | 'then'; dragPreview?: boolean; points?: { x: number; y: number }[]; boxes: CanvasRouteBox[]; mode?: 'read' | 'write'; offset: number; highlight?: boolean; dim?: boolean; shared?: boolean; draft?: boolean };
 function CallEdge(p: EdgeProps<Edge<RouteData>>) {
   const d = p.data!;
-  const local = d.boxes;
-  const points = useMemo(
-    () =>
-      d.points ??
-      computeCallEdgePoints(
-        { x: p.sourceX, y: p.sourceY },
-        { x: p.targetX, y: p.targetY },
-        local,
-        p.sourcePosition as RouteSide,
-        p.targetPosition as RouteSide,
-        d.offset,
-      ),
-    [p.sourceX, p.sourceY, p.targetX, p.targetY, p.sourcePosition, p.targetPosition, local, d.offset, d.points],
+  const { source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition } = p;
+  const { boxes, offset, points, dragPreview } = d;
+  const obstacles = useMemo(
+    () => boxes.filter(box => box.id !== source && box.id !== target),
+    [boxes, source, target],
   );
+  const path = useMemo(() => roundedPath(
+    points ?? computeCallEdgePoints(
+      { x: sourceX, y: sourceY },
+      { x: targetX, y: targetY },
+      obstacles, sourcePosition as RouteSide, targetPosition as RouteSide, offset, 1, dragPreview,
+    ), 6,
+  ), [sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, obstacles, offset, points, dragPreview]);
   const isThen = d.kind === 'then';
   const stroke = d.draft ? '#477dc0' : d.mode === 'write' ? '#4b739d' : d.mode === 'read' ? '#87709e' : isThen ? (d.highlight || p.selected ? '#647990' : '#9aa8b8') : (d.highlight || p.selected ? '#526b86' : '#8291a3');
   const opacity = d.draft ? .95 : d.mode ? .8 : d.highlight || p.selected ? .95 : d.dim ? .25 : d.shared ? .10 : isThen ? .52 : .58;
   const strokeWidth = d.draft ? 1.8 : d.mode ? 1.5 : d.highlight || p.selected ? (isThen ? 1.4 : 1.8) : (isThen ? 1.05 : 1.3);
   const strokeDasharray = d.mode === 'read' ? '3 5' : d.mode === 'write' ? '8 4' : edgeDash(d.kind);
-  return <BaseEdge id={p.id} path={roundedPath(points, 6)} markerEnd={p.markerEnd} style={{ stroke, opacity, strokeWidth, strokeDasharray }} />;
+  return <BaseEdge id={p.id} path={path} markerEnd={p.markerEnd} style={{ stroke, opacity, strokeWidth, strokeDasharray }} />;
 }
 
 const nodeTypes = { free: FreeCard, function: FunctionBox }, edgeTypes = { call: CallEdge };
@@ -158,6 +158,9 @@ function Inner(p: FrameworkProps) {
   const reconnecting = useRef<Edge | null>(null);
   const pendingConnection = useRef<{ source: string; target: string; sides: ReturnType<typeof readSides> } | null>(null);
   const drag = useRef(false), positionsRef = useRef<Positions>({ ...initialPageState.positions });
+  const [dragRouting, setDragRouting] = useState<{ nodes: AnyNode[]; moving: Set<string> } | null>(null);
+  // 拖动期间 React Flow 仍实时提供连线端点。固定障碍快照和端口，松手后统一按最终布局更新。
+  const edgeNodes = dragRouting?.nodes ?? nodes;
   const pendingLayoutSave = useRef(false);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [heights, setHeights] = useState<Map<string, number>>(new Map());
@@ -270,6 +273,7 @@ function Inner(p: FrameworkProps) {
     setHeights(new Map());
     setLaid(null);
     setNodes([]);
+    setDragRouting(null);
     setSelectedEdge(null);
     setCardMenu(null);
     setHover(null);
@@ -417,8 +421,11 @@ function Inner(p: FrameworkProps) {
     pendingViewport.current = null;
     void rf.setViewport(vp);
   }, [laid, nodes.length, rf]);
-  const geometry = nodes.map(n => `${n.id}:${n.position.x}:${n.position.y}:${n.measured?.height ?? n.initialHeight}`).join('|');
-  useEffect(()=>{p.onPositionsChange?.(Object.fromEntries(nodes.filter(n=>n.type==='function').map(n=>[n.data.fn.id,[n.position.x,n.position.y]])));},[geometry,p.onPositionsChange]);
+  const geometry = useMemo(
+    () => edgeNodes.map(n => `${n.id}:${n.position.x}:${n.position.y}:${n.measured?.height ?? n.initialHeight}`).join('|'),
+    [edgeNodes],
+  );
+  useEffect(()=>{p.onPositionsChange?.(Object.fromEntries(edgeNodes.filter(n=>n.type==='function').map(n=>[n.data.fn.id,[n.position.x,n.position.y]])));},[geometry,p.onPositionsChange]);
   useEffect(() => {
     if (!nodes.length || pendingViewport.current || (userView.current && !thumbnail)) return;
     const timer = setTimeout(() => { initialized.current = true; void rf.fitView({ padding: paginated && pages.length > 0 && !thumbnail ? { top: '28px', left: '6%', right: '6%', bottom: '52px' } : .1, maxZoom: thumbnail ? .8 : 1 }); }, 220);
@@ -437,7 +444,6 @@ function Inner(p: FrameworkProps) {
     initialized.current = false;
     persistPage({ positions: {}, viewport: undefined });
   };
-  const obstacleGeometry = nodes.map(n => `${n.position.x}:${n.position.y}:${n.measured?.width ?? n.width}:${n.measured?.height ?? n.initialHeight}`).join('|');
   const savePositions = (dragged: AnyNode[]) => {
     const next = finishPositions(savedRef.current, dragged);
     positionsRef.current = finishPositions(positionsRef.current, dragged);
@@ -445,10 +451,11 @@ function Inner(p: FrameworkProps) {
     persistPage({ positions: next });
   };
   const dragBefore=useRef<Positions>({});
-  const startNodeDrag = (event: MouseEvent | TouchEvent, node: AnyNode) => {
+  const startNodeDrag = (event: MouseEvent | TouchEvent, node: AnyNode, group: AnyNode[]) => {
     setCardMenu(null);
     userView.current = true;
     drag.current = true;
+    setDragRouting({ nodes, moving: new Set((group.length ? group : [node]).map(item => item.id)) });
     dragBefore.current = { ...savedRef.current, ...Object.fromEntries(nodes.map(n => [n.id, [n.position.x, n.position.y] as [number, number]])) };
     layoutGate.current.freeze();
     setHover(null);
@@ -460,6 +467,12 @@ function Inner(p: FrameworkProps) {
       setDupGhost(null);
     }
   };
+  const updateGuides = (next: AlignmentGuide[]) => {
+    setGuides(previous => previous.length === next.length && previous.every((guide, i) => {
+      const other = next[i];
+      return guide.axis === other.axis && guide.value === other.value && guide.from === other.from && guide.to === other.to;
+    }) ? previous : next);
+  };
   const alignNode = (_:unknown,node:AnyNode,group:AnyNode[]) => {
     const box=(n:AnyNode)=>({id:n.id,...n.position,width:n.measured?.width??n.width??BOX_WIDTH,height:n.measured?.height??n.height??DEFAULT_CARD_HEIGHT});
     if (dupDrag.current) {
@@ -467,14 +480,14 @@ function Inner(p: FrameworkProps) {
       const w = dup.draft.w ?? 280, h = dup.draft.h ?? 160;
       if (snap) {
         const result = snapAlignment({ id: '__dup__', x: dup.target.x, y: dup.target.y, width: w, height: h }, nodes.map(box), rf.getZoom());
-        setGuides(result.guides);
+        updateGuides(result.guides);
         dup.target = { ...result.position };
       }
       setDupGhost({ x: dup.target.x, y: dup.target.y, w, h, text: dup.draft.text ?? '' });
       return;
     }
     if(!snap)return;const ids=new Set((group.length?group:[node]).map(n=>n.id));
-    const result=snapAlignment(box(node),nodes.filter(n=>!ids.has(n.id)).map(box),rf.getZoom());setGuides(result.guides);
+    const result=snapAlignment(box(node),nodes.filter(n=>!ids.has(n.id)).map(box),rf.getZoom());updateGuides(result.guides);
     const dx=result.position.x-node.position.x,dy=result.position.y-node.position.y;
     if(dx===0&&dy===0)return;
     const updates=new Map((group.length?group:[node]).map(n=>[n.id,{x:n.position.x+dx,y:n.position.y+dy}]));
@@ -488,6 +501,7 @@ function Inner(p: FrameworkProps) {
       setDupGhost(null);
       setGuides([]);
       drag.current = false;
+      setDragRouting(null);
       layoutGate.current.release();
       const created = duplicateFreeCardDraft(dup.draft, dup.target, crypto.randomUUID());
       if (created) p.onDraft?.(created);
@@ -505,18 +519,28 @@ function Inner(p: FrameworkProps) {
       history.push({ undo: () => restorePositions(before), redo: () => restorePositions(after) });
     }
     for(const n of final)if(n.type==='free'&&n.data.editing)p.onDraft?.({...n.data.draft,x:n.position.x,y:n.position.y});
-    history.end();setGuides([]);drag.current = false; layoutGate.current.release();
+    history.end();setGuides([]);drag.current = false; setDragRouting(null); layoutGate.current.release();
   };
-  const routeBoxes = useMemo(() => nodes.map(n => ({ id:n.id, ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT })), [obstacleGeometry]);
+  const routeBoxes = useMemo(() => edgeNodes.map(n => ({
+    id: n.id, ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH,
+    height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT,
+  })), [edgeNodes]);
+  const movingIds = dragRouting?.moving;
+  const stationaryBoxes = useMemo(
+    () => movingIds ? routeBoxes.filter(box => !movingIds.has(box.id)) : routeBoxes,
+    [movingIds, routeBoxes],
+  );
   const edges = useMemo(() => {
-    const result: Edge<RouteData>[] = [], ids = new Set(nodes.map(n => n.id));
+    const result: Edge<RouteData>[] = [], byId = new Map(edgeNodes.map(n => [n.id, n]));
     const treeOf = new Map(forest.nodes.map(n => [n.id, n.tree]));
-    const obstacles = (from: string, to: string) => routeBoxes.filter(box=>box.id!==from&&box.id!==to);
+    const routeData = (from: string, to: string) => {
+      const dragPreview = !!movingIds && (movingIds.has(from) || movingIds.has(to));
+      return { boxes: dragPreview ? stationaryBoxes : routeBoxes, dragPreview, offset: 0 };
+    };
     const pushCall = (e: typeof forest.edges[number]) => {
       const { from, to, id, kind = 'call' } = e;
-      if (!ids.has(from) || !ids.has(to)) return;
-      const source = nodes.find(n => n.id === from)!, targetNode = nodes.find(n => n.id === to)!;
-      if (source.type !== 'function' || targetNode.type !== 'function') return;
+      const source = byId.get(from), targetNode = byId.get(to);
+      if (source?.type !== 'function' || targetNode?.type !== 'function') return;
       const box = (n: AnyNode) => ({ ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT });
       const manual = readSides(edgeLayout, id), automatic = autoSides(box(source), box(targetNode));
       const sourceSide = manual.source ?? automatic.source, targetSide = manual.target ?? automatic.target;
@@ -538,15 +562,15 @@ function Inner(p: FrameworkProps) {
         targetHandle: useDefaultPorts ? defaultTargetHandle : `target:${targetSide}`,
         type: 'call', selected: selectedEdge === id, reconnectable: !readOnly && !thumbnail,
         markerEnd: { type: MarkerType.ArrowClosed, width: isThen ? 7 : 10, height: isThen ? 7 : 10, color: markerColor },
-        data: { kind, boxes: obstacles(from, to), offset: 0, draft, highlight, dim: !!p.filter?.threads?.length && !p.filter.threads.some(r=>r===source.data.fn.id||project.threadMap.groups[r]?.includes(source.data.fn.id)) },
+        data: { kind, ...routeData(from, to), draft, highlight, dim: !!p.filter?.threads?.length && !p.filter.threads.some(r=>r===source.data.fn.id||project.threadMap.groups[r]?.includes(source.data.fn.id)) },
       });
     };
     forest.edges.forEach(pushCall);
     // 展开后，调用虚线落在对应步骤；兄弟顺序实线继续保留。
-    for(const from of nodes)if(from.type==='function'&&expanded.has(from.data.fn.id)){
+    for(const from of edgeNodes)if(from.type==='function'&&expanded.has(from.data.fn.id)){
       const caller=from.data.fn, graph=flowGraphs[caller.id];if(!graph)continue;
       for(const call of activeProject.edges.filter(e=>e.kind==='call'&&e.from===caller.id)){
-        const target=nodes.find(n=>n.type==='function'&&n.data.fn.id===call.to);if(!target||target.type!=='function')continue;
+        const target=edgeNodes.find(n=>n.type==='function'&&n.data.fn.id===call.to);if(!target||target.type!=='function')continue;
         const step=graph.items.find(i=>i.step?.calls.some(name=>[target.data.fn.id,target.data.fn.name,target.data.fn.qual].includes(name)));
         if(!step)continue;
         const existing=result.find(e=>e.source===from.id&&e.target===target.id&&e.data?.kind==='call');
@@ -554,14 +578,14 @@ function Inner(p: FrameworkProps) {
         const targetBox={...target.position,width:target.measured?.width??target.width??BOX_WIDTH,height:target.measured?.height??target.initialHeight??DEFAULT_CARD_HEIGHT};
         const sides=autoSides(stepBox,targetBox,true);
         if(existing){existing.sourceHandle=`step-source:${step.id}`;existing.targetHandle=`target:${sides.target}`;existing.zIndex=5;}
-        else result.push({id:`expanded-call:${from.id}:${target.id}`,source:from.id,target:target.id,sourceHandle:`step-source:${step.id}`,targetHandle:`target:${sides.target}`,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#8291a3'},data:{kind:'call',boxes:obstacles(from.id,target.id),offset:0}});
+        else result.push({id:`expanded-call:${from.id}:${target.id}`,source:from.id,target:target.id,sourceHandle:`step-source:${step.id}`,targetHandle:`target:${sides.target}`,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#8291a3'},data:{kind:'call',...routeData(from.id,target.id)}});
       }
     }
     const endpoint=(id:string|undefined,source:boolean,explicitSide?:Side)=>{
       if(!id)return;
-      const free=nodes.find(n=>n.id===id&&n.type==='free');
-      if(free)return {node:free.id,handle:`${source?'source':'target'}:${explicitSide??(source?'right':'left')}`};
-      const n=nodes.find(n=>n.type==='function'&&(id===n.data.fn.id||id.startsWith(n.data.fn.id+':')));
+      const free=byId.get(id);
+      if(free?.type==='free')return {node:free.id,handle:`${source?'source':'target'}:${explicitSide??(source?'right':'left')}`};
+      const n=edgeNodes.find(n=>n.type==='function'&&(id===n.data.fn.id||id.startsWith(n.data.fn.id+':')));
       if(n?.type!=='function')return;
       const step=expanded.has(n.data.fn.id)?visibleFlowStep(flowGraphs[n.data.fn.id],id):undefined;
       if(step)return {node:n.id,handle:`step-${source?'source':'target'}:${step.id}`};
@@ -572,11 +596,11 @@ function Inner(p: FrameworkProps) {
     for(const d of [...(p.drafts??[]),...(showArchived?p.archivedDrafts??[]:[])])if(d.kind==='free_link'){
       const sides=freeLinkSides(d);
       const a=endpoint(d.from,true,d.fromSide??undefined),b=endpoint(d.to,false,d.toSide??undefined);
-      if(a&&b)result.push({id:d.id,source:a.node,target:b.node,sourceHandle:a.handle||`source:${sides.source}`,targetHandle:b.handle||`target:${sides.target}`,type:'call',selected:selectedEdge===d.id,zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#477dc0'},data:{boxes:obstacles(a.node,b.node),offset:0,draft:true}});
+      if(a&&b)result.push({id:d.id,source:a.node,target:b.node,sourceHandle:a.handle||`source:${sides.source}`,targetHandle:b.handle||`target:${sides.target}`,type:'call',selected:selectedEdge===d.id,zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#477dc0'},data:{...routeData(a.node,b.node),draft:true}});
     }
 
-    return filterCanvasElements(nodes, result, hiddenIds).edges;
-  }, [activeProject, nodes, p.drafts, forest, laid, edgeLayout, selectedEdge, readOnly, thumbnail, routeBoxes, hoveredId, expanded, flowGraphs, p.filter, showArchived, p.archivedDrafts, hiddenIds, project.threadMap.groups]);
+    return filterCanvasElements(edgeNodes, result, hiddenIds).edges;
+  }, [activeProject, edgeNodes, movingIds, stationaryBoxes, p.drafts, forest, laid, edgeLayout, selectedEdge, readOnly, thumbnail, routeBoxes, hoveredId, expanded, flowGraphs, p.filter, showArchived, p.archivedDrafts, hiddenIds, project.threadMap.groups]);
   const newFreeCard=useCallback(()=>{
     if(readOnly||thumbnail||!p.onDraft)return;
     const rect=frameRef.current?.getBoundingClientRect();

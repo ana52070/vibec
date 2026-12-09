@@ -32,7 +32,7 @@ const segmentClear = (p: Point, q: Point, boxes: RouteBox[]) =>
   );
 
 /** 优先使用列间通道；被卡片阻挡时在卡片外沿的可见网格上寻找最短正交路径。 */
-export function routeFlow(start: Point, end: Point, boxes: RouteBox[], channel: number, sourceSide: number|Point, targetSide: number|Point, offset = 0): Point[] {
+export function routeFlow(start: Point, end: Point, boxes: RouteBox[], channel: number, sourceSide: number|Point, targetSide: number|Point, offset = 0, dragPreview = false): Point[] {
   const gap = 18 + offset;
   const sv=typeof sourceSide==='number'?{x:sourceSide,y:0}:sourceSide,tv=typeof targetSide==='number'?{x:targetSide,y:0}:targetSide;
   const a = { x: start.x + sv.x * gap, y: start.y + sv.y * gap };
@@ -51,6 +51,20 @@ export function routeFlow(start: Point, end: Point, boxes: RouteBox[], channel: 
   const vertical = [{ x: start.x, y: midY }, { x: end.x, y: midY }];
   if (sv.x === 0 && tv.x === 0 && Math.sign(end.y - start.y) === sv.y && sv.y === -tv.y && clearPath([start, ...vertical, end])) return compact([start, ...vertical, end]);
   if (clearPath([start, ...direct, end])) return compact([start, ...direct, end]);
+  if (dragPreview) {
+    // 拖动只尝试少量正交通道，松手后再运行完整避障。
+    const xs = [a.x, b.x, Math.min(a.x, b.x) - gap, Math.max(a.x, b.x) + gap];
+    const ys = [a.y, b.y, Math.min(a.y, b.y) - gap, Math.max(a.y, b.y) + gap];
+    for (const x of xs) {
+      const points = [start, a, { x, y: a.y }, { x, y: b.y }, b, end];
+      if (clearPath(points)) return compact(points);
+    }
+    for (const y of ys) {
+      const points = [start, a, { x: a.x, y }, { x: b.x, y }, b, end];
+      if (clearPath(points)) return compact(points);
+    }
+    return compact([start, ...direct, end]);
+  }
   // 大图只检查有限条邻近通道，避免笛卡尔网格搜索阻塞主线程。
   if(boxes.length>80){
     const candidates=[...new Set(boxes.flatMap(r=>[r.y-gap,r.y+r.height+gap]))]
@@ -131,6 +145,7 @@ export function computeCallEdgePoints(
   targetPosition: RouteSide,
   offset = 0,
   tolerance = 1,
+  dragPreview = false,
 ): Point[] {
   const sv = SIDE_VECTORS[sourcePosition];
   const tv = SIDE_VECTORS[targetPosition];
@@ -154,5 +169,5 @@ export function computeCallEdgePoints(
       return [start, end];
     }
   }
-  return routeFlow(start, end, boxes, (start.x + end.x) / 2, sv, tv, offset);
+  return routeFlow(start, end, boxes, (start.x + end.x) / 2, sv, tv, offset, dragPreview);
 }

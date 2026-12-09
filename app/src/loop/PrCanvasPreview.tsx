@@ -83,11 +83,13 @@ export default function PrCanvasPreview({ pr, highlightedIds, colors, baseline, 
           <code title={commit}>{commit.slice(0, 8)}</code>
         </div>
       </div>
-      {snapshot ? (
+      {snapshot && !enlarged ? (
         <Framework key={`${commit}:${activePage?.key ?? 'all'}:${JSON.stringify(inlineDraft)}`}
           project={inlineLayout?.project ?? snapshot.project} hiddenIds={inlineLayout?.hidden} readOnly highlightedIds={highlightedIds}
           colors={side === 'after' ? colors : undefined} loadSnapshotBlocks={loadSnapshotBlocks}
           showAllFunctions={hasOverview && !activePage} pageKey={activePage?.key} onPageChange={setPageKey} height="max(520px, calc(100dvh - 290px))" />
+      ) : snapshot ? (
+        <div aria-hidden="true" style={{ height: 'max(520px, calc(100dvh - 290px))' }} />
       ) : failure?.side === side ? (
         <div className="lp-muted" role="alert">
           读取画布失败。{failure.message}
