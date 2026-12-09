@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildChangeTree, changeMap } from './ExplorerTree.ts';
 import { breadcrumbs, parsePatch, splitRows } from './fileViewModel.ts';
-import { commitIdentity, agentIdentity } from './ui/avatarModel.ts';
+import { commitIdentity, agentIdentity, gitUserDisplayName } from './ui/avatarModel.ts';
 
 test('变更树保留删除文件与祖先，暂存和工作区同一路径只计一次', () => {
   const changes = changeMap({staged:[{path:'crates/core/a.rs',status:'M',additions:2,deletions:1}],unstaged:[{path:'crates/core/a.rs',status:'M',additions:2,deletions:1},{path:'crates/old.rs',status:'D'},{path:'new.txt',status:'U'}]});
@@ -25,10 +25,14 @@ test('差异解析保留 hunk、旧新行号和无尾换行，双栏补齐删除
   assert.equal(split[2].left.text,'old'); assert.equal(split[2].right.text,'new');
   assert.equal(split[3].left,null); assert.equal(split[3].right.text,'extra');
 });
-test('提交身份优先后端 actor，合并确认与代理提交不混淆', () => {
+test('提交身份将 vibec 统一映射为 Git 用户，真实 AI 代理与其他 Git 作者保持不变', () => {
   assert.equal(agentIdentity('vibec').icon,'vibec');
-  assert.deepEqual(commitIdentity({actor:'vibec',parents:['a','b']},'codex'),{actor:'vibec',label:'vibec（由你确认）'});
+  assert.deepEqual(commitIdentity({actor:'vibec',parents:['a','b']},'codex'),{actor:'user',label:'你'});
   assert.equal(commitIdentity({actor:'user'},'codex').actor,'user');
   assert.equal(commitIdentity({actor:'codex'},null).actor,'codex');
-  assert.equal(commitIdentity({actor:'vibec',parents:['a','b'],subject:'同步主干最新提交进 feat/1-test'}).label,'vibec');
+  assert.deepEqual(commitIdentity({actor:'vibec',parents:['a','b'],subject:'同步主干最新提交进 feat/1-test'}),{actor:'user',label:'你'});
+  assert.deepEqual(gitUserDisplayName('vibec', undefined, '听风吹雨'), {avatarName:'听风吹雨',displayName:'听风吹雨'});
+  assert.deepEqual(gitUserDisplayName('', 'vibec', '听风吹雨'), {avatarName:'听风吹雨',displayName:'听风吹雨'});
+  assert.deepEqual(gitUserDisplayName('vibec', undefined, ''), {avatarName:'',displayName:'你'});
+  assert.deepEqual(gitUserDisplayName('Alice', undefined, '听风吹雨'), {avatarName:'Alice',displayName:'Alice'});
 });

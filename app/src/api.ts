@@ -492,7 +492,7 @@ export const terminalApi = {
 };
 
 // ---------- v0.2.0 协作循环：双端统一契约 ----------
-export interface Draft { id:string; kind: 'modify'|'add'|'delete'|'move'|'new_fn'|'new_thread'|'new_var'|'del_var'|'add_call'|'free_card'|'free_link'; fnId?:string; stepKey?:string; before?:string; after?:string; index?:number; name?:string; meta?:Record<string,unknown>; text?:string; x?:number; y?:number; w?:number; h?:number; from?:string; to?:string }
+export interface Draft { id:string; kind: 'modify'|'add'|'delete'|'move'|'new_fn'|'new_thread'|'new_var'|'del_var'|'add_call'|'free_card'|'free_link'; fnId?:string; stepKey?:string; before?:string; after?:string; index?:number; name?:string; meta?:Record<string,unknown>; text?:string; x?:number; y?:number; w?:number; h?:number; from?:string; to?:string; fromSide?:'top'|'right'|'bottom'|'left'; toSide?:'top'|'right'|'bottom'|'left' }
 export interface Need {id:string;kind:Draft['kind'];fnId?:string;stepKey?:string;before?:string;after?:string;text:string;canvas?:Draft}
 export interface Reconcile {items:{needId:string;status:'ok'|'claimed_unverified'|'missing'}[];extra:string[]}
 export interface AnnotateTask {fnIds?:string[];allMissing?:boolean;stale?:boolean}

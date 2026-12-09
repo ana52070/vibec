@@ -81,6 +81,10 @@ export function defaultPromptIssues(issues: Pick<LoopIssue, 'id' | 'status' | 'n
   return issues.filter(i => i.status !== 'closed' && i.status !== 'cancelled' && (i.status === 'in_progress' || i.status === 'awaiting_sync' || i.needsTutorial || uats.some(u => u.issueId === i.id && u.report?.verdict === 'fail'))).map(i => i.id);
 }
 
+export function sortIssuesLatestFirst<T extends { id: number }>(issues: readonly T[]): T[] {
+  return [...issues].sort((a, b) => b.id - a.id);
+}
+
 
 /** 按用户需要处理的事项组织收件箱。 */
 export function inboxGroups(state: { issues: LoopIssue[]; prs: SmallPr[] }) {

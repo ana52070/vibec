@@ -123,3 +123,16 @@ test('画布不再绘制共享变量节点与变量边，同时保留模型与�
   const steps = blockSteps(baseProject.functions[0], [{ kind: 'stmt', line: 12, endLine: 12, code: 'g_alarm = 1;' }]);
   assert.equal(variableAccessSteps(steps, 'g_alarm')[0].write, true);
 });
+
+test('移除右侧检查器顶栏隐藏函数/笔记/代码检查标签，保留独立入口与左栏右键恢复', () => {
+  const app = fs.readFileSync(path.join(import.meta.dirname, '../App.tsx'), 'utf8');
+  assert.equal(app.includes('v3-inspector-tabs'), false, '右侧检查器顶栏不应再显示切换标签栏');
+  assert.equal(app.includes("setRail('hidden')"), false, '隐藏函数后不再切入已移除的隐藏标签页');
+  assert.equal(app.includes('onAddToNotes={appendProjectNote}'), true, '终端添加笔记入口应继续保留');
+  assert.equal(app.includes('sb-checks'), true, '状态栏代码检查独立入口应继续保留');
+  assert.equal(app.includes('onRestoreFunction={restoreCanvasFunction}'), true, '左栏应接入恢复隐藏函数回调');
+
+  const sidebar = fs.readFileSync(path.join(import.meta.dirname, 'CanvasSidebar.tsx'), 'utf8');
+  assert.equal(sidebar.includes('onContextMenu'), true, '左栏线程与调用函数项应支持右键恢复已隐藏函数');
+  assert.equal(sidebar.includes('恢复显示'), true);
+});

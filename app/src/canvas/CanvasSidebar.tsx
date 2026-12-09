@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { shortName, type Draft, type Fn, type Global, type ProjectView } from '../api';
 import { entryLabel, isInterrupt, type FrameworkFilter } from './frameworkModel';
-import type { ProgramPage } from './programPages';
+import { splitPageLabel, type ProgramPage } from './programPages';
 import { draftLabels } from './draftModel';
+import ContextMenu, { type MenuItem, type MenuState } from '../ContextMenu';
+import { MI } from '../menuIcons';
 import './framework.css';
 
 export interface CanvasSidebarProps {
@@ -16,9 +18,12 @@ export interface CanvasSidebarProps {
   onOnlyChange: (only: FrameworkFilter['only']) => void;
   selected: string | null;
   hiddenIds?: ReadonlySet<string>;
+  onRestoreFunction?: (fnId: string) => void;
+  onRestoreAllFunctions?: () => void;
   onSelectFunction: (fnId: string) => void;
   onSelectVariable: (varName: string) => void;
   drafts: Draft[];
+  draftIssueIds?: Record<string, number>;
   onCreateFreeCard?: () => void;
 }
 
@@ -53,6 +58,7 @@ interface DraftSummaryItem {
   id: string;
   label: string;
   text: string;
+  issueId?: number;
   fnId?: string;
   varName?: string;
 }
@@ -82,13 +88,17 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
     onOnlyChange,
     selected,
     hiddenIds,
+    onRestoreFunction,
+    onRestoreAllFunctions,
     onSelectFunction,
     onSelectVariable,
     drafts,
+    draftIssueIds,
     onCreateFreeCard,
   } = props;
 
   const activeOnly: NonNullable<FrameworkFilter['only']> = only ?? 'all';
+  const [fnMenu, setFnMenu] = useState<MenuState | null>(null);
 
   const pageFunctions = useMemo(() => {
     const nonLib = project.functions.filter(f => !f.library);
@@ -292,9 +302,10 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
 
     return drafts.map(d => {
       const label = draftLabels[d.kind] ?? d.kind;
+      const issueId = draftIssueIds?.[d.id];
       if (d.kind === 'free_card') {
         const firstLine = d.text?.split(/\r?\n/).map(s => s.trim()).find(Boolean) || '空白自由卡片';
-        return { id: d.id, label, text: firstLine };
+        return { id: d.id, label, text: firstLine, issueId };
       }
       if (d.kind === 'free_link') {
         const fromId = d.from && byId.has(d.from) ? d.from : undefined;
@@ -302,6 +313,7 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
           id: d.id,
           label,
           text: `${resolveEndpoint(d.from)} → ${resolveEndpoint(d.to)}`,
+          issueId,
           fnId: fromId,
         };
       }
@@ -310,12 +322,13 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
           id: d.id,
           label,
           text: `${fnName(d.fnId)} → ${fnName(d.after)}`,
+          issueId,
           fnId: d.fnId,
         };
       }
       if (d.kind === 'new_var' || d.kind === 'del_var') {
         const varName = d.name ?? d.after ?? d.before ?? '共享变量';
-        return { id: d.id, label, text: varName, varName };
+        return { id: d.id, label, text: varName, issueId, varName };
       }
       if (d.kind === 'new_fn' || d.kind === 'new_thread') {
         const targetId = typeof d.meta?.targetId === 'string' ? d.meta.targetId : d.fnId;
@@ -323,6 +336,7 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
           id: d.id,
           label,
           text: d.name ?? d.after ?? '新函数',
+          issueId,
           fnId: targetId,
         };
       }
@@ -330,10 +344,11 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
         id: d.id,
         label,
         text: `${fnName(d.fnId)} · ${d.after ?? d.before ?? '步骤调整'}`,
+        issueId,
         fnId: d.fnId,
       };
     });
-  }, [drafts, project.functions, byId]);
+  }, [drafts, draftIssueIds, project.functions, byId]);
 
   const [openMap, setOpenMap] = useState<Record<string, boolean>>({});
   const [varsOpen, setVarsOpen] = useState(() => sharedVars.length > 0 && sharedVars.length <= 6);
@@ -373,24 +388,32 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
 
   return (
     <nav className="fw-sidebar" aria-label="画布工程导航">
-      {pages.length > 1 && (
+      {pages.length > 0 && (
         <section className="fw-sb-block">
           <div className="fw-sb-head">
             <span>程序入口</span>
             <span className="fw-sb-count">{pages.length}</span>
           </div>
-          <select
-            className="fw-sb-select"
-            aria-label="程序入口"
-            value={activePage?.key ?? pages[0]?.key ?? ''}
-            onChange={e => onPageChange(e.target.value)}
-          >
-            {pages.map(pg => (
-              <option key={pg.key} value={pg.key}>
-                {pg.label}
-              </option>
-            ))}
-          </select>
+          <div className="fw-sb-pages" role="listbox" aria-label="程序入口">
+            {pages.map(pg => {
+              const active = pg.key === (activePage?.key ?? pages[0]?.key);
+              const { name, file } = splitPageLabel(pg.label);
+              return (
+                <button
+                  key={pg.key}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  className={`fw-sb-page-btn ${active ? 'is-active' : ''}`}
+                  title={pg.label}
+                  onClick={() => onPageChange(pg.key)}
+                >
+                  <span className="fw-sb-page-name">{name}</span>
+                  {file && <span className="fw-sb-page-file">{file}</span>}
+                </button>
+              );
+            })}
+          </div>
         </section>
       )}
 
@@ -473,15 +496,35 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
                     <div className="fw-sb-fn-list">
                       {group.functions.map(fn => {
                         const isSelected = selected === fn.id;
-                        const isHidden = hiddenIds?.has(fn.id);
+                        const isHidden = !!hiddenIds?.has(fn.id);
                         const findingCount = findingCountsByFn.get(fn.id) ?? 0;
                         return (
                           <button
                             key={fn.id}
                             type="button"
                             className={`fw-sb-fn ${isSelected ? 'is-selected' : ''} ${isHidden ? 'is-hidden' : ''}`}
-                            title={fn.annotation?.summary || fn.file}
+                            title={isHidden ? `${fn.annotation?.summary || fn.file}\n（已隐藏，右键恢复显示）` : (fn.annotation?.summary || fn.file)}
                             onClick={() => onSelectFunction(fn.id)}
+                            onContextMenu={e => {
+                              if (!isHidden || !onRestoreFunction) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const items: MenuItem[] = [
+                                {
+                                  label: '恢复显示',
+                                  icon: MI.eye,
+                                  onClick: () => onRestoreFunction(fn.id),
+                                },
+                              ];
+                              if ((hiddenIds?.size ?? 0) > 1 && onRestoreAllFunctions) {
+                                items.push({
+                                  label: `恢复全部已隐藏 (${hiddenIds!.size})`,
+                                  icon: MI.refresh,
+                                  onClick: onRestoreAllFunctions,
+                                });
+                              }
+                              setFnMenu({ x: e.clientX, y: e.clientY, items });
+                            }}
                           >
                             <span className="fw-sb-fn-name">{shortName(fn)}</span>
                             <span className="fw-sb-indicators">
@@ -578,12 +621,13 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
               {draftItems.map(item => {
                 const canJumpFn = !!(item.fnId && byId.has(item.fnId));
                 const canJumpVar = !!(item.varName && globalNames.has(item.varName));
+                const lockTag = item.issueId !== undefined ? <span className="fw-sb-draft-lock">#{item.issueId} · 待 PR</span> : null;
                 if (canJumpFn || canJumpVar) {
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      className="fw-sb-draft-item is-clickable"
+                      className={`fw-sb-draft-item is-clickable ${item.issueId !== undefined ? 'is-locked' : ''}`}
                       title={item.text}
                       onClick={() => {
                         if (canJumpFn && item.fnId) onSelectFunction(item.fnId);
@@ -591,13 +635,15 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
                       }}
                     >
                       <span className="fw-sb-draft-kind">{item.label}</span>
+                      {lockTag}
                       <span className="fw-sb-draft-text">{item.text}</span>
                     </button>
                   );
                 }
                 return (
-                  <div key={item.id} className="fw-sb-draft-item" title={item.text}>
+                  <div key={item.id} className={`fw-sb-draft-item ${item.issueId !== undefined ? 'is-locked' : ''}`} title={item.text}>
                     <span className="fw-sb-draft-kind">{item.label}</span>
+                    {lockTag}
                     <span className="fw-sb-draft-text">{item.text}</span>
                   </div>
                 );
@@ -608,6 +654,7 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
           )}
         </div>
       </details>
+      {fnMenu && <ContextMenu {...fnMenu} onClose={() => setFnMenu(null)} />}
     </nav>
   );
 }

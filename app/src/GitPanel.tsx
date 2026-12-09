@@ -1,6 +1,6 @@
 import AgentAvatar from './ui/AgentAvatar';
 import UserAvatar from './ui/UserAvatar';
-import {commitIdentity} from './ui/avatarModel';
+import { commitIdentity, gitUserDisplayName } from './ui/avatarModel';
 // 右栏 Git：提交列表（像 codeg：分支 / 作者筛选，悬停预览、单击锁定、› 展开改动的函数）和未提交改动
 import { useMemo, useRef, useState } from "react";
 import { api, type ChangedFn, type Changes, type FileStatus, type GitInfo, type GitStatus } from "./api";
@@ -164,19 +164,21 @@ export function CommitsPanel(p: CommitsProps) {
       <div className="gp-hint">悬停预览 · 单击在画布上锁定高亮 · › 展开改动的函数</div>
       {!info.base && <div className="gc-note">{info.commits.length ? "当前无可比较的主线，本分支全部改动不可用" : "尚无提交，首次提交后可按提交审阅"}</div>}
       {(!p.logRef || p.logRef === info.branch || p.logRef === "HEAD") && info.base && info.ahead > 0 && row("branch", `本分支全部改动（相对 ${info.base}）`, <>{info.ahead} 个提交 + 未提交</>, undefined, true)}
-      {info.commits.map((c, i) =>
-        row(
+      {info.commits.map((c, i) => {
+        const identity = commitIdentity(c);
+        const userDisplay = gitUserDisplayName(c.author);
+        return row(
           c.sha,
           c.subject,
           <>
-            {c.actor === 'vibec' ? <AgentAvatar agent="vibec" size={18}/> : c.actor && c.actor !== 'user' ? <AgentAvatar agent={c.actor} size={18}/> : <UserAvatar name={c.author} size={18}/>} {c.actor && c.actor !== 'user' ? commitIdentity(c).label : c.author} · {ago(c.time)}
+            {identity.actor !== 'user' ? <AgentAvatar agent={identity.actor} size={18}/> : <UserAvatar name={userDisplay.avatarName} size={18}/>} {identity.actor !== 'user' ? identity.label : userDisplay.displayName} · {ago(c.time)}
           </>,
           c.short,
           false,
           graph.rows[i],
           c.refs,
-        ),
-      )}
+        );
+      })}
       {info.commits.length === 0 && <div className="gp-empty">没有提交</div>}
     </div>
   );

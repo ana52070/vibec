@@ -17,7 +17,7 @@ const Context = createContext<{
   items: ContextItem[];
   expanded: boolean;
   lastAddedAt: number | null;
-  add: (item: ContextItem) => void;
+  add: (item: ContextItem, activate?: boolean) => void;
   remove: (kind: ContextItem['kind'], id: ContextItem['id']) => void;
   clearItems: () => void;
   setExpanded: (expanded: boolean) => void;
@@ -47,10 +47,10 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
     }
   }, [history]);
 
-  const add = useCallback((item: ContextItem) => {
+  const add = useCallback((item: ContextItem, activate = true) => {
     setItems(old => addContextItem(old, item));
-    setExpanded(true);
-    setLastAddedAt(Date.now());
+    if (activate) setExpanded(true);
+    if (activate) setLastAddedAt(Date.now());
   }, []);
 
   const remove = useCallback((kind: ContextItem['kind'], id: ContextItem['id']) => {

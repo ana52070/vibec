@@ -1,7 +1,7 @@
 // 竖向 Git 树：左侧是分支车道（最新在上），右侧每个提交一行：说明 + issue / PR 状态胶囊 + 作者时间 + SHA。
 import UserAvatar from '../ui/UserAvatar';
-import AgentAvatar, { AgentIdentity } from '../ui/AgentAvatar';
-import { commitIdentity } from '../ui/avatarModel';
+import { AgentIdentity } from '../ui/AgentAvatar';
+import { commitIdentity, gitUserDisplayName } from '../ui/avatarModel';
 import { useMemo, type CSSProperties } from 'react';
 import { issueColor } from './taskModel';
 import type { LoopState } from '../api';
@@ -86,6 +86,7 @@ export default function GitTree({
           {model.rows.map(r => {
             const pr = state.prs.find(p => p.head === r.commit.sha || p.mergedSha === r.commit.sha);
             const identity = commitIdentity(r.commit, pr?.agent);
+            const userDisplay = gitUserDisplayName(r.commit.author, authors[r.commit.sha], state.userName);
             const tone = r.tone;
             const color = r.owner.kind === 'issue' ? issueColor(r.owner.issueId) : TONE[tone];
             const active = same(r.select, selected);
@@ -162,17 +163,12 @@ export default function GitTree({
                   ))}
                 </div>
                 <span className="gt-time">
-                  {identity.actor === 'vibec' ? (
-                    <span className="ui-identity">
-                      <AgentAvatar agent="vibec" size={20} />
-                      <span>{identity.label}</span>
-                    </span>
-                  ) : identity.actor !== 'user' ? (
+                  {identity.actor !== 'user' ? (
                     <AgentIdentity agent={identity.actor} size={20} />
                   ) : (
                     <span className="ui-identity">
-                      <UserAvatar name={r.commit.author || authors[r.commit.sha] || state.userName} size={20} />
-                      <span>{r.commit.author || authors[r.commit.sha] || state.userName || '你'}</span>
+                      <UserAvatar name={userDisplay.avatarName} size={20} />
+                      <span>{userDisplay.displayName}</span>
                     </span>
                   )}
                   <span>{ago(r.commit.time)}</span>

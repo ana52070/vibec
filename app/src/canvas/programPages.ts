@@ -4,6 +4,12 @@ import { FRAMEWORK_VIEW } from './frameworkModel.ts';
 export interface ProgramPage { key:string; label:string; roots:string[]; ids:Set<string> }
 export interface PageState { positions:Record<string,[number,number]>; expanded:string[]; expandedTools:string[]; viewport?:{x:number;y:number;zoom:number} }
 
+export function splitPageLabel(label: string): { name: string; file: string } {
+  const idx = label.indexOf(' · ');
+  if (idx < 0) return { name: label, file: '' };
+  return { name: label.slice(0, idx), file: label.slice(idx + 3) };
+}
+
 const interrupt=(name:string)=>/(?:IRQHandler|ISR|interrupt|(?:SysTick|HardFault|PendSV)_Handler)/i.test(name);
 const secondary=(file:string)=>{
   const parts=file.replaceAll('\\','/').split('/');

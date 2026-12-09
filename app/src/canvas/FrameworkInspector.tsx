@@ -150,6 +150,7 @@ interface Props {
   version: number;
   loopState?: LoopState | null;
   drafts?: Draft[];
+  draftIssueIds?: Record<string, number>;
   editing?: boolean;
   expandedTools?: string[];
   onDraft?: (d: Draft) => void;
@@ -305,8 +306,10 @@ export default function FrameworkInspector(p: Props) {
       const s = raw as DraftStep;
       const active = step?.id === s.id;
       const hovered = hoveredStep?.id === s.id;
-      const showMeta = s.block.line > 0 || s.calls.length > 0 || !!(p.editing && p.onDraft && fn);
-      const isEditingThis = editor?.step?.id === s.id && !editor.add;
+      const lockedIssueId = s.draftId ? p.draftIssueIds?.[s.draftId] : undefined;
+      const isLockedDraft = lockedIssueId !== undefined;
+      const showMeta = s.block.line > 0 || s.calls.length > 0 || !!(!isLockedDraft && p.editing && p.onDraft && fn);
+      const isEditingThis = !isLockedDraft && editor?.step?.id === s.id && !editor.add;
       const stepButtons = [
         ['✎', '改写这一步'],
         ['↑', '上移'],
@@ -319,7 +322,7 @@ export default function FrameworkInspector(p: Props) {
       return (
         <div key={s.id} className="fw-ins-step-node">
           <div
-            className={`fw-ins-step ${s.block.kind === 'if' || s.block.kind === 'switch' ? 'decision' : ''} ${s.missing ? 'missing' : ''} ${active ? 'selected' : ''} ${hovered ? 'is-hovered' : ''} ${s.draftKind ? 'draft-' + s.draftKind : ''}`}
+            className={`fw-ins-step ${s.block.kind === 'if' || s.block.kind === 'switch' ? 'decision' : ''} ${s.missing ? 'missing' : ''} ${active ? 'selected' : ''} ${hovered ? 'is-hovered' : ''} ${s.draftKind ? 'draft-' + s.draftKind : ''} ${isLockedDraft ? 'is-locked' : ''}`}
             style={{ marginLeft: depth * 12 }}
             role="button"
             tabIndex={0}
@@ -338,7 +341,7 @@ export default function FrameworkInspector(p: Props) {
               if (fn) onSelect({ kind: 'step', fnId: fn.id, step: s });
             }}
           >
-            {s.draftKind && <small className="fw-draft-label">{draftLabels[s.draftKind]}</small>}
+            {s.draftKind && <small className="fw-draft-label"><span>{draftLabels[s.draftKind]}</span>{isLockedDraft && <span className="fw-draft-lock">#{lockedIssueId} · 待 PR</span>}</small>}
             {s.before && s.before !== s.text && <del className="fw-before">{s.before}</del>}
             {isEditingThis ? (
               inlineInput()
@@ -359,7 +362,7 @@ export default function FrameworkInspector(p: Props) {
                     </span>
                   )}
                 </div>
-                {p.editing && p.onDraft && fn && (
+                {!isLockedDraft && p.editing && p.onDraft && fn && (
                   <div
                     className="fw-ins-step-actions"
                     onClick={e => e.stopPropagation()}

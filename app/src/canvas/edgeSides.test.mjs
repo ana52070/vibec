@@ -4,7 +4,7 @@ import * as sides from './edgeSides.ts';
 import {routeFlow} from './routing.ts';
 const box=(x,y,width=224,height=100)=>({x,y,width,height});
 test('按四个主方向与斜向选择面对面的边，展开步骤只从左右出线',()=>{
- for(const [x,y,source,target] of [[400,0,'right','left'],[-400,0,'left','right'],[0,300,'bottom','top'],[0,-300,'top','bottom'],[400,200,'right','left'],[100,400,'bottom','top']]){
+ for(const [x,y,source,target] of [[400,0,'right','left'],[-400,0,'left','right'],[0,300,'bottom','top'],[0,-300,'top','bottom'],[400,200,'right','left'],[100,400,'bottom','top']]) {
   assert.deepEqual(sides.autoSides(box(0,0),box(x,y)),{source,target});
  }
  assert.deepEqual(sides.autoSides(box(0,0),box(-400,500),true),{source:'left',target:'top'});
@@ -49,4 +49,13 @@ test('上下端口路由保持正交且绕开中间卡片',()=>{
 test('顺序边始终实线，调用及自由关联使用虚线',async()=>{
  const {edgeDash}=await import('./edgeSides.ts');
  assert.equal(edgeDash('then'),undefined);assert.equal(edgeDash('call'),'7 5');
+});
+test('自由连线四向端口解析兼容旧左右默认端口，并阻止自环与重复连接',()=>{
+ assert.deepEqual(sides.freeLinkSides({fromSide:'top',toSide:'bottom'}),{source:'top',target:'bottom'});
+ assert.deepEqual(sides.freeLinkSides({}),{source:'right',target:'left'});
+ assert.deepEqual(sides.freeLinkSides({fromSide:'bottom'}),{source:'bottom',target:'left'});
+ assert.equal(sides.canConnectFreeLink([],'c1','c1'),false);
+ assert.equal(sides.canConnectFreeLink([{kind:'free_link',from:'c1',to:'c2'}],'c1','c2'),false);
+ assert.equal(sides.canConnectFreeLink([{kind:'free_link',from:'c1',to:'c2'}],'c2','c1'),true);
+ assert.equal(sides.canConnectFreeLink([{kind:'free_card',id:'c1'}],'c1','c2'),true);
 });

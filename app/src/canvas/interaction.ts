@@ -1,10 +1,68 @@
+import type { Draft } from '../api';
+
 export type Positions = Record<string, [number, number]>;
 export interface SnapBox { id: string; x: number; y: number; width: number; height: number }
 export interface AlignmentGuide { axis: 'x' | 'y'; value: number; from: number; to: number }
 export const RIGHT_PAN_THRESHOLD_PX = 4;
+export const TOOLBAR_DRAG_THRESHOLD_PX = 5;
+export const DUPLICATE_DRAG_MIN_OFFSET_PX = 4;
+
+export interface ScreenRect { left: number; top: number; right: number; bottom: number }
 
 export function shouldOpenContextMenuAfterPan(state: { distancePx: number; comboPanned: boolean }): boolean {
   return !state.comboPanned && state.distancePx <= RIGHT_PAN_THRESHOLD_PX;
+}
+
+export function isPointInsidePane(
+  point: { x: number; y: number },
+  paneRect: ScreenRect,
+  toolbarRect?: ScreenRect | null,
+): boolean {
+  if (point.x < paneRect.left || point.x > paneRect.right || point.y < paneRect.top || point.y > paneRect.bottom) {
+    return false;
+  }
+  if (
+    toolbarRect &&
+    point.x >= toolbarRect.left &&
+    point.x <= toolbarRect.right &&
+    point.y >= toolbarRect.top &&
+    point.y <= toolbarRect.bottom
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function freeCardFromDrop(
+  flowPoint: { x: number; y: number },
+  size = { w: 280, h: 160 },
+): { x: number; y: number; w: number; h: number } {
+  return {
+    x: flowPoint.x - size.w / 2,
+    y: flowPoint.y - size.h / 2,
+    w: size.w,
+    h: size.h,
+  };
+}
+
+export function duplicateFreeCardDraft(
+  source: Draft,
+  drop: { x: number; y: number },
+  newId: string,
+): Draft | null {
+  if (source.kind !== 'free_card') return null;
+  if (Math.hypot(drop.x - (source.x ?? 0), drop.y - (source.y ?? 0)) < DUPLICATE_DRAG_MIN_OFFSET_PX) {
+    return null;
+  }
+  return {
+    id: newId,
+    kind: 'free_card',
+    text: source.text ?? '',
+    x: drop.x,
+    y: drop.y,
+    w: source.w ?? 280,
+    h: source.h ?? 160,
+  };
 }
 
 export function snapAlignment(moving: SnapBox, others: SnapBox[], zoom: number, threshold = 6) {

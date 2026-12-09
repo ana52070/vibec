@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diffLines, stackFor, finalMergeReason, defaultPromptIssues, otherHunks } from './loop/pageModel.ts';
+import { diffLines, stackFor, finalMergeReason, defaultPromptIssues, otherHunks, sortIssuesLatestFirst } from './loop/pageModel.ts';
 
 test('差异保留旧新绝对行号，删除行不冒充新行', () => {
   assert.deepEqual(diffLines('a\nb', 'a\nc', 10, 20), [
@@ -29,4 +29,11 @@ test('函数外改动按行过滤，同一文件的宏仍出现在其他改动',
   const hunks = [{header:'@@ -1,2 +1,2 @@',lines:['-#define X 1','+#define X 2',' void f() {}']}, {header:'@@ -10 +10 @@',lines:['-old','+new']}];
   const out = otherHunks(hunks, [{oldLine:10,line:10,old:'old',new:'new'}]);
   assert.equal(out.length,1); assert.equal(out[0].lines[0], '-#define X 1');
+});
+test('全部 issue 按最新编号降序排列且不原地修改共享数组', () => {
+  const issues = [{id:1,title:'a'},{id:3,title:'c'},{id:2,title:'b'}];
+  const snapshot = structuredClone(issues);
+  const sorted = sortIssuesLatestFirst(issues);
+  assert.deepEqual(sorted.map(i => i.id), [3, 2, 1]);
+  assert.deepEqual(issues, snapshot);
 });

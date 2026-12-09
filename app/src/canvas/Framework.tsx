@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Background, BaseEdge, ConnectionMode, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useNodesState, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
+import { Background, BaseEdge, ConnectionMode, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow, useNodesState, useUpdateNodeInternals, type Connection, type Edge, type EdgeProps, type Node, type NodeChangeset, type NodeProps } from '@xyflow/react';
 import { api, type Block, type Draft, type Fn, type LoopState, type ProjectView } from '../api';
 import PrBadges from './PrBadges';
 import { functionProgress, type FunctionPr } from './progress';
 import { computeCallEdgePoints, roundedPath, type RouteBox, type RouteSide } from './routing';
-import { finishPositions, RIGHT_PAN_THRESHOLD_PX, shouldOpenContextMenuAfterPan, snapAlignment, type AlignmentGuide, type Positions } from './interaction';
+import { duplicateFreeCardDraft, finishPositions, freeCardFromDrop, isPointInsidePane, RIGHT_PAN_THRESHOLD_PX, shouldOpenContextMenuAfterPan, snapAlignment, TOOLBAR_DRAG_THRESHOLD_PX, type AlignmentGuide, type Positions } from './interaction';
 import { blockSteps, BOX_WIDTH, frameworkModel, functionSummary, orderedCallIds, FRAMEWORK_VIEW, entryLabel, type FrameworkFilter, type Step } from './frameworkModel';
 import { createBlockLoader } from './blockLoader';
 import './framework.css';
@@ -17,7 +17,7 @@ import { buildCallForest, DEFAULT_CARD_HEIGHT, protectedFunctionIds, instanceCal
 import { createElkLayout } from './elkLayout';
 import { createLayoutGate } from './layoutGate';
 import { applyStepDrafts, callDraft, type ReconcileColor } from './draftModel';
-import { autoSides, edgeDash, EDGE_SIDES_VIEW, handleSide, readSides, reconnectedSides, SIDES, writeSides } from './edgeSides';
+import { autoSides, canConnectFreeLink, edgeDash, EDGE_SIDES_VIEW, freeLinkSides, handleSide, readSides, reconnectedSides, SIDES, writeSides, type Side } from './edgeSides';
 import { pageForFunction, pageProject, programPages, readPageState, type PageState } from './programPages';
 import { expandedStepBox } from './edgeSides';
 import { resolveExpandCollisions } from './expandPush';
@@ -32,6 +32,7 @@ export const loadFunctionBlocks = (root: string, fn: Fn) => loadBlocks(`${root}:
 export type FrameworkSelection = { kind: 'function'; fnId: string } | { kind: 'step'; fnId: string; step: Step } | { kind: 'variable'; name: string };
 export interface FrameworkProps {
   onPositionsChange?: (positions: Positions) => void; editableDraftIds?: string[];
+  draftIssueIds?: Record<string, number>;
   history?: CanvasHistory; onRemoveDrafts?: (ids: string[]) => void; archivedDrafts?: Draft[];
   drafts?: Draft[]; editing?: boolean; colors?: Record<string, ReconcileColor>; intents?: Record<string, string>; onDraft?: (d: Draft) => void; onNewFunction?: (fn: Fn, step: Step) => void; onAnnotate?: (id: string) => void;
   project: ProjectView; showAllFunctions?: boolean; focusIds?: string[]; readOnly?: boolean; thumbnail?: boolean; height?: number | string;
@@ -65,6 +66,7 @@ const FunctionBox = memo(({ data: d, selected }: NodeProps<FunctionNode>) => (
   <div className="fw-header"><strong title={d.fn.name}>{d.fn.name}{!d.fn.name.endsWith(')')&&'()'}</strong><div className="fw-badges nodrag nopan"><PrBadges prs={d.prs}/></div>
    {!d.thumbnail&&<button className="fw-expand nodrag nopan" aria-label={`${d.expanded?'收起':'展开'} ${d.fn.name}`} aria-expanded={d.expanded} onClick={e=>{e.stopPropagation();d.toggle();}}>{d.expanded?'−':'＋'}</button>}
   </div>
+  {d.intent && <div className="fw-intent-badge" title={d.intent}>{d.intent}</div>}
   <p className="fw-summary" title={d.fn.annotation?.summary}>{functionSummary(d.fn.annotation?.summary)}</p>
   {d.expanded&&(d.graph?<FlowContents graph={d.graph} pick={s=>d.pick(s)} toggle={d.toggleDeep} editing={d.editing} marker={'flow-'+encodeURIComponent(d.fn.id).replaceAll('%','_')}/>:<button className="nodrag nopan" onClick={e=>{e.stopPropagation();d.load();}}>{d.error?'加载失败，重试':'正在读取步骤…'}</button>)}
  </div>
@@ -117,6 +119,11 @@ function Inner(p: FrameworkProps) {
   const activeProject = useMemo(() => activePage ? pageProject(project, activePage) : project, [project, activePage]);
   const initialPageState = useMemo(() => paginated && pageKey ? readPageState(project, pageKey) : { positions: {}, expanded: [], expandedTools: [] }, []);
   const frameRef = useRef<HTMLDivElement>(null);
+  const newCardBtnRef = useRef<HTMLButtonElement>(null);
+  const suppressNewCardClick = useRef(false);
+  const [toolbarGhost, setToolbarGhost] = useState<{ left: number; top: number; w: number; h: number } | null>(null);
+  const dupDrag = useRef<{ id: string; origin: { x: number; y: number }; target: { x: number; y: number }; draft: Draft } | null>(null);
+  const [dupGhost, setDupGhost] = useState<{ x: number; y: number; w: number; h: number; text: string } | null>(null);
   const pan = useRef<{ pointer: number; x: number; y: number; viewport: { x: number; y: number; zoom: number }; moved: boolean } | null>(null);
   const suppressContextMenu = useRef(false);
   const comboPanned = useRef(false);
@@ -126,7 +133,7 @@ function Inner(p: FrameworkProps) {
   const [expanded,setExpanded] = useState<Set<string>>(()=>new Set(initialPageState.expanded));
   const settings=useSettings();
   const [deepOpen,setDeepOpen] = useState<Set<string>>(new Set());
-  const fitCanvas=()=>rf.fitView({padding:thumbnail ? .1 : {top:'64px',left:'30px',right:'70px',bottom:'28px'},maxZoom:1});
+  const fitCanvas=()=>rf.fitView({padding:thumbnail ? .1 : {top:'28px',left:'30px',right:'70px',bottom:'28px'},maxZoom:1});
   const [snap,setSnap] = useState(true), [dots,setDots] = useState(true), [foldTools,setFoldTools] = useState(false), [menu,setMenu] = useState<'settings'|'help'|null>(null), [showArchived,setShowArchived] = useState(false);
   const [ready,setReady] = useState(false);
   const [guides,setGuides] = useState<AlignmentGuide[]>([]);
@@ -153,7 +160,22 @@ function Inner(p: FrameworkProps) {
   const pendingLayoutSave = useRef(false);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [heights, setHeights] = useState<Map<string, number>>(new Map());
-  const onNodesChange = useCallback((changes: Parameters<typeof applyChanges>[0]) => { applyChanges(changes); }, [applyChanges]);
+  const onNodesChange = useCallback((changes: NodeChangeset<AnyNode>) => {
+    const dup = dupDrag.current;
+    if (dup) {
+      for (const ch of [...changes.getForNode(dup.id)]) {
+        if (ch.type === 'position') {
+          if (ch.position) {
+            dup.target = { ...ch.position };
+            setDupGhost({ x: ch.position.x, y: ch.position.y, w: dup.draft.w ?? 280, h: dup.draft.h ?? 160, text: dup.draft.text ?? '' });
+          }
+          changes.remove(ch);
+          changes.add({ ...ch, position: dup.origin });
+        }
+      }
+    }
+    applyChanges(changes);
+  }, [applyChanges]);
   const saveChain = useRef(Promise.resolve()); const root = project.root;
   const saveEdgeLayout = (next: Record<string, [number, number]>) => { edgeLayoutRef.current = next; setEdgeLayout(next); project.layout.views[EDGE_SIDES_VIEW] = next; saveChain.current = saveChain.current.catch(() => {}).then(() => api.saveLayout(EDGE_SIDES_VIEW, next)).catch(e => setErrors(old => ({ ...old, layout: String(e) }))); };
   const changeEdgeLayout=(next:Record<string,[number,number]>)=>{const before=edgeLayoutRef.current;saveEdgeLayout(next);history.push({undo:()=>saveEdgeLayout(before),redo:()=>saveEdgeLayout(next)});};
@@ -161,11 +183,13 @@ function Inner(p: FrameworkProps) {
   const connect = (c: Connection) => {
     if(readOnly||thumbnail||!p.onDraft)return;
     const from=nodes.find(n=>n.id===c.source),to=nodes.find(n=>n.id===c.target);if(!from||!to)return;
+    if((from.type==='free'&&!from.data.editing)||(to.type==='free'&&!to.data.editing))return;
     if(from.type==='free'||to.type==='free'||c.sourceHandle?.startsWith('step-')||c.targetHandle?.startsWith('step-')){
       const endpoint=(n:AnyNode,h:string|null|undefined)=>h?.startsWith('step-')?h.slice(h.indexOf(':')+1):n.type==='function'?n.data.fn.id:n.id;
       const a=endpoint(from,c.sourceHandle),b=endpoint(to,c.targetHandle);
-      if(a===b||p.drafts?.some(d=>d.kind==='free_link'&&d.from===a&&d.to===b))return;
-      p.onDraft({id:crypto.randomUUID(),kind:'free_link',from:a,to:b});return;
+      if(!canConnectFreeLink(p.drafts??[],a,b))return;
+      const fromSide=handleSide(c.sourceHandle),toSide=handleSide(c.targetHandle);
+      p.onDraft({id:crypto.randomUUID(),kind:'free_link',from:a,to:b,...(fromSide?{fromSide}:{}),...(toSide?{toSide}:{})});return;
     }
     const source=handleSide(c.sourceHandle),target=handleSide(c.targetHandle),d=from.type==='function'&&to.type==='function'?callDraft(activeProject,p.drafts??[],from.data.fn.id,to.data.fn.id,source,target):null;
     if(d){pendingConnection.current={source:c.source,target:d.after!,sides:{source,target}};p.onDraft(d);}
@@ -328,9 +352,10 @@ function Inner(p: FrameworkProps) {
     });
 
     for(const d of (thumbnail?[]:[...(p.drafts??[]),...(showArchived?p.archivedDrafts??[]:[])]).filter(d=>d.kind==='free_card')) {
-      const editable=!readOnly&&!thumbnail&&!(p.archivedDrafts??[]).some(a=>a.id===d.id)&&(!p.editableDraftIds||p.editableDraftIds.includes(d.id));
+      const archived=!!(p.archivedDrafts??[]).some(a=>a.id===d.id);
+      const editable=!readOnly&&!thumbnail&&!archived&&(!p.editableDraftIds||p.editableDraftIds.includes(d.id));
       fresh.push({id:d.id,type:'free',position:{x:d.x??0,y:d.y??0},style:{width:d.w??280,height:d.h??160},width:d.w??280,height:d.h??160,draggable:editable,
-       data:{draft:d,editing:editable,save:d=>p.onDraft?.(d)}});
+       data:{draft:d,editing:editable,archived,issueId:p.draftIssueIds?.[d.id],save:d=>p.onDraft?.(d)}});
     }
     setNodes(old => fresh.map(n => {
       const previous = old.find(x => x.id === n.id);
@@ -347,7 +372,7 @@ function Inner(p: FrameworkProps) {
       };
     }));
     setReady(true);
-  }, [laid, forest, actualSizes, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, p.highlightedIds, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, persistPage, hiddenIds]);
+  }, [laid, forest, actualSizes, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, p.highlightedIds, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, p.editableDraftIds, p.draftIssueIds, persistPage, hiddenIds]);
 
   const expandedHandleKey = forest.nodes
     .filter(n => !hiddenIds.has(n.fn.id))
@@ -391,7 +416,7 @@ function Inner(p: FrameworkProps) {
   useEffect(()=>{p.onPositionsChange?.(Object.fromEntries(nodes.filter(n=>n.type==='function').map(n=>[n.data.fn.id,[n.position.x,n.position.y]])));},[geometry,p.onPositionsChange]);
   useEffect(() => {
     if (!nodes.length || pendingViewport.current || (userView.current && !thumbnail)) return;
-    const timer = setTimeout(() => { initialized.current = true; void rf.fitView({ padding: paginated && pages.length > 0 && !thumbnail ? { top: '54px', left: '6%', right: '6%', bottom: '52px' } : .1, maxZoom: thumbnail ? .8 : 1 }); }, 220);
+    const timer = setTimeout(() => { initialized.current = true; void rf.fitView({ padding: paginated && pages.length > 0 && !thumbnail ? { top: '28px', left: '6%', right: '6%', bottom: '52px' } : .1, maxZoom: thumbnail ? .8 : 1 }); }, 220);
     return () => clearTimeout(timer);
   }, [geometry, thumbnail, rf, paginated, pages.length]);
   const relayout = () => {
@@ -415,17 +440,35 @@ function Inner(p: FrameworkProps) {
     persistPage({ positions: next });
   };
   const dragBefore=useRef<Positions>({});
-  const startNodeDrag = () => {
+  const startNodeDrag = (event: MouseEvent | TouchEvent, node: AnyNode) => {
     setCardMenu(null);
     userView.current = true;
     drag.current = true;
     dragBefore.current = { ...savedRef.current, ...Object.fromEntries(nodes.map(n => [n.id, [n.position.x, n.position.y] as [number, number]])) };
     layoutGate.current.freeze();
     setHover(null);
+    const ev = event as unknown as { ctrlKey?: boolean; button?: number };
+    if (ev.ctrlKey && ev.button !== 2 && node.type === 'free' && node.data.editing) {
+      dupDrag.current = { id: node.id, origin: { ...node.position }, target: { ...node.position }, draft: node.data.draft };
+    } else {
+      dupDrag.current = null;
+      setDupGhost(null);
+    }
   };
   const alignNode = (_:unknown,node:AnyNode,group:AnyNode[]) => {
-    if(!snap)return;const ids=new Set((group.length?group:[node]).map(n=>n.id));
     const box=(n:AnyNode)=>({id:n.id,...n.position,width:n.measured?.width??n.width??BOX_WIDTH,height:n.measured?.height??n.height??DEFAULT_CARD_HEIGHT});
+    if (dupDrag.current) {
+      const dup = dupDrag.current;
+      const w = dup.draft.w ?? 280, h = dup.draft.h ?? 160;
+      if (snap) {
+        const result = snapAlignment({ id: '__dup__', x: dup.target.x, y: dup.target.y, width: w, height: h }, nodes.map(box), rf.getZoom());
+        setGuides(result.guides);
+        dup.target = { ...result.position };
+      }
+      setDupGhost({ x: dup.target.x, y: dup.target.y, w, h, text: dup.draft.text ?? '' });
+      return;
+    }
+    if(!snap)return;const ids=new Set((group.length?group:[node]).map(n=>n.id));
     const result=snapAlignment(box(node),nodes.filter(n=>!ids.has(n.id)).map(box),rf.getZoom());setGuides(result.guides);
     const dx=result.position.x-node.position.x,dy=result.position.y-node.position.y;
     if(dx===0&&dy===0)return;
@@ -434,11 +477,22 @@ function Inner(p: FrameworkProps) {
   };
   const restorePositions=(pos:Positions)=>{savedRef.current=pos;positionsRef.current={...positionsRef.current,...pos};setSaved(pos);setNodes(old=>old.map(n=>pos[n.id]?{...n,position:{x:pos[n.id][0],y:pos[n.id][1]}}:n));persistPage({positions:pos});};
   const finishNodeDrag = (_: unknown, node: AnyNode, dragged: AnyNode[]) => {
+    if (dupDrag.current) {
+      const dup = dupDrag.current;
+      dupDrag.current = null;
+      setDupGhost(null);
+      setGuides([]);
+      drag.current = false;
+      layoutGate.current.release();
+      const created = duplicateFreeCardDraft(dup.draft, dup.target, crypto.randomUUID());
+      if (created) p.onDraft?.(created);
+      return;
+    }
     const ids=new Set((dragged.length?dragged:[node]).map(n=>n.id));const final=rf.getNodes().filter(n=>ids.has(n.id));
     history.begin();
     const functions=final.filter(n=>n.type!=='free');
     if(functions.length){savePositions(functions);const before=dragBefore.current,after={...savedRef.current};history.push({undo:()=>restorePositions(before),redo:()=>restorePositions(after)});}
-    for(const n of final)if(n.type==='free')p.onDraft?.({...n.data.draft,x:n.position.x,y:n.position.y});
+    for(const n of final)if(n.type==='free'&&n.data.editing)p.onDraft?.({...n.data.draft,x:n.position.x,y:n.position.y});
     history.end();setGuides([]);drag.current = false; layoutGate.current.release();
   };
   const routeBoxes = useMemo(() => nodes.map(n => ({ id:n.id, ...n.position, width: n.measured?.width ?? n.width ?? BOX_WIDTH, height: n.measured?.height ?? n.initialHeight ?? DEFAULT_CARD_HEIGHT })), [obstacleGeometry]);
@@ -491,17 +545,23 @@ function Inner(p: FrameworkProps) {
         else result.push({id:`expanded-call:${from.id}:${target.id}`,source:from.id,target:target.id,sourceHandle:`step-source:${step.id}`,targetHandle:`target:${sides.target}`,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#8291a3'},data:{kind:'call',boxes:obstacles(from.id,target.id),offset:0}});
       }
     }
-    const endpoint=(id:string|undefined,source:boolean)=>{
+    const endpoint=(id:string|undefined,source:boolean,explicitSide?:Side)=>{
       if(!id)return;
       const free=nodes.find(n=>n.id===id&&n.type==='free');
-      if(free)return {node:free.id,handle:source?'source:right':'target:left'};
+      if(free)return {node:free.id,handle:`${source?'source':'target'}:${explicitSide??(source?'right':'left')}`};
       const n=nodes.find(n=>n.type==='function'&&(id===n.data.fn.id||id.startsWith(n.data.fn.id+':')));
       if(n?.type!=='function')return;
       const step=expanded.has(n.data.fn.id)?visibleFlowStep(flowGraphs[n.data.fn.id],id):undefined;
-      return {node:n.id,handle:step?`step-${source?'source':'target'}:${step.id}`:(source?'access':'head')};
+      if(step)return {node:n.id,handle:`step-${source?'source':'target'}:${step.id}`};
+      if(explicitSide&&id===n.data.fn.id)return {node:n.id,handle:`${source?'source':'target'}:${explicitSide}`};
+      return {node:n.id,handle:source?'access':'head'};
     };
 
-    for(const d of [...(p.drafts??[]),...(showArchived?p.archivedDrafts??[]:[])])if(d.kind==='free_link'){const a=endpoint(d.from,true),b=endpoint(d.to,false);if(a&&b)result.push({id:d.id,source:a.node,target:b.node,sourceHandle:a.handle,targetHandle:b.handle,type:'call',zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#477dc0'},data:{boxes:routeBoxes,offset:0,draft:true}});}
+    for(const d of [...(p.drafts??[]),...(showArchived?p.archivedDrafts??[]:[])])if(d.kind==='free_link'){
+      const sides=freeLinkSides(d);
+      const a=endpoint(d.from,true,d.fromSide??undefined),b=endpoint(d.to,false,d.toSide??undefined);
+      if(a&&b)result.push({id:d.id,source:a.node,target:b.node,sourceHandle:a.handle||`source:${sides.source}`,targetHandle:b.handle||`target:${sides.target}`,type:'call',selected:selectedEdge===d.id,zIndex:5,reconnectable:false,markerEnd:{type:MarkerType.ArrowClosed,color:'#477dc0'},data:{boxes:obstacles(a.node,b.node),offset:0,draft:true}});
+    }
 
     return filterCanvasElements(nodes, result, hiddenIds).edges;
   }, [activeProject, nodes, p.drafts, forest, laid, edgeLayout, selectedEdge, readOnly, thumbnail, routeBoxes, hoveredId, expanded, flowGraphs, p.filter, showArchived, p.archivedDrafts, hiddenIds, project.threadMap.groups]);
@@ -512,6 +572,62 @@ function Inner(p: FrameworkProps) {
     const point=rf.screenToFlowPosition({x:rect.left+rect.width/2,y:rect.top+rect.height/2});
     p.onDraft({id:crypto.randomUUID(),kind:'free_card',text:'',x:point.x-140,y:point.y-80,w:280,h:160});
   },[readOnly,thumbnail,p.onDraft,rf]);
+  const startToolbarDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 || readOnly || thumbnail || !p.onDraft) return;
+    const pointerId = e.pointerId, startX = e.clientX, startY = e.clientY;
+    let dragging = false;
+    const stop = () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('keydown', onKey, true);
+      setToolbarGhost(null);
+    };
+    const updateGhost = (clientX: number, clientY: number) => {
+      const rect = frameRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const zoom = rf.getZoom(), w = 280 * zoom, h = 160 * zoom;
+      setToolbarGhost({ left: clientX - rect.left - w / 2, top: clientY - rect.top - h / 2, w, h });
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < TOOLBAR_DRAG_THRESHOLD_PX) return;
+        dragging = true;
+        setMenu(null);
+      }
+      updateGhost(ev.clientX, ev.clientY);
+    };
+    const finish = (ev: PointerEvent, commit: boolean) => {
+      if (ev.pointerId !== pointerId) return;
+      stop();
+      if (!dragging) return;
+      suppressNewCardClick.current = true;
+      setTimeout(() => { suppressNewCardClick.current = false; }, 0);
+      if (!commit) return;
+      const paneRect = frameRef.current?.getBoundingClientRect();
+      if (!paneRect) return;
+      const toolbarRect = newCardBtnRef.current?.closest('.fw-toolbar')?.getBoundingClientRect() ?? null;
+      if (!isPointInsidePane({ x: ev.clientX, y: ev.clientY }, paneRect, toolbarRect)) return;
+      userView.current = true;
+      const flowPt = rf.screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
+      p.onDraft?.({ id: crypto.randomUUID(), kind: 'free_card', text: '', ...freeCardFromDrop(flowPt) });
+    };
+    const onUp = (ev: PointerEvent) => finish(ev, true);
+    const onCancel = (ev: PointerEvent) => finish(ev, false);
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      stop();
+      if (dragging) {
+        suppressNewCardClick.current = true;
+        setTimeout(() => { suppressNewCardClick.current = false; }, 0);
+      }
+    };
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('keydown', onKey, true);
+  };
   useEffect(()=>{window.addEventListener('vibec:canvas-new-free-card',newFreeCard);return()=>window.removeEventListener('vibec:canvas-new-free-card',newFreeCard);},[newFreeCard]);
   useEffect(() => {
     let lastPoint: { x: number; y: number } | null = null;
@@ -571,6 +687,9 @@ function Inner(p: FrameworkProps) {
   }, [paginated, readOnly, thumbnail, rf]);
 
   const visibleFnCount = nodes.filter(n => n.type === 'function').length;
+  const frameRect = dupGhost ? frameRef.current?.getBoundingClientRect() : null;
+  const dupPos = dupGhost && frameRect ? rf.flowToScreenPosition({ x: dupGhost.x, y: dupGhost.y }) : null;
+  const zoom = dupGhost ? rf.getZoom() : 1;
 
   return (
     <div
@@ -632,7 +751,7 @@ function Inner(p: FrameworkProps) {
       }}
       onDoubleClick={e=>{if(readOnly||thumbnail||!p.onDraft||!(e.target as HTMLElement).closest('.react-flow__pane'))return;const point=rf.screenToFlowPosition({x:e.clientX,y:e.clientY});p.onDraft({id:crypto.randomUUID(),kind:'free_card',text:'',x:point.x,y:point.y,w:280,h:160});}}
       tabIndex={0}
-      onKeyDown={e=>{if((e.target as HTMLElement).closest('input,textarea,[contenteditable=true]'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?history.redo():history.undo();}if((e.key==='Delete'||e.key==='Backspace')&&p.onRemoveDrafts){const ids=nodes.filter(n=>n.selected&&n.type==='free').map(n=>n.id);if(selectedEdge&&p.drafts?.some(d=>d.id===selectedEdge))ids.push(selectedEdge);if(ids.length){e.preventDefault();p.onRemoveDrafts(ids);}}}}
+      onKeyDown={e=>{if((e.target as HTMLElement).closest('input,textarea,[contenteditable=true]'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?history.redo():history.undo();}if((e.key==='Delete'||e.key==='Backspace')&&p.onRemoveDrafts){const ids=nodes.filter(n=>n.selected&&n.type==='free'&&n.data.editing).map(n=>n.id);if(selectedEdge&&p.drafts?.some(d=>d.id===selectedEdge)&&(!p.editableDraftIds||p.editableDraftIds.includes(selectedEdge)))ids.push(selectedEdge);if(ids.length){e.preventDefault();p.onRemoveDrafts(ids);}}}}
       data-layout-ms={laid?.elapsed}
       data-instances={forest.nodes.length}
       aria-label={thumbnail ? '框架图缩略图' : '函数框架图'}
@@ -644,8 +763,8 @@ function Inner(p: FrameworkProps) {
         nodesDraggable={!readOnly && !thumbnail} nodesConnectable={!readOnly && !thumbnail && !!p.onDraft}
         connectionMode={ConnectionMode.Loose} connectionRadius={24} edgesReconnectable={!readOnly && !thumbnail} reconnectRadius={12}
         onConnect={connect} onReconnectStart={(_, edge) => { reconnecting.current = edge; }} onReconnect={reconnect} onReconnectEnd={() => { reconnecting.current = null; }}
-        isValidConnection={c => reconnecting.current ? c.source === reconnecting.current.source && c.target === reconnecting.current.target : c.source !== c.target && nodes.some(n => n.id === c.source && (n.type === 'function'||n.type==='free')) && nodes.some(n => n.id === c.target && (n.type === 'function'||n.type==='free'))}
-        onConnectEnd={(event, state) => { if (reconnecting.current || state.isValid || !state.fromNode) return; const point = 'clientX' in event ? event : event.changedTouches[0]; const id = document.elementFromPoint(point.clientX, point.clientY)?.closest('.react-flow__node-function')?.getAttribute('data-id'); if (id) connect({ source: state.fromNode.id, target: id, sourceHandle: state.fromHandle?.id ?? null, targetHandle: null }); }}
+        isValidConnection={c => reconnecting.current ? c.source === reconnecting.current.source && c.target === reconnecting.current.target : c.source !== c.target && nodes.some(n => n.id === c.source && (n.type === 'function' || (n.type === 'free' && n.data.editing))) && nodes.some(n => n.id === c.target && (n.type === 'function' || (n.type === 'free' && n.data.editing)))}
+        onConnectEnd={(event, state) => { if (reconnecting.current || state.isValid || !state.fromNode) return; if (state.fromNode.type === 'free' && !state.fromNode.data?.editing) return; const point = 'clientX' in event ? event : event.changedTouches[0]; const id = document.elementFromPoint(point.clientX, point.clientY)?.closest('.react-flow__node-function,.react-flow__node-free')?.getAttribute('data-id'); if (id) connect({ source: state.fromNode.id, target: id, sourceHandle: state.fromHandle?.id ?? null, targetHandle: null }); }}
         onEdgeClick={(_, edge) => setSelectedEdge(edge.id)} onEdgeDoubleClick={(_, edge) => { if (!readOnly && !thumbnail) restoreEdge(edge.id); }}
         onNodeContextMenu={(event, node) => {
           event.preventDefault();
@@ -680,7 +799,7 @@ function Inner(p: FrameworkProps) {
       >
         {dots&&<Background gap={20} size={.6} color="#e9e9e9"/>}
         {!thumbnail&&<Panel position="center-right" className="fw-toolbar nodrag nopan">
-         <button className="fw-new-card" title="新建自由卡片" aria-label="新建自由卡片" disabled={readOnly||!p.onDraft} onClick={newFreeCard}>＋</button>
+         <button ref={newCardBtnRef} className="fw-new-card" title="新建自由卡片（可拖到画布空地）" aria-label="新建自由卡片" disabled={readOnly||!p.onDraft} onPointerDown={startToolbarDrag} onClick={()=>{if(suppressNewCardClick.current)return;newFreeCard();}}>＋</button>
          <button title="画布设置" aria-label="画布设置" onClick={()=>setMenu(menu==='settings'?null:'settings')}>⚙</button>
          <div><button title="放大" aria-label="放大" onClick={()=>{userView.current=true;void rf.zoomIn();}}>＋</button><button title="重置缩放" aria-label="重置缩放" onClick={()=>{userView.current=true;void rf.zoomTo(1);}}>↻</button><button title="适应视图" aria-label="适应视图" onClick={()=>void fitCanvas()}>⛶</button><button title="缩小" aria-label="缩小" onClick={()=>{userView.current=true;void rf.zoomOut();}}>−</button></div>
          <div><button title="撤销" aria-label="撤销" disabled={!history.canUndo()} onClick={history.undo}>↶</button><button title="重做" aria-label="重做" disabled={!history.canRedo()} onClick={history.redo}>↷</button></div>
@@ -688,22 +807,37 @@ function Inner(p: FrameworkProps) {
         </Panel>}
         {menu&&<Panel position="center-right" className="fw-tool-popover nodrag nopan nowheel">
          <button className="fw-pop-close" aria-label="关闭画布菜单" onClick={()=>setMenu(null)}>×</button>
-         {menu==='help'?<><strong>快捷键与操作</strong><dl><dt>选中 / 多选</dt><dd>单击 / 空白处左键拉框</dd><dt>平移 / 缩放</dt><dd>右键拖动 / 滚轮</dd><dt>新建自由卡片</dt><dd>双击空白处</dd><dt>展开函数</dt><dd>双击卡片 / 右上角 ＋</dd><dt>撤销 / 重做</dt><dd>Ctrl+Z / Ctrl+Shift+Z</dd><dt>删除草稿卡片与连线</dt><dd>Delete</dd></dl></>:<><strong>画布设置</strong><label>背景色<input aria-label="画布背景色" type="color" value={settings['canvas.background']} onChange={e=>{void updateSetting('canvas.background',e.target.value).catch(error=>setErrors(old=>({...old,layout:String(error)})));}}/></label><label><input type="checkbox" checked={snap} onChange={e=>setSnap(e.target.checked)}/>吸附对齐</label><label><input type="checkbox" checked={dots} onChange={e=>setDots(e.target.checked)}/>显示点阵</label><label><input type="checkbox" checked={foldTools} onChange={e=>setFoldTools(e.target.checked)}/>折叠纯工具叶函数</label><button onClick={()=>{relayout();setMenu(null);}}>重新排版</button><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>查看已归档自由卡片（{p.archivedDrafts?.filter(d=>d.kind==='free_card').length??0}）</label></>}
+         {menu==='help'?<><strong>快捷键与操作</strong><dl><dt>选中 / 多选</dt><dd>单击 / 空白处左键拉框</dd><dt>平移 / 缩放</dt><dd>右键拖动 / 滚轮</dd><dt>新建自由卡片</dt><dd>点击或拖放 ＋ / 双击空白处</dd><dt>复制自由卡片</dt><dd>Ctrl + 左键拖动</dd><dt>展开函数</dt><dd>双击卡片 / 右上角 ＋</dd><dt>撤销 / 重做</dt><dd>Ctrl+Z / Ctrl+Shift+Z</dd><dt>删除草稿卡片与连线</dt><dd>Delete</dd></dl></>:<><strong>画布设置</strong><label>背景色<input aria-label="画布背景色" type="color" value={settings['canvas.background']} onChange={e=>{void updateSetting('canvas.background',e.target.value).catch(error=>setErrors(old=>({...old,layout:String(error)})));}}/></label><label><input type="checkbox" checked={snap} onChange={e=>setSnap(e.target.checked)}/>吸附对齐</label><label><input type="checkbox" checked={dots} onChange={e=>setDots(e.target.checked)}/>显示点阵</label><label><input type="checkbox" checked={foldTools} onChange={e=>setFoldTools(e.target.checked)}/>折叠纯工具叶函数</label><button onClick={()=>{relayout();setMenu(null);}}>重新排版</button><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>查看已归档自由卡片（{p.archivedDrafts?.filter(d=>d.kind==='free_card').length??0}）</label></>}
         </Panel>}
         {selectedEdge && !readOnly && !thumbnail && <Panel position="top-right"><button className="fw-reset-edge nodrag nopan" onClick={() => restoreEdge(selectedEdge)}>恢复自动</button></Panel>}
-        {((paginated && pages.length > 0) || errors.layout) && (
+        {errors.layout && (
           <Panel position="top-left" className="fw-top-left">
-            {paginated && pages.length > 0 && (pages.length <= 4
-              ? <div className="fw-pages nodrag nopan" role="tablist" aria-label="程序入口">{pages.map(pg => <button key={pg.key} type="button" role="tab" aria-selected={pg.key === pageKey} className={`fw-page-tab ${pg.key === pageKey ? 'is-active' : ''}`} title={pg.label} onClick={() => selectPage(pg.key)}>{pg.label}</button>)}</div>
-              : <select className="fw-page-select nodrag nopan" aria-label="程序入口" value={pageKey ?? ''} onChange={e => selectPage(e.target.value)}>{pages.map(pg => <option key={pg.key} value={pg.key}>{pg.label}</option>)}</select>)}
-            {errors.layout && <span className="fw-layout-error" role="alert">布局保存失败：{errors.layout}</span>}
+            <span className="fw-layout-error" role="alert">布局保存失败：{errors.layout}</span>
           </Panel>
         )}
       </ReactFlow>
+      {toolbarGhost && (
+        <div
+          className="fw-drag-ghost"
+          style={{ left: toolbarGhost.left, top: toolbarGhost.top, width: toolbarGhost.w, height: toolbarGhost.h }}
+          aria-hidden="true"
+        >
+          <span>新建自由卡片</span>
+        </div>
+      )}
+      {dupGhost && frameRect && dupPos && (
+        <div
+          className="fw-drag-ghost fw-dup-ghost"
+          style={{ left: dupPos.x - frameRect.left, top: dupPos.y - frameRect.top, width: dupGhost.w * zoom, height: dupGhost.h * zoom }}
+          aria-hidden="true"
+        >
+          <span>{dupGhost.text || '自由卡片副本'}</span>
+        </div>
+      )}
       {!!guides.length&&<svg className="fw-alignment" aria-hidden="true">{guides.map((g,i)=>{const a=rf.flowToScreenPosition(g.axis==='x'?{x:g.value,y:g.from}:{x:g.from,y:g.value}),b=rf.flowToScreenPosition(g.axis==='x'?{x:g.value,y:g.to}:{x:g.to,y:g.value}),r=frameRef.current!.getBoundingClientRect();return <line key={i} x1={a.x-r.left} y1={a.y-r.top} x2={b.x-r.left} y2={b.y-r.top}/>;})}</svg>}
       {!model.functions.length && <div className="fw-empty">当前筛选没有匹配的函数</div>}
       {model.functions.length > 0 && visibleFnCount === 0 && ready && (
-        <div className="fw-empty">当前视图卡片已全部隐藏，可在右侧栏「已隐藏卡片」中恢复</div>
+        <div className="fw-empty">当前视图卡片已全部隐藏，可在左侧栏「线程与调用」中右键已隐藏函数恢复</div>
       )}
       {cardMenu && <ContextMenu {...cardMenu} onClose={() => setCardMenu(null)} />}
     </div>

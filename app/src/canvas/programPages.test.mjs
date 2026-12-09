@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { programPages, pageProject, pageForFunction, readPageState } from './programPages.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import { programPages, pageProject, pageForFunction, readPageState, splitPageLabel } from './programPages.ts';
 
 const fn=(id,name=id,file='src/main.c')=>({id,name,file,library:false});
 const p={
@@ -41,4 +43,17 @@ test('每页状态隔离，旧版 v3 与平铺布局不作为新版页面位置�
   assert.deepEqual(readPageState(p,'main').positions,{a:[10,20]});
   assert.deepEqual(readPageState(p,'test').positions,{});
   assert.deepEqual(readPageState(p,'legacy').positions,{});
+});
+
+test('普通画布移除顶部重复程序入口栏，左栏拆分入口名与可读路径，PR 审查画布保留独立入口选择',()=>{
+  assert.deepEqual(splitPageLabel('main · src/latest/main.c'), { name: 'main', file: 'src/latest/main.c' });
+  assert.deepEqual(splitPageLabel('worker'), { name: 'worker', file: '' });
+  const fw = fs.readFileSync(path.join(import.meta.dirname, 'Framework.tsx'), 'utf8');
+  assert.equal(fw.includes('fw-pages'), false, 'Framework 不应再渲染上方重复入口条');
+  assert.equal(fw.includes('fw-page-select'), false, 'Framework 不应再渲染上方重复入口下拉框');
+  const prPreview = fs.readFileSync(path.join(import.meta.dirname, '../loop/PrCanvasPreview.tsx'), 'utf8');
+  assert.equal(prPreview.includes('aria-label="画布入口"'), true, 'PR 审查只读画布仍保留自身入口选择');
+  const sidebar = fs.readFileSync(path.join(import.meta.dirname, 'CanvasSidebar.tsx'), 'utf8');
+  assert.equal(sidebar.includes('fw-sb-pages'), true, '左栏使用优化后的程序入口列表');
+  assert.equal(sidebar.includes('fw-sb-select'), false);
 });

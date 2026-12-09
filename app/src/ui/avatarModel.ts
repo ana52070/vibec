@@ -4,8 +4,14 @@ const AGENTS: Record<string, string> = {
   cline: 'Cline', openclaw: 'OpenClaw', 'qwen-code': 'Qwen Code', cursor: 'Cursor', antigravity: 'Antigravity',
 };
 export function commitIdentity(commit: {actor?:string;parents?:string[];subject?:string}, agent?:string|null) {
-  const actor=commit.actor || agent || 'user';
-  return {actor,label:actor==='vibec' ? `vibec${(commit.parents?.length ?? 0)>1 && !commit.subject?.startsWith('同步主干最新提交进 ') ? '（由你确认）' : ''}` : actor==='user' ? '你' : agentIdentity(actor).label};
+  const raw = commit.actor || agent || 'user';
+  const actor = raw.trim().toLowerCase() === 'vibec' ? 'user' : raw;
+  return {actor, label: actor === 'user' ? '你' : agentIdentity(actor).label};
+}
+export function gitUserDisplayName(author?: string | null, fallbackAuthor?: string | null, projectUserName?: string | null) {
+  const pick = [author, fallbackAuthor].map(v => v?.trim() ?? '').find(v => v && v.toLowerCase() !== 'vibec') ?? '';
+  const avatarName = pick || (projectUserName?.trim() ?? '');
+  return { avatarName, displayName: avatarName || '你' };
 }
 export function agentIdentity(agent?: string | null) {
   const raw = agent?.trim() ?? '';

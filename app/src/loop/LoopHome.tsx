@@ -7,7 +7,7 @@ import { useLoop } from './useLoop';
 import type { LoopRoute } from './route';
 import type { TreeSelection } from './treeModel';
 import GitTree from './GitTree';
-import { inboxGroups } from './pageModel';
+import { inboxGroups, sortIssuesLatestFirst } from './pageModel';
 import InitGit from './InitGit';
 import NewIssue from './NewIssue';
 import PrReview from './PrReview';
@@ -169,7 +169,7 @@ export default function LoopHome({
                 ) : (
                   <div className="v3-card">
                     <header>全部 issue · {state.issues.length}</header>
-                    {state.issues.map((i) => (
+                    {sortIssuesLatestFirst(state.issues).map((i) => (
                       <button key={i.id} className="v3-list-row" onClick={() => navigate({ page: 'issue', issueId: i.id })}>
                         <strong>
                           #{i.id} {i.title}

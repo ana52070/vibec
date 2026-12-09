@@ -52,14 +52,50 @@ test('已提交需求重建移动位置和共享变量名称及关系',async()=>
  const rebuilt=needsToDrafts(draftNeeds(ds));assert.equal(rebuilt[0].index,0);assert.equal(rebuilt[1].name,'g_new');assert.equal(rebuilt[1].meta.access,'write');assert.equal(rebuilt[2].name,'g_old');
 });
 test('自由卡片需求往返保留文字、尺寸、步骤锚点及附近函数',()=>{
- const ds=[{id:'card',kind:'free_card',text:'异常时记录日志',x:20,y:30,w:280,h:180},{id:'link',kind:'free_link',from:'card',to:'src/a.c#f:2'}];
+ const ds=[{id:'card',kind:'free_card',text:'异常时记录日志',x:20,y:30,w:280,h:180},{id:'link',kind:'free_link',from:'card',to:'src/a.c#f:2',fromSide:'top',toSide:'bottom'}];
  const p={functions:[{id:'src/a.c#f',name:'f',file:'src/a.c',line:10,endLine:30}],layout:{views:{}}};
  const ns=calls.draftNeeds(ds,p,{'src/a.c#f':[0,0]});
  assert.ok(ns[0].text.includes('异常时记录日志'));assert.ok(ns[0].text.includes('src/a.c:12'));assert.ok(ns[0].text.includes('附近函数'));
- const restored=calls.needsToDrafts(ns);assert.equal(restored[0].x,20);assert.equal(restored[0].text,'异常时记录日志');assert.equal(restored[1].to,'src/a.c#f:2');
+ const restored=calls.needsToDrafts(ns);assert.equal(restored[0].x,20);assert.equal(restored[0].text,'异常时记录日志');assert.equal(restored[1].to,'src/a.c#f:2');assert.equal(restored[1].fromSide,'top');assert.equal(restored[1].toSide,'bottom');
 });
 test('issue 关闭后自由卡片转入归档，其他开放 issue 的卡片继续显示',()=>{
  const need=id=>({id,kind:'free_card',text:id,canvas:{id,kind:'free_card',text:id,x:0,y:0,w:280,h:160}});
- const out=calls.issueDrafts([{status:'closed',needs:[need('closed')]},{status:'cancelled',needs:[need('cancelled')]},{status:'in_progress',needs:[need('active')]}]);
+ const out=calls.issueDrafts([{id:1,status:'closed',needs:[need('closed')]},{id:2,status:'cancelled',needs:[need('cancelled')]},{id:3,status:'in_progress',needs:[need('active')]}]);
  assert.deepEqual(out.pending.map(d=>d.id),['active']);assert.deepEqual(out.archived.map(d=>d.id),['closed','cancelled']);
+ assert.deepEqual(out.draftIssueIds,{active:3});
+});
+
+test('连续提交两个 issue 各自锁定并区分编号；首次登记 PR 即归档对应草稿，另一组仍待 PR 且保留四向连线',()=>{
+ const card=(id,x)=>({id,kind:'free_card',text:id,canvas:{id,kind:'free_card',text:id,x,y:40,w:280,h:160}});
+ const link=(id,from,to,fromSide,toSide)=>({id,kind:'free_link',text:`${from}->${to}`,canvas:{id,kind:'free_link',from,to,fromSide,toSide}});
+ const fnNeed=(id,fnId)=>({id,kind:'modify',fnId,stepKey:`${fnId}:0`,before:'a',after:'b',text:'改步骤'});
+ const issues=[
+  {id:1,status:'open',needs:[card('c1',10),link('l1','c1','src/a.c#f','top','bottom'),fnNeed('m1','src/a.c#f')]},
+  {id:2,status:'open',needs:[card('c2',320),link('l2','c2','src/a.c#g','left','right'),fnNeed('m2','src/a.c#g')]},
+  {id:3,status:'open',needs:[{id:'legacy',kind:'free_card',text:'旧版无画布字段卡片'}]},
+ ];
+ // 初始两单均无 PR：两组都保留待 PR，互不覆盖
+ const bothPending=calls.issueDrafts(issues,[]);
+ assert.deepEqual(bothPending.pending.map(d=>d.id),['c1','l1','m1','c2','l2','m2','legacy']);
+ assert.deepEqual(bothPending.archived,[]);
+ assert.equal(bothPending.draftIssueIds.c1,1);
+ assert.equal(bothPending.draftIssueIds.m1,1);
+ assert.equal(bothPending.draftIssueIds.c2,2);
+ assert.equal(bothPending.draftIssueIds.legacy,3);
+ assert.equal(bothPending.pending.find(d=>d.id==='legacy')?.x,0);
+ const intentsBefore=calls.issueIntents(issues,[]);
+ assert.equal(intentsBefore['src/a.c#f'],'#1 · 待 PR');
+ assert.equal(intentsBefore['src/a.c#g'],'#2 · 待 PR');
+
+ // 仅为 #1 登记待审 PR：#1 立即归档，#2 与 #3 仍待 PR
+ const afterPr=calls.issueDrafts(issues,[{issueId:1,status:'open'}]);
+ assert.deepEqual(afterPr.pending.map(d=>d.id),['c2','l2','m2','legacy']);
+ assert.deepEqual(afterPr.archived.map(d=>d.id),['c1','l1']);
+ assert.equal(afterPr.archived[1].fromSide,'top');
+ assert.equal(afterPr.archived[1].toSide,'bottom');
+ assert.equal(afterPr.draftIssueIds.c1,undefined);
+ assert.equal(afterPr.draftIssueIds.c2,2);
+ const intentsAfter=calls.issueIntents(issues,[{issueId:1,status:'open'}]);
+ assert.equal(intentsAfter['src/a.c#f'],undefined);
+ assert.equal(intentsAfter['src/a.c#g'],'#2 · 待 PR');
 });

@@ -32,6 +32,23 @@ fn filters_invalid_word_counts_and_preserves_length_boundary() {
     );
 }
 
+#[test]
+fn parses_non_standard_array_markdown_numbered_and_single_slug_formats() {
+    assert_eq!(
+        parse_slugs(r#"["Alarm_Hysteresis", "sensor limit"]"#).unwrap(),
+        ["alarm-hysteresis", "sensor-limit"]
+    );
+    assert_eq!(
+        parse_slugs("1. Alarm_Hysteresis\n2. `sensor-limit`\n- adjust alarm limit").unwrap(),
+        ["alarm-hysteresis", "sensor-limit", "adjust-alarm-limit"]
+    );
+    assert_eq!(
+        parse_slugs("```text\nsingle-branch-slug\n```").unwrap(),
+        ["single-branch-slug"]
+    );
+    assert_eq!(parse_slugs("  Fix_Leak  ").unwrap(), ["fix-leak"]);
+}
+
 // 独立测试进程内唯一修改配置环境变量的测试，避免并行污染。
 #[test]
 fn config_key_lifecycle_and_http_round_trip() {
@@ -87,7 +104,7 @@ fn config_key_lifecycle_and_http_round_trip() {
     assert!(!public.contains("private-test-key"));
     assert!(!public.contains("\"key\""));
     let server = std::thread::spawn(move || {
-        for n in 0..3 {
+        for n in 0..5 {
             let (mut socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
@@ -125,15 +142,25 @@ fn config_key_lifecycle_and_http_round_trip() {
                     }
                 }
             }
+            if n == 4 {
+                // 慢响应测试：超过 6s 起名短超时时应提前报错退出且不泄露密钥
+                std::thread::sleep(std::time::Duration::from_secs(8));
+                continue;
+            }
             let (status, body) = if n == 2 {
                 (
                     "401 Unauthorized",
                     json!({"error":{"message":"bad private-test-key"}}).to_string(),
                 )
             } else {
-                ("200 OK", json!({"choices":[{"message":{"content": if n == 0 { r#"{"slugs":["alarm-hysteresis","adjust-alarm-limit","temperature-alarm"]}"# } else { "OK" }}}]}).to_string())
+                let content = match n {
+                    0 => r#"{"slugs":["alarm-hysteresis","adjust-alarm-limit","temperature-alarm"]}"#,
+                    3 => "1. Temp_Alarm\n2. sensor-limit",
+                    _ => "OK",
+                };
+                ("200 OK", json!({"choices":[{"message":{"content": content}}]}).to_string())
             };
-            write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            let _ = write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
     });
     assert_eq!(
@@ -144,6 +171,17 @@ fn config_key_lifecycle_and_http_round_trip() {
     let error = test().unwrap_err().to_string();
     assert!(error.contains("401"));
     assert!(!error.contains("private-test-key"));
+    // 非标准编号格式通过模拟 HTTP 服务返回
+    assert_eq!(
+        suggest_slugs("温度报警", "").unwrap(),
+        ["temp-alarm", "sensor-limit"]
+    );
+    // 慢服务验证 6 秒有界短超时，不等待 60 秒
+    let start = std::time::Instant::now();
+    let slow_err = suggest_slugs("慢服务测试", "").unwrap_err().to_string();
+    let elapsed = start.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(8), "elapsed={elapsed:?}");
+    assert!(!slow_err.contains("private-test-key"));
     server.join().unwrap();
     assert!(!save(update(Some(String::new()))).unwrap().has_key);
     assert!(suggest_slugs("", "").is_err());

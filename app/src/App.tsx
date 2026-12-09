@@ -26,8 +26,7 @@ import { type FrameworkSelection } from "./canvas/Framework";
 import FrameworkInspector from "./canvas/FrameworkInspector";
 import CanvasSidebar from "./canvas/CanvasSidebar";
 import CanvasEditor, { type CanvasDraftBridge } from './canvas/CanvasEditor';
-import HiddenCardsPanel from './canvas/HiddenCardsPanel';
-import { HIDDEN_FUNCTIONS_VIEW, hideFunctionId, listHiddenFunctions, readHiddenIds, restoreFunctionId, writeHiddenIds } from './canvas/hiddenCards';
+import { HIDDEN_FUNCTIONS_VIEW, hideFunctionId, readHiddenIds, restoreFunctionId, writeHiddenIds } from './canvas/hiddenCards';
 import type { FrameworkFilter } from "./canvas/frameworkModel";
 import { pageForFunction, programPages } from "./canvas/programPages";
 import Explorer from "./Explorer";
@@ -44,7 +43,7 @@ import { isExcluded } from './settingsModel';
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
 /** 画布与文件的检查器分节。 */
-type Rail = "checks" | "notes" | "info" | "hidden";
+type Rail = "checks" | "notes" | "info";
 
 export default function App() {
   const settings = useSettings();
@@ -232,8 +231,6 @@ export default function App() {
       setCanvasSelection(null);
       setPicked(null);
     }
-    setRail('hidden');
-    setRightOpen(true);
   }, [persistHiddenIds, selected, canvasSelection]);
 
   const restoreCanvasFunction = useCallback((fnId: string) => {
@@ -244,18 +241,6 @@ export default function App() {
   const restoreAllCanvasFunctions = useCallback(() => {
     if (hiddenIdsRef.current.size) persistHiddenIds(new Set<string>());
   }, [persistHiddenIds]);
-
-  const hiddenFunctionItems = useMemo(
-    () =>
-      project
-        ? listHiddenFunctions(
-            canvasProject?.root === project.root ? canvasProject.functions : project.functions,
-            hiddenIds,
-            activeCanvasPage?.ids,
-          )
-        : [],
-    [project, canvasProject, hiddenIds, activeCanvasPage],
-  );
 
   const locateCanvasVariable = (key: string) => {
     setActiveTab('canvas');
@@ -681,6 +666,7 @@ export default function App() {
           onAnswer={() => {}}
           onOpen={openAndSyncFile}
           drafts={canvasDrafts?.drafts}
+          draftIssueIds={canvasDrafts?.draftIssueIds}
           editing={canvasDrafts?.editing}
           expandedTools={canvasTools}
           onDraft={canvasDrafts?.addDraft}
@@ -761,23 +747,32 @@ export default function App() {
   const rightPane = () => {
     if (rail === 'checks' && project && ix) {
       return (
-        <ChecksPanel
-          findings={project.findings}
-          ix={ix}
-          onLocate={id => locate(id)}
-          onLocateVar={locateCanvasVariable}
-          onOpenFile={openAndSyncFile}
-        />
+        <>
+          <div className="v3-rail-head">
+            <span>代码检查</span>
+            <button type="button" onClick={() => setRail('info')}>返回详情</button>
+          </div>
+          <ChecksPanel
+            findings={project.findings}
+            ix={ix}
+            onLocate={id => locate(id)}
+            onLocateVar={locateCanvasVariable}
+            onOpenFile={openAndSyncFile}
+          />
+        </>
       );
     }
-    if (rail === 'notes') return <NotesPanel notes={projectNotes} />;
-    if (rail === 'hidden' && activeTab === 'canvas') return (
-      <HiddenCardsPanel
-        items={hiddenFunctionItems}
-        onRestore={restoreCanvasFunction}
-        onRestoreAll={restoreAllCanvasFunctions}
-      />
-    );
+    if (rail === 'notes') {
+      return (
+        <>
+          <div className="v3-rail-head">
+            <span>工程笔记</span>
+            <button type="button" onClick={() => setRail('info')}>返回详情</button>
+          </div>
+          <NotesPanel notes={projectNotes} />
+        </>
+      );
+    }
     return (
       <>
         {diffFn && (
@@ -813,11 +808,10 @@ export default function App() {
                 className={`icon-btn ${rightToggleActive ? "on" : ""}`}
                 style={{ position: 'relative' }}
                 aria-label="右侧栏"
-                title={activeTab === 'loop' ? '切换任务详情预览栏' : hiddenIds.size ? `切换右侧检查器（已隐藏 ${hiddenIds.size} 张卡片）` : '切换右侧检查器'}
+                title={activeTab === 'loop' ? '切换任务详情预览栏' : '切换右侧检查器'}
                 onClick={toggleRight}
               >
                 {Icon.right}
-                {activeTab === 'canvas' && hiddenIds.size > 0 && <i className="rail-dot" aria-hidden="true" />}
               </button>
             </div>
           )
@@ -1104,9 +1098,12 @@ export default function App() {
                 onOnlyChange={setCanvasOnly}
                 selected={selected}
                 hiddenIds={hiddenIds}
+                onRestoreFunction={restoreCanvasFunction}
+                onRestoreAllFunctions={restoreAllCanvasFunctions}
                 onSelectFunction={selectCanvasFunction}
                 onSelectVariable={name => locateCanvasVariable(`g:${name}`)}
                 drafts={canvasDrafts?.drafts ?? loopState?.drafts ?? []}
+                draftIssueIds={canvasDrafts?.draftIssueIds}
                 onCreateFreeCard={() => window.dispatchEvent(new Event('vibec:canvas-new-free-card'))}
               />
             )}
@@ -1206,7 +1203,7 @@ export default function App() {
                     setSelected(selection ? (selection.kind === 'variable' ? `g:${selection.name}` : selection.fnId) : null);
                     setPicked(null);
                     if (selection) { setRail('info'); setRightOpen(true); }
-                    else if (rail === 'info' && hiddenIds.size === 0) setRightOpen(false);
+                    else if (rail === 'info') setRightOpen(false);
                   }}
                 />
               )}
@@ -1217,18 +1214,6 @@ export default function App() {
           <Resizer {...resize.props("right")} />
 
           <section className="pane-right">
-            <nav className="v3-inspector-tabs">
-              {([
-                ['info', '详情 / 源码'],
-                ...(activeTab === 'canvas' ? [['hidden', `隐藏函数${hiddenIds.size ? ` ${hiddenIds.size}` : ''}`] as const] : []),
-                ['notes', '笔记'],
-                ['checks', '代码检查'],
-              ] as const).map(([id, label]) => (
-                <button key={id} className={rail === id || (id === 'info' && rail === 'hidden' && activeTab !== 'canvas') ? 'on' : ''} onClick={() => setRail(id)}>
-                  {label}
-                </button>
-              ))}
-            </nav>
             <div className="pane-right-wrap" key={rail}>
               {rightPane()}
             </div>

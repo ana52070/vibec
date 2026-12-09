@@ -26,6 +26,13 @@ export function writeSides(layout:Record<string,[number,number]>,id:string,value
 export function handleSide(handle:string|null|undefined):Side|undefined{
  return SIDES.find(side=>handle===`source:${side}`||handle===`target:${side}`||handle?.endsWith(`:${side}`));
 }
+export function freeLinkSides(draft:{fromSide?:Side;toSide?:Side}):Required<EdgeSides>{
+ return {source:draft.fromSide??'right',target:draft.toSide??'left'};
+}
+export function canConnectFreeLink(drafts:readonly {kind?:string;from?:string;to?:string}[],from:string,to:string):boolean{
+ if(!from||!to||from===to)return false;
+ return !drafts.some(d=>d.kind==='free_link'&&d.from===from&&d.to===to);
+}
 type Endpoints={source:string;target:string;sourceHandle?:string|null;targetHandle?:string|null};
 export function reconnectedSides(edge:Endpoints,next:Endpoints,current:EdgeSides):EdgeSides|null{
  if(edge.source!==next.source||edge.target!==next.target)return null;

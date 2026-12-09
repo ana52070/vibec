@@ -1,4 +1,4 @@
-﻿import type {Draft, Need, Reconcile, ProjectView} from '../api';
+import type {Draft, Need, Reconcile, ProjectView} from '../api';
 import type {Step} from './frameworkModel';
 import type {Side} from './edgeSides';
 export function callDraft(project:Pick<ProjectView,'functions'|'edges'>,drafts:Draft[],from:string,to:string,fromSide?:Side,toSide?:Side,id=crypto.randomUUID()):Draft|null{
@@ -52,18 +52,57 @@ export function projectWithDrafts(project:ProjectView,drafts:Draft[]):ProjectVie
    else if(d.fnId){const root=next.threadMap.roots.find(r=>r===d.fnId||next.threadMap.groups[r]?.includes(d.fnId!));if(root)next.threadMap.groups[root]=[...(next.threadMap.groups[root]??[]),id];next.edges.push({from:d.fnId,to:id,kind:'call',inferred:false});}
   }if(d.kind==='new_var'&&d.name){if(!next.globals.some(g=>g.name===d.name))next.globals.push({name:d.name,ty:'草稿',file:'',line:0,isConst:false});const ids=Array.isArray(d.meta?.fnIds)?d.meta.fnIds:[];next.functions=next.functions.map(f=>ids.includes(f.id)?{...f,globals:[...f.globals,d.name!],writes:d.meta?.access==='write'?[...f.writes,d.name!]:f.writes}:f);}}
   return next;
-
 }
 
-export function needsToDrafts(needs:Need[]):Draft[]{return needs.map(n=>n.canvas?{...n.canvas}:({
- id:n.id,kind:n.kind,fnId:n.kind==='new_fn'&&n.stepKey?n.stepKey.slice(0,n.stepKey.lastIndexOf(':')):n.fnId,stepKey:n.stepKey,before:n.before,after:n.after,
- index:n.kind==='move'?Number(n.after??0):undefined,
- name:n.kind==='new_var'?n.after:n.kind==='del_var'?n.before:n.fnId?.split('#').pop(),
- meta:{targetId:n.fnId,fnIds:n.kind==='new_var'&&n.fnId?[n.fnId]:[],access:n.text.includes(' 写')?'write':'read'}
-}));}
+export function needsToDrafts(needs:Need[]):Draft[]{return needs.map(n=>{
+ if(n.canvas)return {...n.canvas};
+ if(n.kind==='free_card')return {id:n.id,kind:'free_card',text:n.text??'',x:0,y:0,w:280,h:160};
+ return {
+  id:n.id,kind:n.kind,fnId:n.kind==='new_fn'&&n.stepKey?n.stepKey.slice(0,n.stepKey.lastIndexOf(':')):n.fnId,stepKey:n.stepKey,before:n.before,after:n.after,
+  index:n.kind==='move'?Number(n.after??0):undefined,
+  name:n.kind==='new_var'?n.after:n.kind==='del_var'?n.before:n.fnId?.split('#').pop(),
+  meta:{targetId:n.fnId,fnIds:n.kind==='new_var'&&n.fnId?[n.fnId]:[],access:n.text.includes(' 写')?'write':'read'}
+ };
+});}
 
-export function issueDrafts(issues:{status:string;needs?:Need[]}[]):{pending:Draft[];archived:Draft[]}{
- const pending:Draft[]=[],archived:Draft[]=[];
- for(const issue of issues){const ds=needsToDrafts(issue.needs??[]);if(issue.status==='closed'||issue.status==='cancelled')archived.push(...ds.filter(d=>d.kind==='free_card'||d.kind==='free_link'));else pending.push(...ds);}
- return {pending,archived};
+function isIssueArchived(issue:{id?:number;status:string},prIssueIds:Set<number>):boolean{
+ return issue.status==='closed'||issue.status==='cancelled'||(typeof issue.id==='number'&&prIssueIds.has(issue.id));
+}
+
+export function issueDrafts(
+ issues:{id?:number;status:string;needs?:Need[]}[],
+ prs:{issueId:number}[]=[],
+):{pending:Draft[];archived:Draft[];draftIssueIds:Record<string,number>}{
+ const pending:Draft[]=[],archived:Draft[]=[],draftIssueIds:Record<string,number>={};
+ const prIssueIds=new Set(prs.map(pr=>pr.issueId));
+ for(const issue of issues){
+  const ds=needsToDrafts(issue.needs??[]);
+  if(isIssueArchived(issue,prIssueIds)){
+   archived.push(...ds.filter(d=>d.kind==='free_card'||d.kind==='free_link'));
+  }else{
+   pending.push(...ds);
+   if(typeof issue.id==='number')for(const d of ds)draftIssueIds[d.id]=issue.id;
+  }
+ }
+ return {pending,archived,draftIssueIds};
+}
+
+export function issueIntents(
+ issues:{id:number;status:string;needs?:Need[]}[],
+ prs:{issueId:number}[]=[],
+):Record<string,string>{
+ const prIssueIds=new Set(prs.map(pr=>pr.issueId));
+ const fnIssues=new Map<string,number[]>();
+ for(const issue of issues){
+  if(isIssueArchived(issue,prIssueIds))continue;
+  for(const n of issue.needs??[]){
+   if(!n.fnId)continue;
+   const list=fnIssues.get(n.fnId)??[];
+   if(!list.includes(issue.id))list.push(issue.id);
+   fnIssues.set(n.fnId,list);
+  }
+ }
+ const out:Record<string,string>={};
+ for(const [fnId,ids] of fnIssues)out[fnId]=`${ids.map(id=>`#${id}`).join(' · ')} · 待 PR`;
+ return out;
 }
