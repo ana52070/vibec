@@ -11,6 +11,9 @@ use std::process::Command;
 mod init;
 #[path = "flow_canvas.rs"]
 mod canvas;
+#[path = "flow_pr_canvas.rs"]
+mod pr_canvas;
+pub use pr_canvas::{PrCanvas, pr_canvas, pr_canvas_blocks};
 pub use canvas::{Draft, Need, Reconcile, ReconcileItem, AnnotateTask, reconcile_needs, read_drafts, save_drafts, build_prompt_with_annotate, build_prompt_full, render_unsubmitted_drafts_prompt};
 pub use init::{InitFile, InitPreview, init_preview, init_repo, init_repo_checked};
 

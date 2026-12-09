@@ -247,6 +247,9 @@ const loopPost = async <T,>(op: string, data: object): Promise<T> => {
   const r = await fetch(`/__vibec/loop/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   if (!r.ok) throw new Error(await r.text()); return r.json();
 };
+export type PrCanvasSide = 'before' | 'after';
+export type PrCanvasSnapshot = { commit: string; project: ProjectView };
+
 export type LayoutViewPayload = Record<string, [number, number]> | Record<string, import('./canvas/programPages').PageState> | Record<string, true>;
 
 const web = {
@@ -259,6 +262,8 @@ const web = {
   loopInitRepo: (gitignoreText: string, message: string, previewFingerprint: string): Promise<LoopState> => loopPost('init-repo', { gitignoreText, message, previewFingerprint }),
   loopAct: (action: LoopAction): Promise<LoopState> => loopPost('act', action),
   loopPrompt: (options: PromptOptions): Promise<string> => loopPost('prompt', { ...options, includeDrafts: options.includeDrafts ?? false }),
+  loopCanvas: (prId: string, side: PrCanvasSide): Promise<PrCanvasSnapshot> => getJson(`/__vibec/loop/canvas?${new URLSearchParams({ prId, side })}`),
+  loopCanvasBlocks: (prId: string, side: PrCanvasSide, fnId: string, commit: string): Promise<Block[]> => getJson(`/__vibec/loop/canvas-blocks?${new URLSearchParams({ prId, side, fnId, commit })}`),
   loopChanges: (prId: string): Promise<Changes> => getJson(`/__vibec/loop/changes?prId=${encodeURIComponent(prId)}`),
   loopFile: (prId: string, rel: string): Promise<PrFile> => getJson(`/__vibec/loop/file?prId=${encodeURIComponent(prId)}&rel=${encodeURIComponent(rel)}`),
   loopSaveImage: (issueId: number, name: string, dataBase64: string): Promise<string> => loopPost('save-image', { issueId, name, dataBase64 }),
@@ -344,6 +349,8 @@ export const api = inTauri
       loopInitRepo: (gitignoreText: string, message: string, previewFingerprint: string) => invoke<LoopState>('loop_init_repo', { gitignoreText, message, previewFingerprint }),
       loopAct: (action: LoopAction) => invoke<LoopState>('loop_act', { action }),
       loopPrompt: (options: PromptOptions) => invoke<string>('loop_prompt', { issues: options.issues ?? [], comments: options.comments ?? [], extra: options.extra ?? '', annotate: options.annotate ?? null, includeDrafts: options.includeDrafts ?? false }),
+      loopCanvas: (prId: string, side: PrCanvasSide) => invoke<PrCanvasSnapshot>('loop_canvas', { prId, side }),
+      loopCanvasBlocks: (prId: string, side: PrCanvasSide, fnId: string, commit: string) => invoke<Block[]>('loop_canvas_blocks', { prId, side, fnId, commit }),
       loopChanges: (prId: string) => invoke<Changes>('loop_changes', { prId }),
       loopFile: (prId: string, rel: string) => invoke<PrFile>('loop_file', { prId, rel }),
       loopSaveImage: (issueId: number, name: string, dataBase64: string) => invoke<string>('loop_save_image', { issueId, name, dataBase64 }),

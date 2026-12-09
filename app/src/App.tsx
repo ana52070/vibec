@@ -44,7 +44,7 @@ import { isExcluded } from './settingsModel';
 const ROOT = new URLSearchParams(location.search).get("root") ?? (inTauri ? null : "web");
 
 /** 画布与文件的检查器分节。 */
-type Rail = "checks" | "notes" | "info";
+type Rail = "checks" | "notes" | "info" | "hidden";
 
 export default function App() {
   const settings = useSettings();
@@ -232,7 +232,7 @@ export default function App() {
       setCanvasSelection(null);
       setPicked(null);
     }
-    setRail('info');
+    setRail('hidden');
     setRightOpen(true);
   }, [persistHiddenIds, selected, canvasSelection]);
 
@@ -771,6 +771,13 @@ export default function App() {
       );
     }
     if (rail === 'notes') return <NotesPanel notes={projectNotes} />;
+    if (rail === 'hidden' && activeTab === 'canvas') return (
+      <HiddenCardsPanel
+        items={hiddenFunctionItems}
+        onRestore={restoreCanvasFunction}
+        onRestoreAll={restoreAllCanvasFunctions}
+      />
+    );
     return (
       <>
         {diffFn && (
@@ -786,13 +793,6 @@ export default function App() {
         <div className="pane-right-in" key={tab + (diffFn?.id ?? activeFileFn?.id ?? selectedFileVar ?? currentEditor?.rel ?? "")}>
           {infoPane()}
         </div>
-        {rail === 'info' && activeTab === 'canvas' && project && (
-          <HiddenCardsPanel
-            items={hiddenFunctionItems}
-            onRestore={restoreCanvasFunction}
-            onRestoreAll={restoreAllCanvasFunctions}
-          />
-        )}
       </>
     );
   };
@@ -1103,6 +1103,7 @@ export default function App() {
                 only={canvasOnly}
                 onOnlyChange={setCanvasOnly}
                 selected={selected}
+                hiddenIds={hiddenIds}
                 onSelectFunction={selectCanvasFunction}
                 onSelectVariable={name => locateCanvasVariable(`g:${name}`)}
                 drafts={canvasDrafts?.drafts ?? loopState?.drafts ?? []}
@@ -1219,10 +1220,11 @@ export default function App() {
             <nav className="v3-inspector-tabs">
               {([
                 ['info', '详情 / 源码'],
+                ...(activeTab === 'canvas' ? [['hidden', `隐藏函数${hiddenIds.size ? ` ${hiddenIds.size}` : ''}`] as const] : []),
                 ['notes', '笔记'],
                 ['checks', '代码检查'],
               ] as const).map(([id, label]) => (
-                <button key={id} className={rail === id ? 'on' : ''} onClick={() => setRail(id)}>
+                <button key={id} className={rail === id || (id === 'info' && rail === 'hidden' && activeTab !== 'canvas') ? 'on' : ''} onClick={() => setRail(id)}>
                   {label}
                 </button>
               ))}

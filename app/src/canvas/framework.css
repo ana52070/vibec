@@ -555,3 +555,6 @@
 }
 
 .pane-right-in { overflow:hidden; }
+
+.fw-sb-fn.is-hidden .fw-sb-fn-name { color: var(--mute); }
+.fw-sb-hidden-label { color: var(--mute); font-size: 10px; white-space: nowrap; }

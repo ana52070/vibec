@@ -1,6 +1,6 @@
 import StatusBadge from '../ui/StatusBadge';
 import Counter from '../ui/Counter';
-import Framework from '../canvas/Framework';
+import PrCanvasPreview from './PrCanvasPreview';
 import {reconcileColors} from '../canvas/draftModel';
 import ReconcileView,{reconcileReturn,needAnchor} from './ReconcileView';
 import { useComposer } from '../composer/ComposerContext';
@@ -398,10 +398,8 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
             })}
           </div>
 
-          <section className="lp-impact-card" aria-label="影响范围">
-            <div className="lp-section-head"><h2>影响范围</h2><span className="lp-muted">函数与调用关系</span></div>
-            {p.project&&<Framework project={p.project} readOnly colors={colors} focusIds={[...new Set([...needs.flatMap(n=>n.fnId?[n.fnId]:[]),...pr.touchedFunctions,...(changes?.functions.map(f=>f.id)??[])])]} onSelect={s=>{if(s&&s.kind!=='variable')p.onLocateFunction?.(s.fnId);}} height="max(520px, calc(100dvh - 290px))"/> }
-          </section>
+          <PrCanvasPreview key={`${pr.baseCommit}:${pr.head}`} pr={pr} colors={colors}
+            highlightedIds={new Set([...pr.touchedFunctions, ...(changes?.functions.map(f => f.id) ?? [])])} />
           <div className="lp-comments-wrap">
             <div className="lp-section-head">
               <h2>评论线程</h2>

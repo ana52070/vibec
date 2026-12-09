@@ -15,6 +15,7 @@ export interface CanvasSidebarProps {
   only: FrameworkFilter['only'];
   onOnlyChange: (only: FrameworkFilter['only']) => void;
   selected: string | null;
+  hiddenIds?: ReadonlySet<string>;
   onSelectFunction: (fnId: string) => void;
   onSelectVariable: (varName: string) => void;
   drafts: Draft[];
@@ -80,6 +81,7 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
     only,
     onOnlyChange,
     selected,
+    hiddenIds,
     onSelectFunction,
     onSelectVariable,
     drafts,
@@ -471,17 +473,19 @@ export default function CanvasSidebar(props: CanvasSidebarProps) {
                     <div className="fw-sb-fn-list">
                       {group.functions.map(fn => {
                         const isSelected = selected === fn.id;
+                        const isHidden = hiddenIds?.has(fn.id);
                         const findingCount = findingCountsByFn.get(fn.id) ?? 0;
                         return (
                           <button
                             key={fn.id}
                             type="button"
-                            className={`fw-sb-fn ${isSelected ? 'is-selected' : ''}`}
+                            className={`fw-sb-fn ${isSelected ? 'is-selected' : ''} ${isHidden ? 'is-hidden' : ''}`}
                             title={fn.annotation?.summary || fn.file}
                             onClick={() => onSelectFunction(fn.id)}
                           >
                             <span className="fw-sb-fn-name">{shortName(fn)}</span>
                             <span className="fw-sb-indicators">
+                              {isHidden && <span className="fw-sb-hidden-label">已隐藏</span>}
                               {findingCount > 0 && (
                                 <span
                                   className="fw-sb-finding-dot"

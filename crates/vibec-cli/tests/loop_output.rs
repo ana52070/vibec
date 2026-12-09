@@ -130,7 +130,7 @@ fn pr_summary_includes_sections_anchors_checks_and_registered_version() {
     )
     .unwrap();
     git(&r.0, &["checkout", "-b", "pr/1-a", "feat/1-alarm"]);
-    std::fs::write(r.0.join("main.c"), "int main(void) { return 5; }\n").unwrap();
+    std::fs::write(r.0.join("main.c"), "int sample(void) { return 5; }\nint main(void) { return sample(); }\n").unwrap();
     git(&r.0, &["commit", "-am", "更新回差"]);
     git(&r.0, &["checkout", "main"]);
     let desc = r.0.join("desc.json");
@@ -153,6 +153,17 @@ fn pr_summary_includes_sections_anchors_checks_and_registered_version() {
     json_args.push("--json");
     let st: Value = serde_json::from_str(&r.run(&json_args)).unwrap();
     let head = st["prs"][0]["head"].as_str().unwrap();
+    std::fs::write(r.0.join("main.c"), "int main(void) { return 99; }\n").unwrap();
+    let after: Value = serde_json::from_str(&r.run(&["loop", "canvas", "1-1", "after"])).unwrap();
+    assert_eq!(after["commit"], head);
+    let graph = &after["project"];
+    assert!(graph["functions"].as_array().unwrap().iter().any(|f| f["id"] == "main.c#sample"));
+    assert!(graph["edges"].as_array().unwrap().iter().any(|e| e["from"] == "main.c#main" && e["to"] == "main.c#sample"));
+    let before: Value = serde_json::from_str(&r.run(&["loop", "canvas", "1-1", "before"])).unwrap();
+    assert_eq!(before["project"]["functions"].as_array().unwrap().len(), 1);
+    let blocks = r.run(&["loop", "canvas-blocks", "1-1", "after", "main.c#sample", head]);
+    assert!(blocks.contains("return 5"), "{blocks}");
+    assert_eq!(std::fs::read_to_string(r.0.join("main.c")).unwrap(), "int main(void) { return 99; }\n");
     let comment = r.run(&[
         "pr",
         "comment",

@@ -1629,3 +1629,7 @@ details[open] > summary > .lp-sec-chevron {
   align-items: stretch;
   min-width: max-content;
   display: flex; font:400 12px/21px var(--mono); }
+
+.lp-canvas-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lp-canvas-options [role="group"] { display: flex; gap: 4px; }
+.lp-canvas-options button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }

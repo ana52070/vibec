@@ -298,6 +298,8 @@ function vibecWeb(): Plugin {
           if (req.method === 'GET') {
             const q = (k: string) => url.searchParams.get(k) ?? '';
             if (op === 'state') return void run(['state', '--json']);
+            if (op === 'canvas') return void run(['canvas', '--', q('prId'), q('side')]);
+            if (op === 'canvas-blocks') return void run(['canvas-blocks', '--', q('prId'), q('side'), q('fnId'), q('commit')]);
             if (op === 'changes') return void run(['changes', '--json', '--', q('prId')]);
             if (op === 'file') return void run(['file', '--json', '--', q('prId'), q('rel')]);
             if (op === 'image') return void run(['image', '--json', '--', q('issueId'), q('name')]);

@@ -79,6 +79,16 @@ async fn loop_changes(window: WebviewWindow, st: State<'_, AppState>, pr_id: Str
     tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::pr_changes(&root,&pr_id).map_err(err)).await.map_err(err)?
 }
 #[tauri::command]
+async fn loop_canvas(window: WebviewWindow, st: State<'_, AppState>, pr_id: String, side: String) -> R<vibec_core::flow::PrCanvas> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::flow::pr_canvas(&root, &pr_id, &side).map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
+async fn loop_canvas_blocks(window: WebviewWindow, st: State<'_, AppState>, pr_id: String, side: String, fn_id: String, commit: String) -> R<Vec<vibec_core::blocks::Block>> {
+    let root = root_of(&st, &window)?;
+    tauri::async_runtime::spawn_blocking(move || vibec_core::flow::pr_canvas_blocks(&root, &pr_id, &side, &fn_id, &commit).map_err(err)).await.map_err(err)?
+}
+#[tauri::command]
 async fn loop_file(window: WebviewWindow, st: State<'_, AppState>, pr_id: String, rel: String) -> R<vibec_core::flow::PrFile> {
     vibec_core::flow::pr_file(&root_of(&st,&window)?,&pr_id,&rel).map_err(err)
 }
@@ -707,7 +717,7 @@ pub fn run() {
             settings::open_settings,
             settings::settings_info,
             settings::open_settings_directory,
-            loop_state, loop_act, loop_prompt, loop_changes, loop_file, loop_save_image, loop_image, loop_init_preview, loop_init_repo,
+            loop_state, loop_act, loop_prompt, loop_changes, loop_canvas, loop_canvas_blocks, loop_file, loop_save_image, loop_image, loop_init_preview, loop_init_repo,
             search_text,
             complete,
             recent_list,

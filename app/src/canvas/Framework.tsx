@@ -34,9 +34,10 @@ export interface FrameworkProps {
   onPositionsChange?: (positions: Positions) => void; editableDraftIds?: string[];
   history?: CanvasHistory; onRemoveDrafts?: (ids: string[]) => void; archivedDrafts?: Draft[];
   drafts?: Draft[]; editing?: boolean; colors?: Record<string, ReconcileColor>; intents?: Record<string, string>; onDraft?: (d: Draft) => void; onNewFunction?: (fn: Fn, step: Step) => void; onAnnotate?: (id: string) => void;
-  project: ProjectView; focusIds?: string[]; readOnly?: boolean; thumbnail?: boolean; height?: number | string;
+  project: ProjectView; showAllFunctions?: boolean; focusIds?: string[]; readOnly?: boolean; thumbnail?: boolean; height?: number | string;
   pageKey?: string | null; onPageChange?: (key: string) => void;
   filter?: FrameworkFilter; loopState?: LoopState | null; selected?: string | null; selection?: FrameworkSelection | null;
+  highlightedIds?: ReadonlySet<string>; loadSnapshotBlocks?: (fn: Fn) => Promise<Block[]>;
   hiddenIds?: ReadonlySet<string>; onHideFunction?: (fnId: string) => void;
   onCreate?: (kind: 'new_thread' | 'new_var') => void;
   onSelect?: (selection: FrameworkSelection | null) => void; onOpenFull?: (id: string) => void;
@@ -99,7 +100,7 @@ const nodeTypes = { free: FreeCard, function: FunctionBox }, edgeTypes = { call:
 function Inner(p: FrameworkProps) {
   const { project, readOnly = false } = p, thumbnail = p.thumbnail ?? (readOnly && !!p.focusIds), rf = useReactFlow<AnyNode>(), updateNodeInternals = useUpdateNodeInternals();
   const hiddenIds = p.hiddenIds ?? EMPTY_HIDDEN_IDS;
-  const paginated = !p.focusIds && !thumbnail;
+  const paginated = !p.showAllFunctions && !p.focusIds && !thumbnail;
   const pages = useMemo(() => paginated ? programPages(project) : [], [paginated, project]);
   const [internalPageKey, setInternalPageKey] = useState<string | null>(null);
   const activePage = useMemo(() => paginated ? (pages.find(pg => pg.key === (p.pageKey ?? internalPageKey)) ?? pages[0] ?? null) : null, [paginated, pages, p.pageKey, internalPageKey]);
@@ -170,17 +171,19 @@ function Inner(p: FrameworkProps) {
     if(d){pendingConnection.current={source:c.source,target:d.after!,sides:{source,target}};p.onDraft(d);}
   };
   const reconnect = (edge: Edge, c: Connection) => { if (readOnly || thumbnail) return; const next = reconnectedSides(edge, c, readSides(edgeLayoutRef.current, edge.id)); if (next) changeEdgeLayout(writeSides(edgeLayoutRef.current, edge.id, next)); };
-  const read = useCallback((f: Fn) => { if (f.hash === 'draft') { setBlocks(old => ({ ...old, [blockKey(f)]: [] })); return; } setErrors(old => { if (!old[blockKey(f)]) return old; const next = { ...old }; delete next[blockKey(f)]; return next; }); loadFunctionBlocks(root, f).then(bs => setBlocks(old => ({ ...old, [blockKey(f)]: bs })), e => setErrors(old => ({ ...old, [blockKey(f)]: String(e) }))); }, [root]);
+  const loadSnapshotBlocks = p.loadSnapshotBlocks;
+  const read = useCallback((f: Fn) => { if (f.hash === 'draft') { setBlocks(old => ({ ...old, [blockKey(f)]: [] })); return; } setErrors(old => { if (!old[blockKey(f)]) return old; const next = { ...old }; delete next[blockKey(f)]; return next; }); (loadSnapshotBlocks ? loadSnapshotBlocks(f) : loadFunctionBlocks(root, f)).then(bs => setBlocks(old => ({ ...old, [blockKey(f)]: bs })), e => setErrors(old => ({ ...old, [blockKey(f)]: String(e) }))); }, [root, loadSnapshotBlocks]);
   useEffect(()=>{for(const id of expanded){const f=activeProject.functions.find(f=>f.id===id);if(f&&!blocks[blockKey(f)]&&!errors[blockKey(f)])read(f);}},[expanded,activeProject,read]);
   // 预取调用者步骤，供顺序链排序使用。
   useEffect(() => {
+    if (loadSnapshotBlocks) return;
     let cancelled = false, cursor = 0; const result: Record<string, Block[]> = {};
     const callers = new Set(model.calls.map(c => c.from));
     const queue = model.layoutFunctions.filter(f => callers.has(f.id) && f.hash !== 'draft');
     const worker = async () => { while (cursor < queue.length) { const f = queue[cursor++]; try { result[blockKey(f)] = await loadFunctionBlocks(root, f); } catch { /* 展开或详情加载时显示错误并允许重试 */ } if (cancelled) return; } };
     void Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker)).then(() => { if (!cancelled && Object.keys(result).length) setBlocks(old => ({ ...old, ...result })); });
     return () => { cancelled = true; };
-  }, [model, root]);
+  }, [model, root, loadSnapshotBlocks]);
   const lastSelected = useRef<string | null>(null);
   const pick = (s: FrameworkSelection) => {
     if (s.kind !== 'variable') lastSelected.current = s.fnId;
@@ -316,7 +319,7 @@ function Inner(p: FrameworkProps) {
           fn: f, storageScope: project.root, root: entryLabel(byId.get(owner), activeProject.functions), color: model.colors.get(owner)!,
           creator: activeProject.edges.filter(e => e.kind === 'spawn' && e.to === f.id).map(e => byId.get(e.from)?.name).filter(Boolean).join('、'),
           hovered: hoveredId === f.id, steps: steps[f.id], error: errors[blockKey(f)], prs: progress.get(f.id),
-          focus: !!p.focusIds?.includes(f.id), thumbnail,
+          focus: p.highlightedIds?.has(f.id) ?? !!p.focusIds?.includes(f.id), thumbnail,
           load: () => read(f),
           pick: (step?: Step) => pick(step ? { kind: 'step', fnId: f.id, step } : { kind: 'function', fnId: f.id }),
           hover: (step?: Step | null) => setHover(step === null ? null : step ? { kind: 'step', fnId: f.id, step } : { kind: 'function', fnId: f.id }),
@@ -344,7 +347,7 @@ function Inner(p: FrameworkProps) {
       };
     }));
     setReady(true);
-  }, [laid, forest, actualSizes, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, persistPage, hiddenIds]);
+  }, [laid, forest, actualSizes, layoutVersion, model, activeProject, steps, errors, saved, progress, p.selected, p.highlightedIds, active, read, heights, p.editing, p.colors, p.intents, p.onDraft, p.drafts, p.filter, expanded, flowGraphs, showArchived, p.archivedDrafts, persistPage, hiddenIds]);
 
   const expandedHandleKey = forest.nodes
     .filter(n => !hiddenIds.has(n.fn.id))

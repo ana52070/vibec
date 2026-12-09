@@ -70,6 +70,10 @@ pub enum LoopCmd {
         #[arg(long)]
         json: bool,
     },
+    /// 读取登记提交的只读画布
+    Canvas { pr_id: String, side: String },
+    /// 读取画布所选提交的函数步骤
+    CanvasBlocks { pr_id: String, side: String, fn_id: String, commit: String },
     /// 读取登记时的文件新旧源码
     File {
         pr_id: String,
@@ -545,6 +549,14 @@ pub fn run_loop(root: &Path, cmd: LoopCmd) -> Result<()> {
                 }
                 Ok(())
             }
+        }
+        LoopCmd::Canvas { pr_id, side } => {
+            println!("{}", serde_json::to_string(&flow::pr_canvas(root, &pr_id, &side)?)?);
+            Ok(())
+        }
+        LoopCmd::CanvasBlocks { pr_id, side, fn_id, commit } => {
+            println!("{}", serde_json::to_string(&flow::pr_canvas_blocks(root, &pr_id, &side, &fn_id, &commit)?)?);
+            Ok(())
         }
         LoopCmd::File { pr_id, rel, json } => {
             let file = flow::pr_file(root, &pr_id, &rel)?;
