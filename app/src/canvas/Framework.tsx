@@ -38,6 +38,7 @@ export interface FrameworkProps {
   project: ProjectView; showAllFunctions?: boolean; focusIds?: string[]; readOnly?: boolean; thumbnail?: boolean; height?: number | string;
   pageKey?: string | null; onPageChange?: (key: string) => void;
   filter?: FrameworkFilter; loopState?: LoopState | null; selected?: string | null; selection?: FrameworkSelection | null;
+  onReviewPageChange?: (key: string, before: PageState, next: PageState) => void;
   highlightedIds?: ReadonlySet<string>; loadSnapshotBlocks?: (fn: Fn) => Promise<Block[]>;
   hiddenIds?: ReadonlySet<string>; onHideFunction?: (fnId: string) => void;
   onCreate?: (kind: 'new_thread' | 'new_var') => void;
@@ -234,8 +235,12 @@ function Inner(p: FrameworkProps) {
     };
     const nextAll: Record<string, PageState> = { ...prevViews, [pageKey]: nextPage };
     views[FRAMEWORK_VIEW] = nextAll;
+    if (p.onReviewPageChange) {
+      p.onReviewPageChange(pageKey, current, nextPage);
+      return;
+    }
     saveChain.current = saveChain.current.catch(() => {}).then(() => api.saveLayout(FRAMEWORK_VIEW, nextAll)).catch(e => setErrors(old => ({ ...old, layout: String(e) })));
-  }, [paginated, pageKey, readOnly, project]);
+  }, [paginated, pageKey, readOnly, project, p.onReviewPageChange]);
   const persistPageRef = useRef(persistPage); persistPageRef.current = persistPage;
   const toggleTool = useCallback((id: string) => {
     setExpandedTools(old => {
@@ -421,7 +426,7 @@ function Inner(p: FrameworkProps) {
   }, [geometry, thumbnail, rf, paginated, pages.length]);
   const relayout = () => {
     if (drag.current) return;
-    saveEdgeLayout({});
+    if (!p.onReviewPageChange) saveEdgeLayout({});
     userView.current = false;
     pendingViewport.current = null;
     positionsRef.current = {};
@@ -491,7 +496,14 @@ function Inner(p: FrameworkProps) {
     const ids=new Set((dragged.length?dragged:[node]).map(n=>n.id));const final=rf.getNodes().filter(n=>ids.has(n.id));
     history.begin();
     const functions=final.filter(n=>n.type!=='free');
-    if(functions.length){savePositions(functions);const before=dragBefore.current,after={...savedRef.current};history.push({undo:()=>restorePositions(before),redo:()=>restorePositions(after)});}
+    if (functions.length) {
+      const before = p.onReviewPageChange
+        ? { ...savedRef.current, ...Object.fromEntries(functions.map(n => [n.id, dragBefore.current[n.id]])) }
+        : dragBefore.current;
+      savePositions(functions);
+      const after = { ...savedRef.current };
+      history.push({ undo: () => restorePositions(before), redo: () => restorePositions(after) });
+    }
     for(const n of final)if(n.type==='free'&&n.data.editing)p.onDraft?.({...n.data.draft,x:n.position.x,y:n.position.y});
     history.end();setGuides([]);drag.current = false; layoutGate.current.release();
   };
@@ -761,11 +773,11 @@ function Inner(p: FrameworkProps) {
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange}
         onlyRenderVisibleElements={!p.focusIds} defaultViewport={{ x: 8, y: 5, zoom: .9 }} minZoom={.035} maxZoom={2}
         nodesDraggable={!readOnly && !thumbnail} nodesConnectable={!readOnly && !thumbnail && !!p.onDraft}
-        connectionMode={ConnectionMode.Loose} connectionRadius={24} edgesReconnectable={!readOnly && !thumbnail} reconnectRadius={12}
+        connectionMode={ConnectionMode.Loose} connectionRadius={24} edgesReconnectable={!readOnly && !thumbnail && !p.onReviewPageChange} reconnectRadius={12}
         onConnect={connect} onReconnectStart={(_, edge) => { reconnecting.current = edge; }} onReconnect={reconnect} onReconnectEnd={() => { reconnecting.current = null; }}
         isValidConnection={c => reconnecting.current ? c.source === reconnecting.current.source && c.target === reconnecting.current.target : c.source !== c.target && nodes.some(n => n.id === c.source && (n.type === 'function' || (n.type === 'free' && n.data.editing))) && nodes.some(n => n.id === c.target && (n.type === 'function' || (n.type === 'free' && n.data.editing)))}
         onConnectEnd={(event, state) => { if (reconnecting.current || state.isValid || !state.fromNode) return; if (state.fromNode.type === 'free' && !state.fromNode.data?.editing) return; const point = 'clientX' in event ? event : event.changedTouches[0]; const id = document.elementFromPoint(point.clientX, point.clientY)?.closest('.react-flow__node-function,.react-flow__node-free')?.getAttribute('data-id'); if (id) connect({ source: state.fromNode.id, target: id, sourceHandle: state.fromHandle?.id ?? null, targetHandle: null }); }}
-        onEdgeClick={(_, edge) => setSelectedEdge(edge.id)} onEdgeDoubleClick={(_, edge) => { if (!readOnly && !thumbnail) restoreEdge(edge.id); }}
+        onEdgeClick={(_, edge) => setSelectedEdge(edge.id)} onEdgeDoubleClick={(_, edge) => { if (!readOnly && !thumbnail && !p.onReviewPageChange) restoreEdge(edge.id); }}
         onNodeContextMenu={(event, node) => {
           event.preventDefault();
           event.stopPropagation();
@@ -809,7 +821,7 @@ function Inner(p: FrameworkProps) {
          <button className="fw-pop-close" aria-label="关闭画布菜单" onClick={()=>setMenu(null)}>×</button>
          {menu==='help'?<><strong>快捷键与操作</strong><dl><dt>选中 / 多选</dt><dd>单击 / 空白处左键拉框</dd><dt>平移 / 缩放</dt><dd>右键拖动 / 滚轮</dd><dt>新建自由卡片</dt><dd>点击或拖放 ＋ / 双击空白处</dd><dt>复制自由卡片</dt><dd>Ctrl + 左键拖动</dd><dt>展开函数</dt><dd>双击卡片 / 右上角 ＋</dd><dt>撤销 / 重做</dt><dd>Ctrl+Z / Ctrl+Shift+Z</dd><dt>删除草稿卡片与连线</dt><dd>Delete</dd></dl></>:<><strong>画布设置</strong><label>背景色<input aria-label="画布背景色" type="color" value={settings['canvas.background']} onChange={e=>{void updateSetting('canvas.background',e.target.value).catch(error=>setErrors(old=>({...old,layout:String(error)})));}}/></label><label><input type="checkbox" checked={snap} onChange={e=>setSnap(e.target.checked)}/>吸附对齐</label><label><input type="checkbox" checked={dots} onChange={e=>setDots(e.target.checked)}/>显示点阵</label><label><input type="checkbox" checked={foldTools} onChange={e=>setFoldTools(e.target.checked)}/>折叠纯工具叶函数</label><button onClick={()=>{relayout();setMenu(null);}}>重新排版</button><label><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/>查看已归档自由卡片（{p.archivedDrafts?.filter(d=>d.kind==='free_card').length??0}）</label></>}
         </Panel>}
-        {selectedEdge && !readOnly && !thumbnail && <Panel position="top-right"><button className="fw-reset-edge nodrag nopan" onClick={() => restoreEdge(selectedEdge)}>恢复自动</button></Panel>}
+        {selectedEdge && !readOnly && !thumbnail && !p.onReviewPageChange && <Panel position="top-right"><button className="fw-reset-edge nodrag nopan" onClick={() => restoreEdge(selectedEdge)}>恢复自动</button></Panel>}
         {errors.layout && (
           <Panel position="top-left" className="fw-top-left">
             <span className="fw-layout-error" role="alert">布局保存失败：{errors.layout}</span>
@@ -839,7 +851,7 @@ function Inner(p: FrameworkProps) {
       {model.functions.length > 0 && visibleFnCount === 0 && ready && (
         <div className="fw-empty">当前视图卡片已全部隐藏，可在左侧栏「线程与调用」中右键已隐藏函数恢复</div>
       )}
-      {cardMenu && <ContextMenu {...cardMenu} onClose={() => setCardMenu(null)} />}
+      {cardMenu && <ContextMenu {...cardMenu} portalRoot={frameRef.current?.closest<HTMLDialogElement>('dialog[open]') ?? undefined} onClose={() => setCardMenu(null)} />}
     </div>
   );
 }

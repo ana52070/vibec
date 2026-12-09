@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, type Fn, type PrCanvasSide, type PrCanvasSnapshot, type SmallPr } from '../api';
+import { api, type Fn, type PrCanvasSide, type PrCanvasSnapshot, type ProjectView, type SmallPr } from '../api';
 import Framework from '../canvas/Framework';
 import type { ReconcileColor } from '../canvas/draftModel';
 import { programPages } from '../canvas/programPages';
 
+import ReviewLayoutEditor from './ReviewLayoutEditor';
+import { projectWithReviewLayout, readReviewLayout, reviewHidden, type ReviewLayoutPatch } from './reviewLayout';
+
 interface Props {
+  baseline: ProjectView | null;
+  editable: boolean;
   pr: SmallPr;
   highlightedIds: ReadonlySet<string>;
   colors: Record<string, ReconcileColor>;
 }
 
-export default function PrCanvasPreview({ pr, highlightedIds, colors }: Props) {
+export default function PrCanvasPreview({ pr, highlightedIds, colors, baseline, editable }: Props) {
+  const [enlarged, setEnlarged] = useState(false);
+  const [inlineDraft, setInlineDraft] = useState<ReviewLayoutPatch | null>(null);
   const [side, setSide] = useState<PrCanvasSide>('after');
   const [snapshots, setSnapshots] = useState<Partial<Record<PrCanvasSide, PrCanvasSnapshot>>>({});
   const [failure, setFailure] = useState<{ side: PrCanvasSide; message: string } | null>(null);
@@ -18,6 +25,13 @@ export default function PrCanvasPreview({ pr, highlightedIds, colors }: Props) {
   const [pageKey, setPageKey] = useState<string | null>(null);
   const commit = side === 'before' ? pr.baseCommit : pr.head;
   const snapshot = snapshots[side];
+  const baselineProject = baseline ?? snapshot?.project;
+  const inlineLayout = useMemo(() => {
+    if (!snapshot || !baselineProject || side !== 'after') return null;
+    const draft = inlineDraft ?? readReviewLayout(baselineProject.root, pr.id, pr.head);
+    return { project: projectWithReviewLayout(snapshot.project, baselineProject, draft),
+      hidden: reviewHidden(baselineProject, draft) };
+  }, [snapshot, baselineProject, side, inlineDraft, pr.id, pr.head]);
   useEffect(() => {
     if (snapshot) return;
     let current = true;
@@ -63,11 +77,15 @@ export default function PrCanvasPreview({ pr, highlightedIds, colors }: Props) {
               {pages.map(page => <option key={page.key} value={page.key}>{page.label}</option>)}
             </select>
           )}
+          {snapshot && <button type="button" onClick={() => setEnlarged(true)}>
+            {side === 'after' && editable ? '放大整理' : '放大画布'}
+          </button>}
           <code title={commit}>{commit.slice(0, 8)}</code>
         </div>
       </div>
       {snapshot ? (
-        <Framework key={`${commit}:${activePage?.key ?? 'all'}`} project={snapshot.project} readOnly highlightedIds={highlightedIds}
+        <Framework key={`${commit}:${activePage?.key ?? 'all'}:${JSON.stringify(inlineDraft)}`}
+          project={inlineLayout?.project ?? snapshot.project} hiddenIds={inlineLayout?.hidden} readOnly highlightedIds={highlightedIds}
           colors={side === 'after' ? colors : undefined} loadSnapshotBlocks={loadSnapshotBlocks}
           showAllFunctions={hasOverview && !activePage} pageKey={activePage?.key} onPageChange={setPageKey} height="max(520px, calc(100dvh - 290px))" />
       ) : failure?.side === side ? (
@@ -76,6 +94,12 @@ export default function PrCanvasPreview({ pr, highlightedIds, colors }: Props) {
           <button type="button" onClick={() => { setFailure(null); setRetry(n => n + 1); }}>重试</button>
         </div>
       ) : <p className="lp-muted" role="status">正在读取提交画布…</p>}
+      {snapshot && enlarged && <ReviewLayoutEditor snapshot={snapshot.project} baseline={baseline ?? snapshot.project}
+        pr={pr} preferredPage={activePage?.key} highlightedIds={highlightedIds} loadBlocks={loadSnapshotBlocks}
+        editable={editable && side === 'after'} onClose={() => {
+          if (side === 'after' && baselineProject) setInlineDraft(readReviewLayout(baselineProject.root, pr.id, pr.head));
+          setEnlarged(false);
+        }} />}
     </section>
   );
 }

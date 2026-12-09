@@ -51,6 +51,13 @@ export function programPages(project:ProjectView):ProgramPage[]{
   for(const page of pages){
     page.roots=[page.key,...project.threadMap.roots.filter(id=>id!==page.key&&page.ids.has(id))];
   }
+  const assigned = new Set(pages.flatMap(page => [...page.ids]));
+  const unassigned = all.filter(fn => !assigned.has(fn.id));
+  if (unassigned.length) {
+    const ids = new Set(unassigned.map(fn => fn.id));
+    pages.push({ key: '@unassigned', label: '未归属入口的函数', ids,
+      roots: project.threadMap.roots.filter(id => ids.has(id)) });
+  }
   return pages;
 }
 

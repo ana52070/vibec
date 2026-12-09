@@ -118,6 +118,7 @@ export default function App() {
   const [canvasTools, setCanvasTools] = useState<string[]>([]);
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
   const hiddenIdsRef = useRef(hiddenIds);
+  const [layoutRevision, setLayoutRevision] = useState(0);
   const toggleCanvasTool = useRef<((id: string) => void) | null>(null);
   const [canvasDrafts, setCanvasDrafts] = useState<CanvasDraftBridge | null>(null);
   const [version, setVersion] = useState(0);
@@ -492,6 +493,20 @@ export default function App() {
   useEffect(() => {
     if (project) void refreshLive();
   }, [filter, project, refreshLive]);
+
+  useEffect(() => {
+    const reloadReviewLayout = () => {
+      api.reload().then(next => {
+        setProject(old => old?.root === next.root ? next : old);
+        hiddenIdsRef.current = readHiddenIds(next.layout);
+        setHiddenIds(hiddenIdsRef.current);
+        setVersion(old => old + 1);
+        setLayoutRevision(old => old + 1);
+      }).catch(error => setError(String(error)));
+    };
+    window.addEventListener('vibec:review-layout-applied', reloadReviewLayout);
+    return () => window.removeEventListener('vibec:review-layout-applied', reloadReviewLayout);
+  }, []);
 
   const pick = () => (inTauri ? launcher.show().catch((e) => setError(String(e))) : openPath("web"));
 
@@ -1184,7 +1199,7 @@ export default function App() {
               onReveal={rel => { setLeftOpen(true); setLeftTab("explorer"); setReveal(old => ({ rel, key: (old?.key ?? 0) + 1 })); }}
             >
               {activeTab === 'canvas' && (
-                <CanvasEditor
+                <CanvasEditor key={layoutRevision}
                   onProjectChange={setCanvasProject}
                   onDraftBridge={setCanvasDrafts}
                   onExpandedToolsChange={setCanvasTools}

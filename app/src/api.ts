@@ -550,8 +550,8 @@ export type LoopAction =
   | { type: 'submit_pr'; agent?: string; fulfills?:string[]; issueId: number; branch: string; title: string; sections: PrSections; stackOn?: string; replies?: PrReplyInput[]; uat?: { impact: 'none' | 'updated'; note: string }; tutorial?: UatStep[]; summary?: string }
   | ({ type: 'add_comment' | 'request_changes'; prId: string; text: string; author?: string } & CommentAnchor)
   | { type: 'resolve_comment'; prId: string; commentId: string }
-  | { type: 'merge_pr'; prId: string; expectedHead: string }
-  | { type: 'merge_stack'; prId: string; expectedHeads: Record<string, string> }
+  | { type: 'merge_pr'; prId: string; expectedHead: string; reviewLayouts?: Record<string, import('./loop/reviewLayout').ReviewLayoutPatch> }
+  | { type: 'merge_stack'; prId: string; expectedHeads: Record<string, string>; reviewLayouts?: Record<string, import('./loop/reviewLayout').ReviewLayoutPatch> }
   | { type: 'set_tutorial'; agent?: string; issueId: number; steps: UatStep[] }
   | { type: 'add_tutorial_step'; issueId: number; step: UatStep }
   | { type: 'submit_uat'; issueId: number; commit: string; tutorialHash: string; verdict: 'pass' | 'fail'; steps: UatStepResult[] }

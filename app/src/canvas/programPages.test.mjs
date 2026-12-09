@@ -57,3 +57,9 @@ test('普通画布移除顶部重复程序入口栏，左栏拆分入口名与�
   assert.equal(sidebar.includes('fw-sb-pages'), true, '左栏使用优化后的程序入口列表');
   assert.equal(sidebar.includes('fw-sb-select'), false);
 });
+
+test('未进入任何入口调用链的函数保留独立布局页',()=>{
+  const pages=programPages({...p, functions:[...p.functions, fn('unused')]});
+  assert.deepEqual(pages.map(page=>page.key),['main','test','@unassigned']);
+  assert.equal(pageForFunction(pages,'unused')?.key,'@unassigned');
+});

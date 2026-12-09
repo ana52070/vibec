@@ -1633,3 +1633,13 @@ details[open] > summary > .lp-sec-chevron {
 .lp-canvas-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .lp-canvas-options [role="group"] { display: flex; gap: 4px; }
 .lp-canvas-options button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+
+.lp-review-layout { width: 96vw; height: 94dvh; max-width: none; max-height: none; padding: 0; border: 1px solid var(--rule); border-radius: var(--r-md); background: var(--surface); color: var(--fg); overflow: hidden; }
+.lp-review-layout[open] { display: flex; flex-direction: column; }
+.lp-review-layout::backdrop { background: rgb(20 24 30 / 50%); }
+.lp-review-layout-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
+.lp-review-layout-head h2 { margin: 0; font-size: 16px; }
+.lp-review-layout-done { margin-left: auto; }
+.lp-review-layout-main { position: relative; flex: 1; min-height: 0; }
+.lp-review-layout-hidden { position: relative; z-index: 2; }
+.lp-review-layout-hidden[open] { display: grid; gap: 4px; }

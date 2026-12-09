@@ -13,7 +13,7 @@ export interface MenuState {
 }
 
 /** 用法：const [menu, setMenu] = useState<MenuState | null>(null); … {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />} */
-export default function ContextMenu({ x, y, items, onClose }: MenuState & { onClose: () => void }) {
+export default function ContextMenu({ x, y, items, onClose, portalRoot = document.body }: MenuState & { onClose: () => void; portalRoot?: HTMLElement }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
   // 贴边时往回收，保证菜单完整显示
@@ -58,6 +58,6 @@ export default function ContextMenu({ x, y, items, onClose }: MenuState & { onCl
         ),
       )}
     </div>,
-    document.body,
+    portalRoot,
   );
 }

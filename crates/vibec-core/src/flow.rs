@@ -13,6 +13,8 @@ mod init;
 mod canvas;
 #[path = "flow_pr_canvas.rs"]
 mod pr_canvas;
+#[path = "flow_review_layout.rs"]
+mod review_layout;
 pub use pr_canvas::{PrCanvas, pr_canvas, pr_canvas_blocks};
 pub use canvas::{Draft, Need, Reconcile, ReconcileItem, AnnotateTask, reconcile_needs, read_drafts, save_drafts, build_prompt_with_annotate, build_prompt_full, render_unsubmitted_drafts_prompt};
 pub use init::{InitFile, InitPreview, init_preview, init_repo, init_repo_checked};
@@ -1298,6 +1300,12 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
     let _lock = StoreLock::acquire(root)?;
     let mut warnings = vec![];
     let ty = req_str(&action, "type")?;
+    let review_layouts = if matches!(ty.as_str(), "merge_pr" | "merge_stack") {
+        review_layout::read_patches(&action)?
+    } else {
+        Default::default()
+    };
+    let mut merged_prs = Vec::new();
     match ty.as_str() {
         "create_issue" => {
             let needs = canvas::parse_needs(&action)?;
@@ -1312,7 +1320,7 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
         "submit_pr" => {
             warnings = act_submit_pr(root, &action)?;
         }
-        "merge_stack" => act_merge_stack(root, &action)?,
+        "merge_stack" => merged_prs = act_merge_stack(root, &action)?,
         "add_comment" => {
             let mut pr = load_pr(root, &req_str(&action, "prId")?)?;
             if req_str(&action, "text")?.trim().is_empty() {
@@ -1343,7 +1351,10 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
             c.resolved = true;
             save_pr(root, &pr)?;
         }
-        "merge_pr" => act_merge_pr(root, &action)?,
+        "merge_pr" => {
+            act_merge_pr(root, &action)?;
+            merged_prs.push(req_str(&action, "prId")?);
+        },
         "set_tutorial" => {
             let issue_id = req_u32(&action, "issueId")?;
             ensure_open(&find_issue(&load_issues(root)?, issue_id)?)?;
@@ -1416,6 +1427,9 @@ pub fn act(root: &Path, action: Value) -> Result<FlowState> {
     if ty == "merge_pr" || ty == "merge_stack" {
         let pr = load_pr(root, &req_str(&action, "prId")?)?;
         warnings.extend(sync_issue(root, pr.issue_id)?);
+    }
+    if let Err(error) = review_layout::apply(root, &review_layouts, &merged_prs) {
+        warnings.push(format!("PR 已合并，画布布局保存失败：{error}"));
     }
     if ty == "merge_final" {
         for issue in load_issues(root)? {
@@ -1704,7 +1718,7 @@ fn act_submit_pr(root: &Path, action: &Value) -> Result<Vec<String>> {
         vec![]
     })
 }
-fn act_merge_stack(root: &Path, action: &Value) -> Result<()> {
+fn act_merge_stack(root: &Path, action: &Value) -> Result<Vec<String>> {
     let id = req_str(action, "prId")?;
     let expected = action
         .get("expectedHeads")
@@ -1740,7 +1754,8 @@ fn act_merge_stack(root: &Path, action: &Value) -> Result<()> {
             &serde_json::json!({"prId":id,"expectedHead":expected[id]}),
         )?;
     }
-    Ok(())
+    chain.reverse();
+    Ok(chain)
 }
 
 fn act_merge_pr(root: &Path, action: &Value) -> Result<()> {

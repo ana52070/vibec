@@ -1,6 +1,7 @@
 import StatusBadge from '../ui/StatusBadge';
 import Counter from '../ui/Counter';
 import PrCanvasPreview from './PrCanvasPreview';
+import { clearReviewLayout, readReviewLayout } from './reviewLayout';
 import {reconcileColors} from '../canvas/draftModel';
 import ReconcileView,{reconcileReturn,needAnchor} from './ReconcileView';
 import { useComposer } from '../composer/ComposerContext';
@@ -184,7 +185,15 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
     setBusy(true);
     setError('');
     try {
-      const result = await p.act(action);
+      const root = p.project?.root;
+      const targetHeads = action.type === 'merge_pr' ? { [action.prId]: action.expectedHead }
+        : action.type === 'merge_stack' ? action.expectedHeads : null;
+      const reviewLayouts = root && targetHeads ? Object.fromEntries(
+        Object.entries(targetHeads).map(([id, head]) => [id, readReviewLayout(root, id, head)] as const)
+          .filter(([, patch]) => patch.pages || patch.hidden),
+      ) : {};
+      const hasLayout = Object.keys(reviewLayouts).length > 0;
+      const result = await p.act(hasLayout ? { ...action, reviewLayouts } as LoopAction : action);
       if (!result) {
         setError(
           action.type === 'merge_pr' || action.type === 'merge_stack'
@@ -195,7 +204,16 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
       }
       setCompose(null);
       setText('');
-      setNotice('已保存');
+      const layoutWarning = result.warnings?.find(warning => warning.includes('画布布局保存失败'));
+      if (root && targetHeads && hasLayout && !layoutWarning) {
+        for (const [id, head] of Object.entries(targetHeads)) {
+          if (reviewLayouts[id] && result.prs.some(item => item.id === id && item.status === 'merged')) {
+            clearReviewLayout(root, id, head);
+          }
+        }
+        window.dispatchEvent(new Event('vibec:review-layout-applied'));
+      }
+      setNotice(layoutWarning ?? (hasLayout ? '已合并，画布布局已同步' : '已保存'));
     } catch (e) {
       setError(/head|版本|更新|提交.*变化/i.test(String(e)) ? 'AI 更新了这个 PR，请刷新后重新审阅' : String(e));
     } finally {
@@ -398,7 +416,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
             })}
           </div>
 
-          <PrCanvasPreview key={`${pr.baseCommit}:${pr.head}`} pr={pr} colors={colors}
+          <PrCanvasPreview key={`${pr.baseCommit}:${pr.head}`} pr={pr} colors={colors} baseline={p.project} editable={!readonly}
             highlightedIds={new Set([...pr.touchedFunctions, ...(changes?.functions.map(f => f.id) ?? [])])} />
           <div className="lp-comments-wrap">
             <div className="lp-section-head">

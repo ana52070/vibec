@@ -53,7 +53,14 @@ async fn loop_init_repo(window: WebviewWindow, st: State<'_, AppState>, gitignor
 #[tauri::command]
 async fn loop_act(window: WebviewWindow, st: State<'_, AppState>, action: serde_json::Value) -> R<vibec_core::flow::FlowState> {
     let root=root_of(&st,&window)?;
-    tauri::async_runtime::spawn_blocking(move ||vibec_core::flow::act(&root,action).map_err(err)).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _layout = if action.get("reviewLayouts").is_some() {
+            Some(LAYOUT_WRITE.lock().map_err(err)?)
+        } else {
+            None
+        };
+        vibec_core::flow::act(&root, action).map_err(err)
+    }).await.map_err(err)?
 }
 #[tauri::command]
 async fn loop_prompt(window: WebviewWindow, st: State<'_, AppState>, issues: Vec<u32>, comments: Vec<String>, extra: String, annotate: Option<vibec_core::flow::AnnotateTask>, include_drafts: Option<bool>) -> R<String> {

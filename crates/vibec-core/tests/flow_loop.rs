@@ -1078,3 +1078,26 @@ fn build_prompt_full_handles_unsubmitted_drafts_and_annotate_without_duplicate_e
 
     std::fs::remove_dir_all(p).unwrap();
 }
+
+#[test]
+fn pr_merge_applies_only_review_layout_edits() {
+    let p = repo();
+    let feat = issue(&p);
+    let wt = commit(&p, "pr/1-layout", &feat, 2);
+    let state = act(&p, description("pr/1-layout"));
+    let pr = &state.prs[0];
+    let patch = json!({"pages":{"a.cpp#f":{"positions":{"moved":[42,18]},"expanded":{"open":true,"old":false}}},"hidden":{"a.cpp#f":true}});
+    let mut layout = vibec_core::store::Layout::default();
+    layout.views.insert("framework.v4".into(), json!({"a.cpp#f":{"positions":{"keep":[3,4]},"expanded":["old","keep"],"expandedTools":[]}}));
+    vibec_core::store::save_layout(&p,&layout).unwrap();
+    assert!(flow::act(&p,json!({"type":"merge_pr","prId":pr.id,"expectedHead":"stale","reviewLayouts":{(&pr.id):patch}})).is_err());
+    assert_eq!(vibec_core::store::load_layout(&p).unwrap().views,layout.views);
+    let state=act(&p,json!({"type":"merge_pr","prId":pr.id,"expectedHead":pr.head,"reviewLayouts":{(&pr.id):patch}}));
+    assert_eq!(state.prs[0].status,"merged");
+    let layout=vibec_core::store::load_layout(&p).unwrap();
+    assert_eq!(layout.views["framework.v4"]["a.cpp#f"]["positions"],json!({"moved":[42.0,18.0],"keep":[3,4]}));
+    assert_eq!(layout.views["framework.v4"]["a.cpp#f"]["expanded"],json!(["keep","open"]));
+    assert_eq!(layout.views["framework.v4.hidden"]["a.cpp#f"],true);
+    git(&p,&["worktree","remove",wt.to_str().unwrap()]);
+    std::fs::remove_dir_all(p).unwrap();
+}

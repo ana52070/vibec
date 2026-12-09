@@ -181,3 +181,6 @@ button.btn-merge{color:var(--on-status);background:var(--green);border-color:var
  .v3-aside{border-left:0;padding:0;display:grid;grid-template-columns:1fr;gap:16px}
  .app .body.v3-shell{--rz-left-width:min(var(--lw,200px),34vw)}
 }
+
+.v3-root .lp-review[data-tab=map] .v3-review-checks { display: block; }
+.v3-root .lp-review[data-tab=map] .v3-review-checks > .v3-check { display: none; }
