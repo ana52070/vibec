@@ -10,6 +10,7 @@ use std::path::Path;
 pub(super) struct ReviewLayoutPatch {
     pages: BTreeMap<String, PagePatch>,
     hidden: BTreeMap<String, bool>,
+    edge_sides: BTreeMap<String, Option<[i64; 2]>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -107,6 +108,24 @@ pub(super) fn apply(
                     hidden.insert(id.clone(), Value::Bool(true));
                 } else {
                     hidden.remove(id);
+                }
+            }
+        }
+        if !patch.edge_sides.is_empty() {
+            let edge_sides = object(
+                layout
+                    .views
+                    .entry("framework.v4.edgeSides".into())
+                    .or_default(),
+            );
+            for (id, pair) in &patch.edge_sides {
+                match pair {
+                    Some(pair) => {
+                        edge_sides.insert(id.clone(), json!(pair));
+                    }
+                    None => {
+                        edge_sides.remove(id);
+                    }
                 }
             }
         }

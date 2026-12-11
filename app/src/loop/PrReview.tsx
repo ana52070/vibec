@@ -1,7 +1,7 @@
 import StatusBadge from '../ui/StatusBadge';
 import Counter from '../ui/Counter';
 import PrCanvasPreview from './PrCanvasPreview';
-import { clearReviewLayout, readReviewLayout } from './reviewLayout';
+import { clearReviewLayout, hasReviewLayoutPatch, readReviewLayout } from './reviewLayout';
 import {reconcileColors} from '../canvas/draftModel';
 import ReconcileView,{reconcileReturn,needAnchor} from './ReconcileView';
 import { useComposer } from '../composer/ComposerContext';
@@ -103,6 +103,10 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
   const pending = stack.filter((x) => x.status !== 'merged');
   const commitCount = prCommitCount(p.state, pr);
   const changes = loaded?.head === pr.head ? loaded.changes : null;
+  const highlightedIds = useMemo(
+    () => new Set([...pr.touchedFunctions, ...(changes?.functions.map((f) => f.id) ?? [])]),
+    [pr.touchedFunctions, changes],
+  );
 
   useEffect(() => {
     let live = true;
@@ -190,7 +194,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
         : action.type === 'merge_stack' ? action.expectedHeads : null;
       const reviewLayouts = root && targetHeads ? Object.fromEntries(
         Object.entries(targetHeads).map(([id, head]) => [id, readReviewLayout(root, id, head)] as const)
-          .filter(([, patch]) => patch.pages || patch.hidden),
+          .filter(([, patch]) => hasReviewLayoutPatch(patch)),
       ) : {};
       const hasLayout = Object.keys(reviewLayouts).length > 0;
       const result = await p.act(hasLayout ? { ...action, reviewLayouts } as LoopAction : action);
@@ -417,7 +421,7 @@ function Review({ pr, ...p }: Props & { pr: SmallPr }) {
           </div>
 
           <PrCanvasPreview key={`${pr.baseCommit}:${pr.head}`} pr={pr} colors={colors} baseline={p.project} editable={!readonly}
-            highlightedIds={new Set([...pr.touchedFunctions, ...(changes?.functions.map(f => f.id) ?? [])])} />
+            active={tab === 'map'} highlightedIds={highlightedIds} />
           <div className="lp-comments-wrap">
             <div className="lp-section-head">
               <h2>评论线程</h2>

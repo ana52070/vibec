@@ -1,9 +1,10 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useContext, useEffect, useState } from 'react';
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from '@xyflow/react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Draft } from '../api';
 import { SIDES } from './edgeSides';
+import { HighlightContext, LodContext } from './lod';
 
 export interface FreeCardData extends Record<string, unknown> {
   draft: Draft;
@@ -14,7 +15,10 @@ export interface FreeCardData extends Record<string, unknown> {
 }
 export type FreeCardNode = Node<FreeCardData, 'free'>;
 
-export default memo(function FreeCard({ data: d, selected }: NodeProps<FreeCardNode>) {
+export default memo(function FreeCard({ id, data: d, selected }: NodeProps<FreeCardNode>) {
+  const lod = useContext(LodContext);
+  const hl = useContext(HighlightContext);
+  const isHighlighted = hl.activeIds.has(id) || hl.neighborIds.has(id);
   const [edit, setEdit] = useState(!d.draft.text && d.editing);
   const [text, setText] = useState(d.draft.text ?? '');
   useEffect(() => {
@@ -27,20 +31,22 @@ export default memo(function FreeCard({ data: d, selected }: NodeProps<FreeCardN
   };
   return (
     <div
-      className={`fw-free-card ${d.editing ? '' : 'is-locked'}`}
+      className={`fw-free-card ${d.editing ? '' : 'is-locked'} ${isHighlighted ? 'is-highlighted' : ''}`}
       onDoubleClick={e => {
         e.stopPropagation();
         if (d.editing) setEdit(true);
       }}
     >
-      <NodeResizer
-        isVisible={selected && d.editing}
-        minWidth={120}
-        minHeight={80}
-        onResizeEnd={(_, p) => {
-          if (d.editing) d.save({ ...d.draft, x: p.x, y: p.y, w: p.width, h: p.height });
-        }}
-      />
+      {lod === 'full' && (
+        <NodeResizer
+          isVisible={selected && d.editing}
+          minWidth={120}
+          minHeight={80}
+          onResizeEnd={(_, p) => {
+            if (d.editing) d.save({ ...d.draft, x: p.x, y: p.y, w: p.width, h: p.height });
+          }}
+        />
+      )}
       {SIDES.flatMap(side =>
         (['source', 'target'] as const).map(type => (
           <Handle
@@ -53,7 +59,7 @@ export default memo(function FreeCard({ data: d, selected }: NodeProps<FreeCardN
           />
         )),
       )}
-      {!d.editing && (d.issueId !== undefined || d.archived) && (
+      {lod !== 'minimal' && !d.editing && (d.issueId !== undefined || d.archived) && (
         <div
           className="fw-free-lock-badge"
           aria-label={d.issueId !== undefined ? `已提交至 #${d.issueId}，等待 PR` : '已归档自由卡片'}
@@ -61,7 +67,12 @@ export default memo(function FreeCard({ data: d, selected }: NodeProps<FreeCardN
           {d.issueId !== undefined ? `#${d.issueId} · 待 PR` : '已归档'}
         </div>
       )}
-      {edit ? (
+      {lod === 'minimal' ? (
+        <div className="fw-lod-bars" aria-hidden="true">
+          <span className="fw-lod-bar fw-lod-title" />
+          <span className="fw-lod-bar fw-lod-sub" />
+        </div>
+      ) : edit ? (
         <textarea
           autoFocus
           className="nodrag nopan nowheel"
@@ -79,6 +90,8 @@ export default memo(function FreeCard({ data: d, selected }: NodeProps<FreeCardN
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
           }}
         />
+      ) : lod === 'compact' ? (
+        <div className="fw-free-compact">{text.trim() || '\u00a0'}</div>
       ) : (
         <div className="fw-free-markdown nowheel">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{text || '\u00a0'}</ReactMarkdown>

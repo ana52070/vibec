@@ -1,7 +1,24 @@
+import { memo, useContext } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import type { Step } from './frameworkModel';
 import type { FlowLayout } from './flowLayout';
-export default function FlowContents({graph, pick, toggle, editing, marker}: {graph: FlowLayout; pick: (s: Step) => void; toggle: (id: string) => void; editing?: boolean; marker: string}) {
+import { LodContext } from './lod';
+
+export default memo(function FlowContents({graph, pick, toggle, editing, marker}: {graph: FlowLayout; pick: (s: Step) => void; toggle: (id: string) => void; editing?: boolean; marker: string}) {
+ const lod = useContext(LodContext);
+ if (lod !== 'full') {
+  return <div className="fw-flow fw-flow-lod" style={{width: graph.width, height: graph.height}}>
+   {graph.items.filter(n => n.step).map(n => (
+    <div key={n.id} className="fw-flow-step-anchor" style={{left: n.x, top: n.y, width: n.w, height: n.shape === 'loop' ? 40 : n.h}}>
+     {lod === 'compact' && <div className="fw-lod-step-box" />}
+     <Handle id={`step-target:${n.id}`} type="target" position={Position.Left} className="fw-step-handle fw-port-target" isConnectable={editing}/>
+     <Handle id={`step-source-left:${n.id}`} type="source" position={Position.Left} className="fw-step-handle fw-port-source" isConnectable={editing}/>
+     <Handle id={`step-source:${n.id}`} type="source" position={Position.Right} className="fw-step-handle fw-port-source" isConnectable={editing}/>
+     <Handle id={`step-target-right:${n.id}`} type="target" position={Position.Right} className="fw-step-handle fw-port-target" isConnectable={editing}/>
+    </div>
+   ))}
+  </div>;
+ }
  return <div className="fw-flow" style={{width: graph.width, height: graph.height}}>
   <svg width={graph.width} height={graph.height} className="fw-flow-lines" aria-hidden="true">
    <defs><marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#65717f"/></marker></defs>
@@ -16,8 +33,10 @@ export default function FlowContents({graph, pick, toggle, editing, marker}: {gr
     {n.shape!=='loop'&&n.step!.text!==n.step!.block.code&&<code>{n.step!.block.code.split('\n')[0]}</code>}
    </button>
    {n.collapsible&&<button className="fw-deep-expand" aria-label={n.folded?'展开嵌套步骤':'收起嵌套步骤'} onClick={()=>toggle(n.id)}>{n.folded?`展开 ${n.step!.children.length} 步`:'收起'}</button>}
-   <Handle id={`step-target:${n.id}`} type="target" position={Position.Left} isConnectable={editing}/>
-   <Handle id={`step-source:${n.id}`} type="source" position={Position.Right} isConnectable={editing}/>
+   <Handle id={`step-target:${n.id}`} type="target" position={Position.Left} className="fw-step-handle fw-port-target" isConnectable={editing}/>
+   <Handle id={`step-source-left:${n.id}`} type="source" position={Position.Left} className="fw-step-handle fw-port-source" isConnectable={editing}/>
+   <Handle id={`step-source:${n.id}`} type="source" position={Position.Right} className="fw-step-handle fw-port-source" isConnectable={editing}/>
+   <Handle id={`step-target-right:${n.id}`} type="target" position={Position.Right} className="fw-step-handle fw-port-target" isConnectable={editing}/>
   </div>)}
  </div>;
-}
+});

@@ -1633,13 +1633,19 @@ details[open] > summary > .lp-sec-chevron {
 .lp-canvas-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .lp-canvas-options [role="group"] { display: flex; gap: 4px; }
 .lp-canvas-options button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.lp-canvas-edited { font-size: 11.5px; color: var(--accent); padding: 2px 8px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--rule)); }
 
-.lp-review-layout { width: 96vw; height: 94dvh; max-width: none; max-height: none; padding: 0; border: 1px solid var(--rule); border-radius: var(--r-md); background: var(--surface); color: var(--fg); overflow: hidden; }
+.lp-review-layout { width: 96vw; height: 94dvh; max-width: none; max-height: none; padding: 0; border: 1px solid var(--rule); border-radius: var(--r-md); background: var(--surface); color: var(--ink); overflow: hidden; box-shadow: var(--shadow-3); }
 .lp-review-layout[open] { display: flex; flex-direction: column; }
 .lp-review-layout::backdrop { background: rgb(20 24 30 / 50%); }
-.lp-review-layout-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
-.lp-review-layout-head h2 { margin: 0; font-size: 16px; }
+.lp-review-layout-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--rule); background: var(--surface); }
+.lp-review-layout-head h2 { margin: 0; font-size: 16px; color: var(--ink); }
 .lp-review-layout-done { margin-left: auto; }
-.lp-review-layout-main { position: relative; flex: 1; min-height: 0; }
-.lp-review-layout-hidden { position: relative; z-index: 2; }
-.lp-review-layout-hidden[open] { display: grid; gap: 4px; }
+.lp-review-layout-main { position: relative; flex: 1; min-height: 0; width: 100%; }
+.lp-review-layout-main > .framework { width: 100%; height: 100%; }
+.lp-review-layout-hidden { position: relative; z-index: 10; }
+.lp-review-layout-hidden summary { cursor: pointer; padding: 4px 10px; border: 1px solid var(--rule); border-radius: var(--r-sm); background: var(--bg); font-size: 12px; color: var(--ink); list-style: none; user-select: none; }
+.lp-review-layout-hidden summary::-webkit-details-marker { display: none; }
+.lp-review-layout-hidden[open] summary { border-color: var(--accent); color: var(--accent); }
+.lp-review-hidden-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; min-width: 180px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--rule); border-radius: var(--r-md); background: var(--surface); box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 14%, transparent); }
+.lp-review-hidden-menu button { width: 100%; text-align: left; font-size: 12px; padding: 5px 8px; }

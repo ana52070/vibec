@@ -59,3 +59,17 @@ test('自由连线四向端口解析兼容旧左右默认端口，并阻止自�
  assert.equal(sides.canConnectFreeLink([{kind:'free_link',from:'c1',to:'c2'}],'c2','c1'),true);
  assert.equal(sides.canConnectFreeLink([{kind:'free_card',id:'c1'}],'c1','c2'),true);
 });
+test('步骤左右双端口与就近边缘吸附解析准确',()=>{
+ assert.equal(sides.stepSourceHandle('fn:0','left'),'step-source-left:fn:0');
+ assert.equal(sides.stepSourceHandle('fn:0','right'),'step-source:fn:0');
+ assert.equal(sides.stepTargetHandle('fn:0','left'),'step-target:fn:0');
+ assert.equal(sides.stepTargetHandle('fn:0','right'),'step-target-right:fn:0');
+ assert.equal(sides.handleSide('step-source-left:fn:0'),'left');
+ assert.equal(sides.handleSide('step-source:fn:0'),'right');
+ assert.equal(sides.handleSide('step-target:fn:0'),'left');
+ assert.equal(sides.handleSide('step-target-right:fn:0'),'right');
+ assert.equal(sides.closestSide(box(100,100,200,100),{x:105,y:150}),'left');
+ assert.equal(sides.closestSide(box(100,100,200,100),{x:295,y:150}),'right');
+ assert.equal(sides.closestSide(box(100,100,200,100),{x:200,y:104}),'top');
+ assert.equal(sides.closestSide(box(100,100,200,100),{x:200,y:196}),'bottom');
+});

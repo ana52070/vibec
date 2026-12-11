@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { lodForZoom } from './lod.ts';
 import { blockSteps, frameworkModel, placeFramework, routeCall, variableAccess, variableAccessSteps, stepWindow, entryLabel, FRAMEWORK_VIEW, callOwners, functionSummary, hoverHighlights, orderedCallIds, BOX_WIDTH } from './frameworkModel.ts';
 const fn = (id, more={}) => ({id,name:id,qual:id,file:'a.c',line:10,endLine:40,library:false,globals:[],writes:[],fields:[],status:'missing',annotation:null,...more});
 const project = (functions, edges=[]) => ({functions,edges,threadMap:{roots:['main','task'],groups:{main:['main','a','b'],task:['task']},edges:[]},globals:[],classes:[],layout:{views:{}},findings:[]});
@@ -52,6 +54,19 @@ test('展开步骤连向右侧目标时保持水平，不绕到目标底部',()=
  const points=routeCall({x:400,y:250},{x:900,y:280},[],650,{x:1,y:0},{x:-1,y:0});
  assert.ok(points.every(p=>p.y===250||p.y===280));
  assert.equal(Math.max(...points.map(p=>p.y)),280);
+});
+test('LOD zoom thresholds & thread color preservation',()=>{
+ const caller={id:'caller',x:0,y:0,width:224,height:120};
+ const target={id:'target',x:300,y:0,width:224,height:120};
+ const ps=routeCall({x:224,y:60},{x:300,y:60},[caller,target],262,{x:1,y:0},{x:-1,y:0},0,false,['caller','target']);
+ assert.ok(ps.every(p=>p.y===60));
+ assert.equal(lodForZoom(0.10),'minimal');
+ assert.equal(lodForZoom(0.22),'compact');
+ assert.equal(lodForZoom(0.35),'full');
+ assert.equal(lodForZoom(0.65),'full');
+ const css=readFileSync(new URL('./framework.css',import.meta.url),'utf8');
+ assert.equal(/\.framework\.lod-(?:minimal|compact)[^{]*\.fw-box[^{]*\{[^}]*background\s*:/.test(css),false);
+ assert.equal(/\.framework\.lod-(?:minimal|compact)[^{]*\.fw-box[^{]*\{[^}]*border-color\s*:/.test(css),false);
 });
 test('步骤读写依据代码标识符和赋值，复合赋值同时读写，字符串不冒充变量',()=>{
  assert.deepEqual(variableAccess('g += 1;', 'g'),{read:true,write:true});
