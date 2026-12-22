@@ -1,0 +1,25 @@
+name: 问题 · Bug
+description: 哪里不对 · Something is wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 · What happened
+      description: 做了什么、看到什么、本来以为会怎样。有截图更好 · What you did, what you saw, what you expected. Screenshots help
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本 · Version
+      description: 设置 → 关于 · Settings → About
+      placeholder: Vibec 1.0.0, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 日志 · Log
+      description: 设置 → 关于 → 日志。贴之前请看一眼有没有不想公开的内容 · Settings → About → Log. Check it for anything private before pasting
+      render: text

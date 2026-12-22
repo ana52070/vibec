@@ -1,0 +1,24 @@
+{
+  "project": "greenhouse-demo",
+  "root": "main",
+  "functions": [
+    {
+      "id": "main",
+      "title": "main()",
+      "file": "src/main.cpp",
+      "sig": "int main(",
+      "steps": [
+        { "id": "m1", "t": "读取当前温度", "m": "int temp = read_temp_c();" },
+        {
+          "id": "m2",
+          "kind": "guard",
+          "t": "温度超过 28℃？",
+          "no": "否：保持当前状态",
+          "m": "if (temp > 28)"
+        },
+        { "id": "m4", "t": "返回通风提醒码", "m": "return 2;" },
+        { "id": "m3", "t": "返回正常", "m": "return 0;" }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["crates/vibec-core", "crates/vibec-cli", "app/src-tauri"]
+members = ["crates/*", "src-tauri"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/ana52070/vibec"
 
 [profile.release]
-opt-level = 3
+strip = true
+lto = "thin"
+codegen-units = 1

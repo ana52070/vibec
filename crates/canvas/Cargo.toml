@@ -1,0 +1,18 @@
+[package]
+name = "vibec-canvas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vibec-lang = { path = "../lang" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+similar = "2"
+encoding_rs = "0.8"
+saphyr = "0.4"
+toml = "1"
+
+[dev-dependencies]
+vibec-files = { path = "../files" }

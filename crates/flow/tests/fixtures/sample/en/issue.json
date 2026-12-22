@@ -1,0 +1,4 @@
+{
+  "title": "Alert earlier when greenhouse warms up",
+  "body": "Trigger a vent alert when temperature passes the threshold and remove the unused legacy offset helper."
+}

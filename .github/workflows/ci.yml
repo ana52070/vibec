@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: mkdir -p dist # 外壳编译时要有这个文件夹，内容不重要
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  ui:
+    name: Interface
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: tests/requirements.txt }
+      - run: npm ci
+      - run: pip install -r tests/requirements.txt
+      - run: npm run format:check
+      - run: ruff format --check tests examples scripts
+      - run: ruff check --select E9,F63,F7,F82 tests examples scripts
+      - run: node tests/i18n.mjs
+      - run: npm run build
+      - name: Interface checks in Edge
+        run: |
+          npx vite > vite.log 2>&1 &
+          for i in $(seq 60); do curl -sf http://localhost:1437/ > /dev/null && break; sleep 1; done
+          python tests/check.py
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: interface, path: "tests/shots\nvite.log", if-no-files-found: ignore }
+
+  app:
+    name: Real client
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: tests/requirements.txt }
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - run: pip install -r tests/requirements.txt
+      - run: npx tauri build --debug --no-bundle
+      - name: Issue to merge
+        run: python tests/e2e.py target/debug/vibec.exe
+      - name: Terminal, plugins, sample project, English
+        run: python tests/e2e_tools.py target/debug/vibec.exe
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: client, path: tests/shots, if-no-files-found: ignore }
+
+  sample:
+    name: Sample project compiles
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build every version of the sample
+        run: |
+          for lang in zh en; do
+            dir="$RUNNER_TEMP/$lang"
+            cp -r "examples/greenhouse/$lang/main" "$dir"
+            for step in main 1 2; do
+              [ "$step" = main ] || cp -r "examples/greenhouse/$lang/prs/$step/files/." "$dir/"
+              echo "== $lang $step"
+              cmake -S "$dir" -B "$dir/build"
+              cmake --build "$dir/build" --config Release
+              (cd "$dir" && timeout 4 ./build/Release/greenhouse.exe) || code=$?
+              [ "${code:-0}" = 124 ] || { echo "程序自己退出了：${code:-0}"; exit 1; }
+            done
+          done

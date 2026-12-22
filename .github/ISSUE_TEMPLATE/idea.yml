@@ -1,0 +1,10 @@
+name: 想法 · Idea
+description: 想要什么 · Something you would like
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: 遇到什么情况，想要什么 · The situation, and what you would like
+    validations:
+      required: true

@@ -1,0 +1,35 @@
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+header b {
+  font-size: 15px;
+}
+header button {
+  margin-left: auto;
+  padding: 3px 10px;
+}
+#list button {
+  display: block;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 7px 8px;
+  border: 0;
+  text-align: left;
+}
+#list span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+#list em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--amber);
+  margin-right: 6px;
+}
+#list small {
+  color: var(--muted);
+  font-size: 12px;
+}

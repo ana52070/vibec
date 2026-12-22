@@ -1,0 +1,4 @@
+{
+ "title": "Leaf analysis should use the newest photo",
+ "body": "I switched the lamps off and it took minutes for the leaf score on screen to change.\n\nI drew what I want on the canvas:\n1. Add a step to enqueuePhoto(): \"Clear the old jobs first, keep only the newest\""
+}

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vibec</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body data-theme="light">
+    <header id="top" data-tauri-drag-region>
+      <div id="left"></div>
+      <div id="seg2" class="seg" role="tablist" aria-label="切换视角" hidden></div>
+      <svg id="mark" viewBox="0 0 1024 1024" aria-hidden="true">
+        <rect x="108" y="108" width="808" height="808" rx="190" fill="#fbfaf7" stroke="#111113" stroke-width="44" />
+        <path
+          d="M480 356H612Q670 356 670 414V544"
+          fill="none"
+          stroke="#111113"
+          stroke-width="48"
+          stroke-linecap="round"
+        />
+        <rect x="230" y="230" width="250" height="250" rx="54" fill="#e03535" />
+        <rect x="544" y="544" width="250" height="250" rx="54" fill="#111113" />
+      </svg>
+      <button id="project"></button>
+      <button id="branch"></button>
+      <span class="grow" data-tauri-drag-region></span>
+      <div id="right"></div>
+      <div id="win"></div>
+    </header>
+    <nav id="nav" aria-label="左侧栏">
+      <div id="navin">
+        <div id="seg" class="seg" role="tablist" aria-label="切换视角"></div>
+        <button id="lead"></button>
+        <div id="side"></div>
+      </div>
+    </nav>
+    <main id="stage">
+      <div id="bar"></div>
+      <div id="tabs"></div>
+      <div id="notice"></div>
+      <div id="views">
+        <div id="view" class="view"></div>
+        <div id="view2" class="view"></div>
+      </div>
+      <div id="page"></div>
+    </main>
+    <div id="split" role="separator" aria-label="拖动调整右栏宽度，双击放大"></div>
+    <aside id="aside">
+      <div id="panel"></div>
+      <div id="rail" role="tablist" aria-label="右侧面板"></div>
+    </aside>
+    <div id="tip"></div>
+    <div id="toasts" role="status"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

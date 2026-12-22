@@ -1,0 +1,55 @@
+{
+  "id": "vibec.todo-list",
+  "name": { "zh": "TODO 清单", "en": "TODO list" },
+  "description": {
+    "zh": "把代码里的 TODO 收到一个面板里，点一下跳过去",
+    "en": "Collects the TODOs in your code. Click one to go to it"
+  },
+  "version": "1.0.0",
+  "author": "Vibec",
+  "homepage": "https://github.com/ana52070/vibec",
+  "vibec": ">=1.0.0",
+  "icon": "icon.svg",
+  "main": "main.js",
+  "permissions": ["project.read"],
+  "contributes": {
+    "panels": [
+      { "id": "list", "title": { "zh": "TODO 清单", "en": "TODO list" }, "page": "panel.html", "where": "side" }
+    ],
+    "commands": [{ "id": "count", "title": { "zh": "数一数还有多少", "en": "Count what is left" } }],
+    "settings": [
+      {
+        "id": "words",
+        "title": { "zh": "要找的词", "en": "Words to look for" },
+        "description": { "zh": "用逗号隔开", "en": "Separated by commas" },
+        "type": "string",
+        "default": "TODO, FIXME"
+      },
+      {
+        "id": "sort",
+        "title": { "zh": "排序", "en": "Sort by" },
+        "type": "select",
+        "default": "file",
+        "options": [
+          { "value": "file", "title": { "zh": "按文件", "en": "File" } },
+          { "value": "word", "title": { "zh": "按词", "en": "Word" } }
+        ]
+      }
+    ],
+    "themes": [
+      {
+        "id": "forest",
+        "title": { "zh": "松林", "en": "Forest" },
+        "base": "light",
+        "vars": {
+          "frame": "#eff4ef",
+          "frame-hi": "#e2ebe2",
+          "seg": "#e0eae0",
+          "edge": "#d6e2d6",
+          "accent": "#2f7d46",
+          "accent-bg": "#e8f4ea"
+        }
+      }
+    ]
+  }
+}

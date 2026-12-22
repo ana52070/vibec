@@ -1,0 +1,60 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vibec",
+  "mainBinaryName": "vibec",
+  "version": "1.0.0",
+  "identifier": "dev.vibec.client",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1437",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Vibec",
+        "width": 1480,
+        "height": 920,
+        "minWidth": 1080,
+        "minHeight": 640,
+        "decorations": false,
+        "shadow": true,
+        "backgroundColor": "#fbf6f2",
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://vibec-plugin.localhost; connect-src 'self' ipc: http://ipc.localhost; frame-src http://vibec-plugin.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "ana52070",
+    "copyright": "Copyright (c) 2026 ana52070",
+    "license": "MIT",
+    "shortDescription": "See, review and steer the code your AI writes",
+    "homepage": "https://github.com/ana52070/vibec",
+    "category": "DeveloperTool",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "windows": {
+      "nsis": {
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false,
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZGQkNERkY5OThGOUU3NDQKUldSRTUvbVkrZCs4L3c3SXM4REFwY01pTEpHVjJJOXpQZ0tCcFBldzhZZjNPdjlJQzg3TG5Ia2MK",
+      "endpoints": [
+        "https://github.com/ana52070/vibec/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

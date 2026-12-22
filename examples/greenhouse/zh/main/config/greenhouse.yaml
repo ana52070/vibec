@@ -1,0 +1,12 @@
+# 温室的设定。改完要重启程序
+probes: 6
+zones: 2
+target:
+  temperature: 24.0
+  humidity: 65.0
+photo:
+  enabled: false
+  every_seconds: 1
+  queue_size: 60
+upload:
+  enabled: false

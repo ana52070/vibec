@@ -1,0 +1,8 @@
+dist
+target
+node_modules
+examples/greenhouse
+src/en.js
+tests/data
+*.md
+src-tauri/gen

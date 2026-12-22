@@ -1,0 +1,27 @@
+{
+  "title": "Sync threshold helper and return vent alert code",
+  "by": "Codex",
+  "what": "Changed the overheat exit code to 2 for vent alerts and updated alert_threshold() to match.",
+  "why": "Distinguish vent alerts from generic errors.",
+  "how": "Return 2 in the overheat branch and return 28 from alert_threshold().",
+  "impact": "Overheat exits with code 2 instead of 1.",
+  "verify": "Ran canvas check with zero problems.",
+  "asks": [
+    { "ask": "Distinct alert code", "say": "Return 2", "step": "m4" }
+  ],
+  "outside": [
+    {
+      "file": "src/config.cpp",
+      "m": "return 28;",
+      "say": "Sync the helper return value with the new 28 C threshold in main()."
+    }
+  ],
+  "uat": [
+    {
+      "do": "Trigger an overheat reading and inspect the exit code",
+      "see": "Exit code is 2",
+      "fail": "Exit code is still 1 or 0"
+    }
+  ],
+  "notes": []
+}

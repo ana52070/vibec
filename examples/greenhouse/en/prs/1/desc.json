@@ -1,0 +1,12 @@
+{
+ "title": "Move the queueing code into one function",
+ "by": "Claude Code",
+ "what": "The lines in `decide()` that queue a photo and wake the thread now live in a new function, `enqueuePhoto()`.",
+ "why": "The next PR adds \"clear the old jobs first\" here. Moving the code on its own first leaves that change at a single line, which is easy to review.",
+ "how": "Moved as it was. The order of the lock and the wake-up is the same.",
+ "impact": "None. It behaves as before.",
+ "verify": "Not run: this is a sample project.",
+ "asks": [],
+ "no_uat": "The code only moved, nothing changes in use.",
+ "notes": []
+}

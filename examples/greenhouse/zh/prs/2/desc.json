@@ -1,0 +1,48 @@
+{
+ "title": "入队前先清空旧任务",
+ "by": "Claude Code",
+ "what": "`enqueuePhoto()` 放入新照片前，先丢掉队列里**还没分析的**旧照片。顺便打开了照片分析，日志加上了时间。",
+ "why": "叶片健康度只关心现在。分析一张要 3 秒，每秒却来一张，旧照片会越积越多，算出来的都是过去的样子。",
+ "how": "放入新照片前，用一个空队列把旧队列换掉。\n\n<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:10px\"><div style=\"border:1px solid #e5d5cb;border-radius:10px;padding:10px 13px\"><b style=\"color:#b42318\">改之前</b><br>来一张排一张<br>1 分钟后积压约 40 张</div><div style=\"border:1px solid #bfe0c8;border-radius:10px;padding:10px 13px;background:#f3faf5\"><b style=\"color:#1a7f37\">改之后</b><br>先清空，再放最新的<br>最多只有 1 张在等</div></div>\n\n| 情况 | 结果 |\n|---|---|\n| 正在分析的那张 | 不受影响 |\n| 排队的旧照片 | 丢掉 |\n\n<details><summary>为什么用交换，不逐张删</summary>交换只占锁一瞬间，照片再多也一样快。</details>",
+ "impact": "中间的几张照片会跳过，更新次数变少，但每次都是最新的。",
+ "verify": "示例工程里没有实际运行。积压数是按“每秒来 1 张、3 秒算 1 张”推算的。",
+ "asks": [
+  {
+   "ask": "先清空旧任务，只留最新的",
+   "say": "加在锁里面、放入新照片之前",
+   "step": "q0"
+  }
+ ],
+ "outside": [
+  {
+   "file": "src/common/logger.cpp",
+   "m": "if (!file_) return;",
+   "say": "写之前先看文件有没有打开；**每条都换行、加时间并立刻落盘**，程序崩了也能看到最后一条。"
+  },
+  {
+   "file": "config/greenhouse.yaml",
+   "m": "  enabled: true",
+   "say": "打开照片分析，不然看不出这次改动的效果。"
+  },
+  {
+   "file": "config/greenhouse.yaml",
+   "m": "  queue_size: 1",
+   "say": "队列只留一张，和代码里先清空的做法一致。"
+  }
+ ],
+ "uat": [
+  {
+   "do": "运行程序，关掉补光灯，盯着叶片健康度",
+   "see": "几秒内跟着变",
+   "fail": "过了一分钟还是老样子"
+  },
+  {
+   "do": "打开 `greenhouse.log`，看最后几行",
+   "see": "每条一行，开头有时间",
+   "fail": "几条挤在同一行"
+  }
+ ],
+ "notes": [
+  "配置里的 `queue_size` 目前没有代码在读，只是给人看的。"
+ ]
+}

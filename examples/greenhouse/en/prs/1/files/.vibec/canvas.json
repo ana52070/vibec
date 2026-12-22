@@ -1,0 +1,480 @@
+{
+ "project": "greenhouse",
+ "root": "main",
+ "functions": [
+  {
+   "id": "main",
+   "title": "main()",
+   "file": "src/main.cpp",
+   "sig": "int main(",
+   "thread": "Main thread",
+   "steps": [
+    {
+     "id": "m1",
+     "t": "Connect to the relay cabinet",
+     "c": "relay.connect();",
+     "m": "relay.connect();"
+    },
+    {
+     "id": "m2",
+     "t": "Read the config and set up the probes",
+     "c": "Climate climate(config_path);",
+     "m": "Climate climate(config_path);"
+    },
+    {
+     "id": "m3",
+     "t": "Start the sensor thread",
+     "c": "climate.start();",
+     "m": "climate.start();",
+     "call": "readLoop",
+     "rel": "starts"
+    },
+    {
+     "id": "m4",
+     "kind": "loop",
+     "t": "while (true)",
+     "m": "while (true) {",
+     "body": [
+      {
+       "id": "m5",
+       "t": "One round: work out the outputs and write them to the relays",
+       "c": "controlOnce()",
+       "m": "controller.controlOnce();",
+       "call": "controlOnce"
+      },
+      {
+       "id": "m6",
+       "t": "Wait one second, then go again",
+       "c": "sleep_for(1s)",
+       "m": "std::this_thread::sleep_for(std::chrono::seconds(1));"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "readLoop",
+   "title": "SensorHub::readLoop()",
+   "file": "src/sensors/sensor_hub.h",
+   "sig": "void readLoop() {",
+   "thread": "Sensor thread",
+   "steps": [
+    {
+     "id": "u1",
+     "t": "Read the latest value from each probe",
+     "c": "probes_[i].latest()",
+     "m": "probes_[i].latest()"
+    },
+    {
+     "id": "u2",
+     "kind": "guard",
+     "t": "Newer than the one we have?",
+     "m": "if (fresh.serial > table_.readings[i].serial)",
+     "no": "No: keep the old one"
+    },
+    {
+     "id": "u3",
+     "t": "Put it in the shared table",
+     "c": "table_.readings[i] = fresh;",
+     "m": "table_.readings[i] = fresh;",
+     "shared": "table_"
+    },
+    {
+     "id": "u4",
+     "t": "Rest for 50 ms and repeat",
+     "c": "sleep_for(50ms)",
+     "m": "sleep_for(std::chrono::milliseconds(50))"
+    }
+   ]
+  },
+  {
+   "id": "controlOnce",
+   "title": "Controller::controlOnce()",
+   "file": "src/control/controller.cpp",
+   "sig": "void Controller::controlOnce() {",
+   "steps": [
+    {
+     "id": "p1",
+     "kind": "if",
+     "t": "Did this round give a result?",
+     "c": "climate_.decide()",
+     "m": "if (climate_.decide()) {",
+     "call": "decide",
+     "yes": [
+      {
+       "id": "p3",
+       "t": "Take the latest result, or switch everything off",
+       "c": "climate_.latest()",
+       "m": "const auto outputs = climate_.latest();"
+      },
+      {
+       "id": "p4",
+       "t": "Convert to what the relays expect: percent times 10",
+       "c": "toRegisters(...)",
+       "m": "toRegisters(*outputs)"
+      },
+      {
+       "id": "p5",
+       "t": "Write four outputs: fans, blinds, pump and lamps",
+       "c": "relay_.write(...)",
+       "m": "relay_.write(registers)"
+      }
+     ],
+     "no": [
+      {
+       "id": "p2",
+       "t": "No earlier result either: switch everything off",
+       "c": "relay_.allOff();",
+       "m": "} else if (!climate_.latest()) {"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "decide",
+   "title": "Climate::decide()",
+   "file": "src/control/climate.cpp",
+   "sig": "bool Climate::decide() {",
+   "steps": [
+    {
+     "id": "r1",
+     "kind": "guard",
+     "t": "Got a complete, recent set of readings?",
+     "c": "hub_.snapshot()",
+     "m": "hub_.snapshot(",
+     "no": "No: skip this round",
+     "call": "snapshot"
+    },
+    {
+     "id": "r2",
+     "t": "Calibrate: probes in the sun read high, so take off 0.3 degrees",
+     "c": "r.temperature -= 0.3;",
+     "m": "r.temperature -= 0.3;"
+    },
+    {
+     "id": "r3",
+     "kind": "if",
+     "t": "Is the greenhouse split into zones?",
+     "c": "config_.zones > 1",
+     "m": "if (config_.zones > 1) {",
+     "yes": [
+      {
+       "id": "r6",
+       "t": "Work out each zone and take the widest opening",
+       "c": "decideZones(...)",
+       "m": "if (!decideZones(fixed)) return false;",
+       "call": "decideZones"
+      }
+     ],
+     "no": [
+      {
+       "id": "r4",
+       "t": "Set the fans straight from the temperature difference",
+       "c": "opening(...)",
+       "m": "opening(fixed.readings, 0, 1",
+       "call": "opening"
+      }
+     ]
+    },
+    {
+     "id": "r7",
+     "t": "If leaf photos are on, take one and queue it for the other thread",
+     "c": "enqueuePhoto(...)",
+     "m": "enqueuePhoto(camera_.shoot());",
+     "call": "enqueuePhoto",
+     "off": "Off in this config"
+    },
+    {
+     "id": "r8",
+     "t": "If uploads are on, send the readings out",
+     "c": "upload(...)",
+     "m": "if (config_.upload) upload(fixed);",
+     "off": "Off in this config"
+    }
+   ]
+  },
+  {
+   "id": "snapshot",
+   "title": "SensorHub::snapshot()",
+   "file": "src/sensors/sensor_hub.h",
+   "sig": "std::optional<Snapshot> snapshot(",
+   "steps": [
+    {
+     "id": "t1",
+     "t": "Try the lock, and give up this round if it is taken",
+     "c": "std::try_to_lock",
+     "m": "std::try_to_lock"
+    },
+    {
+     "id": "t2",
+     "kind": "guard",
+     "t": "Is every probe online with a value?",
+     "m": "++table_.missing;",
+     "no": "No: count it as missing"
+    },
+    {
+     "id": "t3",
+     "kind": "guard",
+     "t": "Is the data recent enough?",
+     "m": "++table_.stale;",
+     "no": "No: count it as stale"
+    },
+    {
+     "id": "t4",
+     "t": "Copy a snapshot out of the shared table",
+     "c": "snap.readings = table_.readings;",
+     "m": "snap.readings = table_.readings;",
+     "shared": "table_"
+    }
+   ]
+  },
+  {
+   "id": "decideZones",
+   "title": "Climate::decideZones()",
+   "file": "src/control/climate.cpp",
+   "sig": "bool Climate::decideZones(",
+   "steps": [
+    {
+     "id": "s1",
+     "t": "Date the whole set by its oldest reading",
+     "c": "std::min(oldest, r.at)",
+     "m": "oldest = std::min(oldest, r.at)"
+    },
+    {
+     "id": "s2",
+     "t": "Hand it to the control algorithm",
+     "c": "engine_.step(...)",
+     "m": "engine_.step(",
+     "call": "engine"
+    },
+    {
+     "id": "s3",
+     "t": "Only publish an opening between 0 and 100",
+     "c": "next.fan",
+     "m": "if (next.fan < 0 || next.fan > 100)"
+    },
+    {
+     "id": "s4",
+     "t": "Update the four outputs under a lock",
+     "c": "outputs_ = next;",
+     "m": "outputs_ = next;"
+    },
+    {
+     "id": "s5",
+     "t": "On an error: restart the algorithm and clear the result",
+     "c": "catch → reset()",
+     "m": "engine_.reset();"
+    }
+   ]
+  },
+  {
+   "id": "engine",
+   "title": "Engine::step()",
+   "sub": "Pure maths, no threads or hardware",
+   "file": "src/control/engine.hpp",
+   "sig": "Outputs step(",
+   "steps": [
+    {
+     "id": "e1",
+     "t": "Drop readings that are clearly wrong",
+     "c": "dropOutliers(...)",
+     "m": "dropOutliers(all)"
+    },
+    {
+     "id": "e2",
+     "t": "Check the round is complete: at least 90% of the probes",
+     "c": "complete",
+     "m": "readings.size() >= 0.9 * config_.probes"
+    },
+    {
+     "id": "e3",
+     "t": "See whether it is warming or cooling, and follow that",
+     "c": "trend_.update(...)",
+     "m": "trend_.update(average, complete)",
+     "call": "trend"
+    },
+    {
+     "id": "e4",
+     "kind": "if",
+     "t": "Can we trust the trend?",
+     "c": "trend.sure",
+     "m": "if (trend.sure) {",
+     "yes": [
+      {
+       "id": "e6",
+       "t": "Work out the opening for the temperature two minutes ahead",
+       "c": "opening(...)",
+       "m": "opening(readings, z",
+       "call": "opening"
+      }
+     ],
+     "no": [
+      {
+       "id": "e5",
+       "t": "Carry on at the previous rate of change",
+       "c": "last_fan_ + last_speed_",
+       "m": "fan = last_fan_ + last_speed_;"
+      }
+     ]
+    },
+    {
+     "id": "e7",
+     "t": "Smooth it to get the final opening",
+     "c": "smooth(...)",
+     "m": "smooth(out, fan, average, at);",
+     "call": "smooth"
+    }
+   ]
+  },
+  {
+   "id": "trend",
+   "title": "TrendTracker::update()",
+   "file": "src/control/trend.hpp",
+   "sig": "Trend update(",
+   "steps": [
+    {
+     "id": "k1",
+     "t": "Rough rate of change over the last two minutes",
+     "c": "slope(...)",
+     "m": "double found = slope(history_.size());"
+    },
+    {
+     "id": "k2",
+     "t": "Matches the previous round: keep following",
+     "c": "current_ = {found, ...}",
+     "m": "current_ = {found, complete && history_.size() > 10};"
+    },
+    {
+     "id": "k3",
+     "t": "Does not match: try again with the last 20 seconds",
+     "c": "slope(20)",
+     "m": "found = slope(std::min<size_t>(history_.size(), 20));"
+    },
+    {
+     "id": "k4",
+     "t": "A new trend counts only after three rounds in a row",
+     "c": "++pending_ >= 3",
+     "m": "if (++pending_ >= 3) {"
+    }
+   ]
+  },
+  {
+   "id": "opening",
+   "title": "opening()",
+   "file": "src/control/trend.hpp",
+   "sig": "inline double opening(",
+   "steps": [
+    {
+     "id": "b1",
+     "t": "Take only the probes in this zone",
+     "c": "i % zones == zone",
+     "m": "values.push_back(all[i].temperature)"
+    },
+    {
+     "id": "b2",
+     "t": "Sort them and drop the highest and the lowest",
+     "c": "std::sort(...)",
+     "m": "std::sort(values.begin(), values.end());"
+    },
+    {
+     "id": "b3",
+     "t": "Compare the middle value with the target: 20% more for each degree",
+     "c": "(middle - target) * 20",
+     "m": "(middle - target) * 20.0"
+    }
+   ]
+  },
+  {
+   "id": "smooth",
+   "title": "Engine::smooth()",
+   "file": "src/control/engine.hpp",
+   "sig": "void smooth(",
+   "steps": [
+    {
+     "id": "h1",
+     "t": "Start over after a gap of more than 30 seconds",
+     "c": "fan_.reset(); blind_.reset();",
+     "m": "fan_.reset();"
+    },
+    {
+     "id": "h2",
+     "t": "Smooth the fans and the blinds separately",
+     "c": "fan_.feed() / blind_.feed()",
+     "m": "fan_.feed("
+    },
+    {
+     "id": "h3",
+     "kind": "guard",
+     "t": "Changed by more than 2%?",
+     "c": "fan_now - held_.fan",
+     "m": "std::abs(fan_now - held_.fan) < 2.0",
+     "no": "No: hold still so the relays do not chatter"
+    },
+    {
+     "id": "h4",
+     "t": "Store the result. Pump on above 60% fan, lamps on below 18 degrees",
+     "c": "held_ = {...}",
+     "m": "held_ = {fan_now, blind_now"
+    }
+   ]
+  },
+  {
+   "id": "enqueuePhoto",
+   "title": "Climate::enqueuePhoto()",
+   "file": "src/control/climate.cpp",
+   "sig": "void Climate::enqueuePhoto(",
+   "steps": [
+    {
+     "id": "q1",
+     "t": "Put the photo in the queue",
+     "c": "photo_queue_.push(...)",
+     "m": "photo_queue_.push(std::move(photo));",
+     "shared": "photo_queue_"
+    },
+    {
+     "id": "q2",
+     "t": "Wake the photo thread",
+     "c": "photo_cv_.notify_one();",
+     "m": "photo_cv_.notify_one();",
+     "call": "photoWorker",
+     "rel": "wakes"
+    }
+   ]
+  },
+  {
+   "id": "photoWorker",
+   "title": "Climate::photoWorker()",
+   "file": "src/control/climate.cpp",
+   "sig": "void Climate::photoWorker() {",
+   "thread": "Photo thread",
+   "steps": [
+    {
+     "id": "w1",
+     "t": "Sleep until there is a photo in the queue",
+     "c": "photo_cv_.wait(...)",
+     "m": "photo_cv_.wait(lock"
+    },
+    {
+     "id": "w2",
+     "t": "Take the oldest one",
+     "c": "photo_queue_.front()",
+     "m": "photo_queue_.front()",
+     "shared": "photo_queue_"
+    },
+    {
+     "id": "w3",
+     "t": "Check how healthy the leaves are, which takes seconds",
+     "c": "leafScore(...)",
+     "m": "leafScore(photo)"
+    },
+    {
+     "id": "w4",
+     "t": "Save the result under a lock",
+     "c": "leaf_health_ = health;",
+     "m": "leaf_health_ = health;"
+    }
+   ]
+  }
+ ]
+}

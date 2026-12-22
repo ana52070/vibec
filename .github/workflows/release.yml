@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Build, try, publish
+    needs: ci
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    # 这里拿得到签名私钥，所以只用 GitHub 官方的 action
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: Tag and versions agree
+        run: python scripts/release.py check "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: cargo fetch --locked
+      - run: python scripts/licenses.py
+      - name: Build and sign
+        run: npx tauri build --config src-tauri/tauri.release.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Install, start, uninstall
+        shell: pwsh
+        run: ./scripts/try-installer.ps1 (Get-Item target/release/bundle/nsis/*-setup.exe)
+      - run: python scripts/release.py pack "$GITHUB_REF_NAME"
+      - name: Publish
+        run: gh release create "$GITHUB_REF_NAME" target/publish/* --verify-tag --title "Vibec ${GITHUB_REF_NAME#v}" --notes-file target/notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

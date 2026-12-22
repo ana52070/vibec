@@ -1,0 +1,27 @@
+{
+  "title": "Drop legacy offset helper and lower threshold",
+  "by": "Claude Code",
+  "what": "Removed unused legacy.cpp and lowered the main threshold check from 30 to 28.",
+  "why": "Warn earlier so temperature swings stay smaller.",
+  "how": "Updated the comparison in main() and deleted the unused file.",
+  "impact": "Returns alert code 1 once temperature exceeds 28 C.",
+  "verify": "Checked canvas anchors and diff.",
+  "asks": [
+    { "ask": "Warn earlier", "say": "Lowered threshold to 28", "step": "m2" }
+  ],
+  "outside": [
+    {
+      "file": "src/legacy.cpp",
+      "m": "int legacy_offset()",
+      "say": "Removed the unused legacy offset helper."
+    }
+  ],
+  "uat": [
+    {
+      "do": "Simulate 29 C and run the check",
+      "see": "Exit code is 1",
+      "fail": "Exit code stays 0"
+    }
+  ],
+  "notes": []
+}

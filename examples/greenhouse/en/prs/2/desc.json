@@ -1,0 +1,48 @@
+{
+ "title": "Clear old jobs before queueing",
+ "by": "Claude Code",
+ "what": "Before `enqueuePhoto()` adds a photo, it drops the old ones that are **still waiting**. This also turns photo analysis on and adds times to the log.",
+ "why": "The leaf score is only about now. Analysing takes 3 seconds but a photo arrives every second, so old ones pile up and every result describes the past.",
+ "how": "Before adding a photo, the queue is swapped with an empty one.\n\n<div style=\"display:grid;grid-template-columns:1fr 1fr;gap:10px\"><div style=\"border:1px solid #e5d5cb;border-radius:10px;padding:10px 13px\"><b style=\"color:#b42318\">Before</b><br>Every photo waits its turn<br>About 40 waiting after a minute</div><div style=\"border:1px solid #bfe0c8;border-radius:10px;padding:10px 13px;background:#f3faf5\"><b style=\"color:#1a7f37\">After</b><br>Clear, then add the newest<br>At most one waiting</div></div>\n\n| Case | Result |\n|---|---|\n| The photo being analysed | Not affected |\n| Old photos still waiting | Dropped |\n\n<details><summary>Why swap instead of removing them one by one</summary>A swap holds the lock for an instant, however many photos are waiting.</details>",
+ "impact": "Some photos are skipped. The score updates less often, but always from the newest photo.",
+ "verify": "Not run: this is a sample project. The backlog is worked out from one photo a second and three seconds each.",
+ "asks": [
+  {
+   "ask": "Clear the old jobs first, keep only the newest",
+   "say": "Added inside the lock, before the new photo goes in",
+   "step": "q0"
+  }
+ ],
+ "outside": [
+  {
+   "file": "src/common/logger.cpp",
+   "m": "if (!file_) return;",
+   "say": "Check the file is open before writing. **Each entry now has a time, its own line, and is saved at once**, so the last one survives a crash."
+  },
+  {
+   "file": "config/greenhouse.yaml",
+   "m": "  enabled: true",
+   "say": "Turns photo analysis on, otherwise this change has no visible effect."
+  },
+  {
+   "file": "config/greenhouse.yaml",
+   "m": "  queue_size: 1",
+   "say": "The queue holds one photo, matching what the code now does."
+  }
+ ],
+ "uat": [
+  {
+   "do": "Run the program, switch the lamps off and watch the leaf score",
+   "see": "It follows within **a few seconds**",
+   "fail": "It has not changed after a minute"
+  },
+  {
+   "do": "Open `greenhouse.log` and look at the last lines",
+   "see": "One entry per line, each starting with a time",
+   "fail": "Several entries on one line"
+  }
+ ],
+ "notes": [
+  "No code reads `queue_size` yet. It is there for people to see."
+ ]
+}

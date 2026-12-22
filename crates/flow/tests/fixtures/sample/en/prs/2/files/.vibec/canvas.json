@@ -1,0 +1,24 @@
+{
+  "project": "greenhouse-demo",
+  "root": "main",
+  "functions": [
+    {
+      "id": "main",
+      "title": "main()",
+      "file": "src/main.cpp",
+      "sig": "int main(",
+      "steps": [
+        { "id": "m1", "t": "Read current temperature", "m": "int temp = read_temp_c();" },
+        {
+          "id": "m2",
+          "kind": "guard",
+          "t": "Above 28 C?",
+          "no": "No: keep running",
+          "m": "if (temp > 28)"
+        },
+        { "id": "m4", "t": "Return vent alert code", "m": "return 2;" },
+        { "id": "m3", "t": "Return normal", "m": "return 0;" }
+      ]
+    }
+  ]
+}

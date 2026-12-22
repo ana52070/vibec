@@ -1,0 +1,12 @@
+# Greenhouse settings. Restart the program after changing them
+probes: 6
+zones: 2
+target:
+  temperature: 24.0
+  humidity: 65.0
+photo:
+  enabled: false
+  every_seconds: 1
+  queue_size: 60
+upload:
+  enabled: false

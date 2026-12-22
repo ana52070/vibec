@@ -1,7 +1,10 @@
-target/
 node_modules/
-app/dist/
-app/src-tauri/gen/
+dist/
+target/
+src-tauri/gen/
+__pycache__/
+tests/shots/
 *.log
-app/src-tauri/binaries/
-**/.vibec/symbols-cache*.json
+*.key
+.vscode/
+.idea/
