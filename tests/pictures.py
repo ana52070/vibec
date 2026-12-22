@@ -4,6 +4,7 @@ python tests/pictures.py target/debug/vibec.exe <放示例工程的空文件夹>
 import json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from client import attach
 from PIL import Image
 
 EXE, DEMO = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
@@ -13,13 +14,7 @@ env = {**os.environ, "VIBEC_DATA_DIR": data + "/data", "WEBVIEW2_USER_DATA_FOLDE
 app = subprocess.Popen([str(EXE)], env=env)
 try:
     with sync_playwright() as pw:
-        for _ in range(40):
-            try:
-                b = pw.chromium.connect_over_cdp("http://127.0.0.1:9335")
-                break
-            except Exception:
-                time.sleep(0.5)
-        p = b.contexts[0].pages[0]
+        p = attach(pw, 9335)
         p.set_default_timeout(8000)
         p.context.new_cdp_session(p).send(
             "Emulation.setDeviceMetricsOverride", {"width": 1480, "height": 900, "deviceScaleFactor": 1.5, "mobile": False}

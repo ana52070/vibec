@@ -3,6 +3,7 @@
 import json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from client import attach
 
 EXE = Path(sys.argv[1]).resolve()
 ROOT = Path(__file__).parent.parent
@@ -31,13 +32,7 @@ app = subprocess.Popen(
 alive = lambda pid: str(pid).encode() in subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True).stdout
 try:
     with sync_playwright() as pw:
-        for _ in range(40):
-            try:
-                b = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-                break
-            except Exception:
-                time.sleep(0.5)
-        p = b.contexts[0].pages[0]
+        p = attach(pw, port)
         p.set_default_timeout(8000)
         errs = []
         p.on("pageerror", lambda e: errs.append(str(e)))

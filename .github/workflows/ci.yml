@@ -34,7 +34,8 @@ jobs:
       - run: mkdir -p dist # 外壳编译时要有这个文件夹，内容不重要
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: git config --global user.name Tester && git config --global user.email tester@example.com
+      - run: cargo test --workspace --locked --no-fail-fast
 
   ui:
     name: Interface
@@ -81,6 +82,7 @@ jobs:
       - name: Issue to merge
         run: python tests/e2e.py target/debug/vibec.exe
       - name: Terminal, plugins, sample project, English
+        if: ${{ !cancelled() }}
         run: python tests/e2e_tools.py target/debug/vibec.exe
       - uses: actions/upload-artifact@v7
         if: failure()

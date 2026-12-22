@@ -3,6 +3,7 @@
 import os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from client import attach
 
 exe, root = Path(sys.argv[1]).resolve(), sys.argv[2]
 tmp = Path(tempfile.mkdtemp(prefix="vibec_real_"))
@@ -11,13 +12,7 @@ app = subprocess.Popen(
 )
 try:
     with sync_playwright() as pw:
-        for _ in range(30):
-            try:
-                b = pw.chromium.connect_over_cdp("http://127.0.0.1:9334")
-                break
-            except Exception:
-                time.sleep(0.5)
-        p = b.contexts[0].pages[0]
+        p = attach(pw, 9334)
         p.set_default_timeout(30000)
         errs = []
         p.on("pageerror", lambda e: errs.append(str(e)))
