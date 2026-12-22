@@ -14,11 +14,8 @@ env = {**os.environ, "VIBEC_DATA_DIR": data + "/data", "WEBVIEW2_USER_DATA_FOLDE
 app = subprocess.Popen([str(EXE)], env=env)
 try:
     with sync_playwright() as pw:
-        p = attach(pw, 9335)
+        p = attach(pw, 9335, scale=1.5)
         p.set_default_timeout(8000)
-        p.context.new_cdp_session(p).send(
-            "Emulation.setDeviceMetricsOverride", {"width": 1480, "height": 900, "deviceScaleFactor": 1.5, "mobile": False}
-        )
 
         def shot(name):
             p.wait_for_timeout(900)

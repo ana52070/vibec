@@ -9,6 +9,7 @@ from client import attach
 EXE = Path(sys.argv[1]).resolve()
 SHOTS = Path(__file__).parent / "shots"
 BAD = []
+os.environ["VIBEC_LANG"] = "zh"
 T0 = time.time()
 
 

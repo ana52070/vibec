@@ -34,7 +34,13 @@ jobs:
       - run: mkdir -p dist # 外壳编译时要有这个文件夹，内容不重要
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: git config --global user.name Tester && git config --global user.email tester@example.com
+      - name: Git identity, line endings, long temp path
+        run: |
+          git config --global user.name Tester
+          git config --global user.email tester@example.com
+          git config --global core.autocrlf false
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked --no-fail-fast
 
   ui:
@@ -78,7 +84,12 @@ jobs:
       - run: npm ci
       - run: pip install -r tests/requirements.txt
       - run: npx tauri build --debug --no-bundle
-      - run: git config --global user.name Tester && git config --global user.email tester@example.com
+      - name: Git identity, long temp path # 换行转换留着默认，和多数人的电脑一样
+        run: |
+          git config --global user.name Tester
+          git config --global user.email tester@example.com
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Issue to merge
         run: python tests/e2e.py target/debug/vibec.exe
       - name: Terminal, plugins, sample project, English
