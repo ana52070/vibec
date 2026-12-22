@@ -26,6 +26,21 @@ struct Capture {
     data_seen_before_exit: AtomicBool,
 }
 
+impl Capture {
+    /// 失败时说明收到了什么。只锁一次：同一句里锁两次会把自己卡死，测试就停在那里不报错。
+    fn seen(&self) -> String {
+        let bytes = self.bytes.lock().unwrap();
+        format!(
+            "{} 字节：{:?}",
+            bytes.len(),
+            String::from_utf8_lossy(&bytes)
+        )
+    }
+}
+
+/// 等一件早晚会发生的事。CI 的机器忙起来，光启动 PowerShell 就要十几秒。
+const PATIENT: Duration = Duration::from_secs(60);
+
 fn wait_until(timeout: Duration, cond: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -140,12 +155,9 @@ fn cmd_echo_chinese_exit_code_and_output_before_exit() {
     *id_slot.lock().unwrap() = id;
 
     assert!(
-        wait_until(Duration::from_secs(10), || {
-            cap.exited.load(Ordering::SeqCst)
-        }),
-        "未退出，已收到字节数={}, 内容={:?}",
-        cap.bytes.lock().unwrap().len(),
-        String::from_utf8_lossy(&cap.bytes.lock().unwrap())
+        wait_until(PATIENT, || { cap.exited.load(Ordering::SeqCst) }),
+        "未退出，已收到 {}",
+        cap.seen()
     );
     let output = String::from_utf8_lossy(&cap.bytes.lock().unwrap()).into_owned();
     assert!(output.contains("HELLO_VIBEC_"), "输出缺少标记: {output:?}");
@@ -172,7 +184,7 @@ fn powershell_resize_changes_console_dimensions() {
                     "-NoLogo".into(),
                     "-NoProfile".into(),
                     "-Command".into(),
-                    "Write-Output \"INIT=$($Host.UI.RawUI.WindowSize.Width)x$($Host.UI.RawUI.WindowSize.Height)\"; Start-Sleep -Milliseconds 1200; Write-Output \"AFTER=$($Host.UI.RawUI.WindowSize.Width)x$($Host.UI.RawUI.WindowSize.Height)\"".into(),
+                    "Write-Output \"INIT=$($Host.UI.RawUI.WindowSize.Width)x$($Host.UI.RawUI.WindowSize.Height)\"; for ($i = 0; $i -lt 300 -and $Host.UI.RawUI.WindowSize.Width -eq 80; $i++) { Start-Sleep -Milliseconds 100 }; Write-Output \"AFTER=$($Host.UI.RawUI.WindowSize.Width)x$($Host.UI.RawUI.WindowSize.Height)\"".into(),
                 ],
                 cwd: None,
                 cols: 80,
@@ -191,17 +203,14 @@ fn powershell_resize_changes_console_dimensions() {
         .unwrap();
     *id_slot.lock().unwrap() = id;
 
-    assert!(wait_until(Duration::from_secs(6), || {
+    assert!(wait_until(PATIENT, || {
         String::from_utf8_lossy(&cap.bytes.lock().unwrap()).contains("INIT=")
     }));
     mgr.resize(id, 132, 41).unwrap();
     assert!(
-        wait_until(Duration::from_secs(10), || {
-            cap.exited.load(Ordering::SeqCst)
-        }),
-        "未退出，已收到字节数={}, 内容={:?}",
-        cap.bytes.lock().unwrap().len(),
-        String::from_utf8_lossy(&cap.bytes.lock().unwrap())
+        wait_until(PATIENT, || { cap.exited.load(Ordering::SeqCst) }),
+        "未退出，已收到 {}",
+        cap.seen()
     );
     let out = String::from_utf8_lossy(&cap.bytes.lock().unwrap()).into_owned();
     assert!(out.contains("INIT=80x24"), "缺少初始尺寸: {out}");
@@ -241,7 +250,7 @@ fn kill_terminates_child_and_grandchild_process() {
         )
         .unwrap();
 
-    assert!(wait_until(Duration::from_secs(8), || pid_file.is_file()));
+    assert!(wait_until(PATIENT, || pid_file.is_file()));
     let grandchild_pid: u32 = fs::read_to_string(&pid_file)
         .unwrap()
         .trim()
@@ -251,7 +260,7 @@ fn kill_terminates_child_and_grandchild_process() {
 
     mgr.kill(id);
     assert!(
-        wait_until(Duration::from_secs(5), || { !is_pid_alive(grandchild_pid) }),
+        wait_until(PATIENT, || { !is_pid_alive(grandchild_pid) }),
         "kill 后孙进程 {grandchild_pid} 仍然存活"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -308,10 +317,10 @@ fn backpressure_pauses_without_ack_and_resumes_without_loss() {
 
     // 不 ack 时应当在高水位处暂停，不会读完 1 MB
     assert!(
-        wait_until(Duration::from_secs(5), || {
+        wait_until(PATIENT, || {
             cap.bytes.lock().unwrap().len() >= 512 * 1024
         }),
-        "5 秒内未达到 512 KB，实际收到={} 字节，exited={}",
+        "没有达到 512 KB，实际收到={} 字节，exited={}",
         cap.bytes.lock().unwrap().len(),
         cap.exited.load(Ordering::SeqCst)
     );
@@ -331,7 +340,7 @@ fn backpressure_pauses_without_ack_and_resumes_without_loss() {
     ack_enabled.store(true, Ordering::SeqCst);
     mgr.ack(id, paused_len).unwrap();
 
-    assert!(wait_until(Duration::from_secs(15), || {
+    assert!(wait_until(PATIENT, || {
         cap.exited.load(Ordering::SeqCst)
     }));
     let out = String::from_utf8_lossy(&cap.bytes.lock().unwrap()).into_owned();
@@ -406,12 +415,9 @@ fn cmd_shim_passes_spaces_and_special_chars_without_injection() {
     *id_slot.lock().unwrap() = id;
 
     assert!(
-        wait_until(Duration::from_secs(10), || {
-            cap.exited.load(Ordering::SeqCst)
-        }),
-        "未退出，已收到字节数={}, 内容={:?}",
-        cap.bytes.lock().unwrap().len(),
-        String::from_utf8_lossy(&cap.bytes.lock().unwrap())
+        wait_until(PATIENT, || { cap.exited.load(Ordering::SeqCst) }),
+        "未退出，已收到 {}",
+        cap.seen()
     );
     assert!(!marker.exists(), "检测到命令注入！marker 文件被创建");
 
