@@ -1,6 +1,6 @@
 """前端检查：真实画布数据 + 假后台，在 Edge 里跑。先 npm run dev。"""
 
-import json, sys, re
+import json, os, sys, re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -443,7 +443,7 @@ def start(pw, d=None, recent=True, size=(1480, 920), motion=False, lang="zh-CN",
         p.add_init_script(
             "if (window === top && !localStorage.getItem('vibec:recent')) localStorage.setItem('vibec:recent', JSON.stringify([{root:'D:/demo/greenhouse',name:'greenhouse'}]))"
         )
-    p.goto("http://localhost:1437/index.html")
+    p.goto(os.environ.get("VIBEC_URL", "http://localhost:1437") + "/index.html", timeout=30000)
     p.wait_for_selector("body.ready", timeout=15000)
     p.wait_for_timeout(300)
     return b, p, errs

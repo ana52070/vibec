@@ -9,6 +9,7 @@ permissions:
 
 env:
   PYTHONUTF8: 1
+  RUSTUP_TOOLCHAIN: "1.97.1" # 和 ci.yml 一致
 
 defaults:
   run:
@@ -35,6 +36,7 @@ jobs:
       - name: Tag and versions agree
         run: python scripts/release.py check "$GITHUB_REF_NAME"
       - run: npm ci
+      - run: rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --no-self-update
       - run: cargo fetch --locked
       - run: python scripts/licenses.py
       - name: Build and sign

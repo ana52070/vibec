@@ -24,7 +24,7 @@ Vibec is a Windows desktop client for vibe coding. It does not write code itself
 
 ![Reviewing a PR: changes are marked on the canvas](docs/images/review-en.png)
 
-Everything lives in your Git repository. Issues, PRs and the canvas are kept in the project's `.vibec` folder, and merging is an ordinary Git merge. There is no account, and your code is not uploaded anywhere.
+Your data stays on your computer, in the project's `.vibec` folder. The canvas is committed along with the code, issues and PRs are kept locally, and merging is an ordinary Git merge. There is no account, and Vibec does not upload your code anywhere.
 
 ## What is inside
 

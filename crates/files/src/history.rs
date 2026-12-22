@@ -387,7 +387,7 @@ fn kind_rank(kind: &str) -> u8 {
 fn parse_log_nodes(raw: &[u8], mut refs_map: Option<&mut HashMap<String, Vec<Ref>>>) -> Vec<Node> {
     let fields: Vec<&[u8]> = raw.split(|&b| b == 0).collect();
     let mut nodes = Vec::with_capacity(fields.len() / 6);
-    for chunk in fields.chunks_exact(6) {
+    for chunk in fields.as_chunks::<6>().0 {
         let hash = String::from_utf8_lossy(chunk[0]).into_owned();
         if hash.is_empty() {
             continue;
