@@ -63,6 +63,8 @@ export async function openProject(path) {
   const p = await api.open({ path });
   if (editor.unsaved.length && !(await ask(_`还有没保存的文件`, editor.unsaved.join('、'), _`不保存，直接切换`)))
     return;
+  closeSettings();
+  hub.moved?.();
   Object.assign(app, {
     root: p.root,
     project: p,
@@ -86,7 +88,7 @@ export async function openProject(path) {
   );
   await load();
   const saved = store.get('where:' + p.root);
-  go(valid(saved) ? saved : { type: 'code' });
+  go(valid(saved) ? saved : { type: 'code' }, { replace: true }); // 载入的这会儿用户可能已经打开了设置，别关掉
 }
 async function load() {
   const root = app.root,

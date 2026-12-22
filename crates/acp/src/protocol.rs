@@ -94,10 +94,16 @@ impl SessionOptionsState {
     pub fn from_session_response(result: &Value) -> Self {
         if let Some(arr) = result.get("configOptions").and_then(Value::as_array) {
             if !arr.is_empty() {
+                // 有的 Agent 两种都给，而且说的不是一回事（DeepSeek 的“计划”只在旧式 modes 里）
+                let extra = result
+                    .get("modes")
+                    .and_then(synthesize_mode_option)
+                    .filter(|m| !covers_modes(arr, m));
+                let has_legacy_modes = extra.is_some();
                 return Self {
-                    options: arr.clone(),
+                    options: extra.into_iter().chain(arr.iter().cloned()).collect(),
                     has_native_config_options: true,
-                    has_legacy_modes: false,
+                    has_legacy_modes,
                     has_legacy_models: false,
                 };
             }
@@ -129,15 +135,19 @@ impl SessionOptionsState {
     }
 
     pub fn update_from_config_options(&mut self, arr: &[Value]) {
-        self.options = arr.to_vec();
+        let kept = self
+            .options
+            .iter()
+            .find(|o| self.has_legacy_modes && is_option(o, "mode") && !covers_modes(arr, o))
+            .cloned();
+        self.has_legacy_modes = kept.is_some();
+        self.options = kept.into_iter().chain(arr.iter().cloned()).collect();
         self.has_native_config_options = true;
     }
 
     pub fn apply_current_mode_update(&mut self, mode_id: &str) -> bool {
         for opt in &mut self.options {
-            let is_mode = opt.get("id").and_then(Value::as_str) == Some("mode")
-                || opt.get("category").and_then(Value::as_str) == Some("mode");
-            if is_mode {
+            if is_mode_option(opt) && option_values(opt).contains(&mode_id) {
                 if let Some(obj) = opt.as_object_mut() {
                     obj.insert(
                         "currentValue".to_string(),
@@ -175,6 +185,40 @@ impl SessionOptionsState {
             .and_then(Value::as_str)
             == Some("boolean")
     }
+}
+
+fn is_option(opt: &Value, id: &str) -> bool {
+    opt.get("id").and_then(Value::as_str) == Some(id)
+}
+
+fn is_mode_option(opt: &Value) -> bool {
+    is_option(opt, "mode") || opt.get("category").and_then(Value::as_str) == Some("mode")
+}
+
+/// 一个选项能选的所有值；分组的也摊平。
+fn option_values(opt: &Value) -> Vec<&str> {
+    let mut out = Vec::new();
+    for item in opt
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        match item.get("options").and_then(Value::as_array) {
+            Some(group) => out.extend(group.iter().filter_map(|v| v.get("value")?.as_str())),
+            None => out.extend(item.get("value").and_then(Value::as_str)),
+        }
+    }
+    out
+}
+
+/// 新式选项里是不是已经有这套模式了。
+fn covers_modes(arr: &[Value], modes: &Value) -> bool {
+    let ids = option_values(modes);
+    arr.iter().any(|o| {
+        is_option(o, "mode")
+            || (is_mode_option(o) && option_values(o).iter().any(|v| ids.contains(v)))
+    })
 }
 
 fn synthesize_mode_option(modes: &Value) -> Option<Value> {
@@ -256,6 +300,9 @@ pub fn is_auth_error(code: i64, message: &str) -> bool {
         || lower.contains("unauthenticated")
         || lower.contains("not authenticated")
         || lower.contains("login required")
+        // DeepSeek 不走标准的登录流程，没配密钥时第一轮才报
+        || lower.contains("no api key for")
+        || lower.contains("missing_credential")
 }
 
 /// 把 JSON-RPC error 对象格式化成可读说明。
@@ -336,4 +383,54 @@ pub fn build_terminal_login_command(
         args,
         env,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value_of(st: &SessionOptionsState, id: &str) -> String {
+        let opt = st.options.iter().find(|o| is_option(o, id)).unwrap();
+        opt["currentValue"].as_str().unwrap().to_string()
+    }
+
+    // DeepSeek：文件权限在 configOptions 里，“计划”只在 modes 里，两个都要能选
+    #[test]
+    fn modes_beside_config_options_are_kept() {
+        let sandbox = |now: &str| {
+            json!({"id": "sandbox", "name": "文件权限", "category": "mode", "type": "select", "currentValue": now,
+                   "options": [{"value": "read-only", "name": "只读"}, {"value": "workspace-write", "name": "可写工作区"}]})
+        };
+        let mut st = SessionOptionsState::from_session_response(&json!({
+            "configOptions": [sandbox("workspace-write")],
+            "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "常规"}, {"id": "plan", "name": "计划"}]},
+        }));
+        assert!(st.has_legacy_modes);
+        assert!(st.apply_current_mode_update("plan"));
+        st.update_from_config_options(&[sandbox("read-only")]);
+        assert_eq!(st.options.len(), 2);
+        assert_eq!(value_of(&st, "mode"), "plan");
+        assert_eq!(value_of(&st, "sandbox"), "read-only");
+    }
+
+    // Claude Code：两边给的是同一套模式，只留新式的
+    #[test]
+    fn same_modes_are_not_shown_twice() {
+        let st = SessionOptionsState::from_session_response(&json!({
+            "configOptions": [{"id": "permission", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+                               "options": [{"name": "组", "options": [{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}]}]}],
+            "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}]},
+        }));
+        assert_eq!(st.options.len(), 1);
+        assert!(!st.has_legacy_modes);
+    }
+
+    #[test]
+    fn missing_key_counts_as_sign_in() {
+        assert!(is_auth_error(
+            -32603,
+            "Internal error: turn failed: llm-deepseek: no API key for provider route \"deepseek-official\""
+        ));
+        assert!(!is_auth_error(-32603, "Internal error: rate limited"));
+    }
 }

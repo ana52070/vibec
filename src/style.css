@@ -7126,7 +7126,7 @@ body.chatfull:not(.closed) #panel {
 }
 .crow {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 1px;
   cursor: default;
   min-width: 0;
@@ -7136,8 +7136,11 @@ body.chatfull:not(.closed) #panel {
   padding: 6px;
   flex: none;
 }
+/* 选项多的 Agent 一行放不下就换行，不把模型名挤没 */
 .cpicks {
   display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 0;
   min-width: 0;
   gap: 1px;
 }
@@ -7154,6 +7157,9 @@ body.chatfull:not(.closed) #panel {
   color: var(--muted);
   min-width: 0;
   flex: 0 1 auto;
+}
+.cpick:not(.wide) {
+  flex-shrink: 0;
 }
 .cpick:hover {
   color: var(--ink);
@@ -7181,7 +7187,7 @@ body.chatfull:not(.closed) #panel {
     display: none;
   }
   .cpick > span {
-    max-width: 74px;
+    max-width: 84px;
   }
 }
 .gauge {
@@ -7189,6 +7195,7 @@ body.chatfull:not(.closed) #panel {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   padding: 0 7px;
+  line-height: 30px;
 }
 .gauge.hot {
   color: var(--red);
@@ -7395,6 +7402,10 @@ body.chatfull:not(.closed) #panel {
 }
 .cstop .askrow {
   padding: 0;
+}
+.cstop .raw {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 /* 装 Agent */

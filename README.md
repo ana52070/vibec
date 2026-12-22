@@ -30,7 +30,7 @@ Vibec 是给 vibecoding 用的 Windows 桌面客户端。它自己不写代码�
 
 ![在客户端里和 AI 对话](docs/images/chat-zh.png)
 
-Vibec 用 [ACP](https://agentclientprotocol.com) 接入各家的 Agent，Claude Code、Codex、Google Antigravity、Gemini CLI 等几十个都在官方清单里，设置里点一下就装，也能自己加。用的是你自己的账号，登录由它们自己完成，Vibec 不碰密钥。模式、模型和权限用的都是 Agent 自己的那一套，它要你同意时，Vibec 原样转达。
+Vibec 用 [ACP](https://agentclientprotocol.com) 接入各家的 Agent，Claude Code、Codex、Google Antigravity、Gemini CLI 等几十个都在官方清单里，DeepSeek Harness（用社区的 [deepseek-acp](https://github.com/xintaofei/deepseek-acp)）也内置了，设置里点一下就装，也能自己加。用的是你自己的账号，登录由它们自己完成，Vibec 不碰密钥。模式、模型和权限用的都是 Agent 自己的那一套，它要你同意时，Vibec 原样转达。
 
 一个需求对应一个对话。打回 PR 的意见会接着发回同一个对话，它还记得前面做过什么。
 

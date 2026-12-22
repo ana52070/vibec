@@ -31,11 +31,13 @@ import {
   send,
   session,
   shut,
+  titleOfChat,
   start,
   usable,
   working,
 } from './store.js';
 import { transcript } from './view.js';
+import { loginWords } from './words.js';
 
 let box = null, // 面板的位置；没打开时是 null
   shown = null; // 正显示着的对话：{s, sync, ...}
@@ -96,12 +98,12 @@ const dot = c => {
 const row = c =>
   h(
     'button.crowline',
-    { onclick: () => show(c.id), title: c.title },
+    { onclick: () => show(c.id), title: titleOfChat(c) },
     faceOf(c.agent),
     h(
       'span',
       null,
-      h('b', null, c.title || _`新对话`),
+      h('b', null, titleOfChat(c)),
       h('small', null, c.issue ? _`需求 #${c.issue} · ` : '', agentName(c.agent), ' · ', ago(c.updated)),
     ),
     dot(c),
@@ -176,7 +178,9 @@ function drawHome() {
 }
 // 没装任何 Agent 时，先推荐这几个
 const first = () =>
-  ['claude-acp', 'antigravity-acp', 'codex-acp', 'gemini', 'kimi-code', 'minimax-code'].map(agentOf).filter(Boolean);
+  ['claude-acp', 'antigravity-acp', 'codex-acp', 'deepseek-acp', 'gemini', 'kimi-code', 'minimax-code']
+    .map(agentOf)
+    .filter(Boolean);
 const wide = () => iconButton('wide', _`铺满中间 / 缩回去`, () => full(!document.body.classList.contains('chatfull')));
 
 function drawChat(s) {
@@ -242,7 +246,7 @@ function drawChat(s) {
   function retitle() {
     const i = h('input', {
       type: 'text',
-      value: c.title,
+      value: titleOfChat(c),
       maxLength: 80,
       'aria-label': _`名字`,
       onblur: () => i.replaceWith(title),
@@ -254,7 +258,7 @@ function drawChat(s) {
         if (e.key === 'Enter' && !e.isComposing) {
           const v = i.value.trim();
           i.blur();
-          if (v && v !== c.title) attempt(() => rename(s, v));
+          if (v && v !== titleOfChat(c)) attempt(() => rename(s, v));
         }
       },
     });
@@ -265,7 +269,7 @@ function drawChat(s) {
   const paint = () => {
     raf = 0;
     if (!list.isConnected) return;
-    title.textContent = title.title = c.title || _`新对话`;
+    title.textContent = title.title = titleOfChat(c);
     sub.textContent = [c.issue && _`需求 #${c.issue}`, agentName(c.agent)].filter(Boolean).join(' · ');
     view.sync();
     input.sync();
@@ -340,16 +344,19 @@ function trouble(s, w) {
   return w.auth
     ? [
         h('h3', null, icon('shield'), _`先登录 ${agentName(s.chat.agent)}`),
-        h('p', null, w.text || _`登录由它自己完成，Vibec 看不到你的密码和密钥。`),
+        h('p', null, _`登录由它自己完成，Vibec 看不到你的密码和密钥。`),
+        w.text && w.text !== s.turns.at(-1)?.error?.text && h('p.raw', null, w.text),
         h(
           'div.askrow',
           null,
-          (w.methods || []).map((m, k) =>
-            h('button' + (k ? '' : '.main'), { title: m.description || '', onclick: () => login(m) }, m.name),
-          ),
+          (w.methods || [])
+            .map(m => loginWords(s.chat.agent, m))
+            .map((m, k) =>
+              h('button' + (k ? '' : '.main'), { title: m.description || '', onclick: () => login(m) }, m.name),
+            ),
           h('button', { onclick: again }, _`重新连接`),
         ),
-      ]
+      ].filter(Boolean)
     : [
         h('h3', null, icon('warn'), _`它停了`),
         h('p', null, w.text || _`进程结束了。`),
@@ -399,12 +406,12 @@ const heard = (s, what) => {
     look = { action: { label: _`去看`, run: () => show(s.id) } };
   if (what === 'ask') {
     flash();
-    if (away) toast(_`${agentName(s.chat.agent)} 在等你回答：${s.chat.title}`, look);
+    if (away) toast(_`${agentName(s.chat.agent)} 在等你回答：${titleOfChat(s.chat)}`, look);
   }
   if (what === 'turn' && s.state === 'ready' && !s.queue.length) {
     flash();
     if (away && s.turns.at(-1)?.stop !== 'cancelled')
-      toast(_`${agentName(s.chat.agent)} 做完了：${s.chat.title}`, look);
+      toast(_`${agentName(s.chat.agent)} 做完了：${titleOfChat(s.chat)}`, look);
   }
 };
 

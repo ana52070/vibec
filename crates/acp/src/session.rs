@@ -844,7 +844,17 @@ impl AcpManager {
             )
         };
 
-        let result = if has_native {
+        let result = if option == "mode" && has_legacy_modes {
+            let mode_id = value
+                .as_str()
+                .ok_or_else(|| tr!("模式值必须是字符串", "Mode value must be a string"))?;
+            sess.call_rpc(
+                "session/set_mode",
+                json!({ "sessionId": session_id, "modeId": mode_id }),
+                Some(OPTION_TIMEOUT),
+            )
+            .map_err(|e| e.display_text())?
+        } else if has_native {
             let mut params = json!({
                 "sessionId": session_id,
                 "configId": option,
@@ -855,16 +865,6 @@ impl AcpManager {
             }
             sess.call_rpc("session/set_config_option", params, Some(OPTION_TIMEOUT))
                 .map_err(|e| e.display_text())?
-        } else if option == "mode" && has_legacy_modes {
-            let mode_id = value
-                .as_str()
-                .ok_or_else(|| tr!("模式值必须是字符串", "Mode value must be a string"))?;
-            sess.call_rpc(
-                "session/set_mode",
-                json!({ "sessionId": session_id, "modeId": mode_id }),
-                Some(OPTION_TIMEOUT),
-            )
-            .map_err(|e| e.display_text())?
         } else if option == "model" && has_legacy_models {
             let model_id = value
                 .as_str()
@@ -1174,7 +1174,20 @@ fn setup_session_and_defaults(mgr: &AcpManager, sess: &Arc<LiveSession>, prev_se
     // 套用上次选过的默认选项；不支持的静默忽略
     let defaults = registry::get_agent_defaults(&sess.data_dir, &sess.agent_id);
     for (opt_id, val) in defaults {
-        if opts.has_native_config_options {
+        if opt_id == "mode" && opts.has_legacy_modes {
+            if let Some(mode_id) = val.as_str() {
+                if sess
+                    .call_rpc(
+                        "session/set_mode",
+                        json!({ "sessionId": session_id, "modeId": mode_id }),
+                        Some(Duration::from_secs(10)),
+                    )
+                    .is_ok()
+                {
+                    opts.apply_local_value("mode", &val);
+                }
+            }
+        } else if opts.has_native_config_options {
             if !opts.option_exists(&opt_id) {
                 continue;
             }
@@ -1197,19 +1210,6 @@ fn setup_session_and_defaults(mgr: &AcpManager, sess: &Arc<LiveSession>, prev_se
                     opts.apply_local_value(&opt_id, &val);
                 }
             }
-        } else if opt_id == "mode" && opts.has_legacy_modes {
-            if let Some(mode_id) = val.as_str() {
-                if sess
-                    .call_rpc(
-                        "session/set_mode",
-                        json!({ "sessionId": session_id, "modeId": mode_id }),
-                        Some(Duration::from_secs(10)),
-                    )
-                    .is_ok()
-                {
-                    opts.apply_local_value("mode", &val);
-                }
-            }
         } else if opt_id == "model" && opts.has_legacy_models {
             if let Some(model_id) = val.as_str() {
                 if sess
@@ -1228,27 +1228,32 @@ fn setup_session_and_defaults(mgr: &AcpManager, sess: &Arc<LiveSession>, prev_se
 
     let final_options = opts.options.clone();
     {
-        let (lock, cvar) = &sess.state;
-        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
         if st.stopped_by_user || st.phase == Phase::Closed {
             return;
         }
         st.session_id = session_id;
         st.opts = opts;
         st.how = how.to_string();
-        st.phase = Phase::Ready;
-        cvar.notify_all();
     }
 
+    // 先把“准备好了”告诉界面，再放行等着发送的那一句。反过来的话，
+    // “准备好了”会排在“开始这一轮”后面，界面就以为这一轮已经结束
     let opts_ev = json!({
         "k": "opts",
         "t": now_ms(),
         "options": final_options,
     });
     mgr.emit_and_log(sess, opts_ev, true);
-
     let ready_ev = state_event("ready", how, None, "", false, &[]);
     mgr.emit_and_log(sess, ready_ev, how == "fresh");
+
+    let (lock, cvar) = &sess.state;
+    let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if st.phase == Phase::Starting {
+        st.phase = Phase::Ready;
+        cvar.notify_all();
+    }
 }
 
 fn create_fresh_session(

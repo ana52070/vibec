@@ -65,6 +65,12 @@ pub const SYSTEM_AGENTS: &[SystemAgentSpec] = &[
         default_env: &[],
     },
     SystemAgentSpec {
+        id: "deepseek-acp",
+        commands: &["deepseek-acp"],
+        default_args: &[],
+        default_env: &[],
+    },
+    SystemAgentSpec {
         id: "codex-acp",
         commands: &["codex-acp"],
         default_args: &[],

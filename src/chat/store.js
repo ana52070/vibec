@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { app } from '../app.js';
 import { _ } from '../i18n.js';
 import { store } from '../ui.js';
+import { reword } from './words.js';
 
 export const chats = { list: [], agents: null, cur: null };
 const live = new Map(), // 对话 id → 这次打开后的内容
@@ -14,7 +15,25 @@ const tell = (s, what) => heard.forEach(fn => fn(s, what));
 export const session = id => live.get(id);
 export const agentOf = id => chats.agents?.find(a => a.id === id);
 export const agentName = id => agentOf(id)?.name || id;
-export const usable = () => (chats.agents || []).filter(a => a.installed && a.enabled);
+// 常用的排前面，“交给 AI”第一次默认用第一个
+export const HOT = [
+  'claude-acp',
+  'codex-acp',
+  'antigravity-acp',
+  'deepseek-acp',
+  'gemini',
+  'opencode',
+  'kimi-code',
+  'minimax-code',
+  'qwen-code',
+];
+export const byHot = (a, b) =>
+  (HOT.indexOf(a.id) + 1 || 99) - (HOT.indexOf(b.id) + 1 || 99) || a.name.localeCompare(b.name);
+export const usable = () => (chats.agents || []).filter(a => a.installed && a.enabled).sort(byHot);
+// 需求的对话跟着需求叫，需求改名它也改；自己起过名的不动
+const PLAIN = /^(新对话|New chat)$/;
+export const titleOfChat = c =>
+  (c.issue && PLAIN.test(c.title) && app.issues.find(i => i.id === c.issue)?.title) || c.title || _`新对话`;
 export const chatsOf = issue => chats.list.filter(c => c.issue === issue);
 export const busy = s => s && ['starting', 'running'].includes(s.state);
 export const working = () => [...live.values()].filter(busy);
@@ -176,7 +195,7 @@ export function reduce(s, e) {
       }
       break;
     case 'opts':
-      s.options = e.options || [];
+      s.options = reword(s.chat.agent, e.options || []);
       break;
     case 'state':
       s.state = e.state;

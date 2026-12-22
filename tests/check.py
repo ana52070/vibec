@@ -2202,7 +2202,53 @@ def chat(pw):  # 和 AI 对话
     p.click('.arow:has-text("Claude Agent") button:has-text("安装")')
     p.wait_for_selector(".cnew button")
     ok("装完马上能开聊", p.locator(".cnew button").count() == 1)
-    return b, e + e2 + e3
+    b.close()
+    # DeepSeek 的选项名写死成中文，英文界面里要换成英文；没配密钥时给登录按钮，也看得到它的原话
+    old = "window.__chats = [{id:'c1',agent:'deepseek-acp',title:'x',issue:null,created:1,updated:2,session:'s',turns:1}]; window.__agents = [{id:'deepseek-acp',name:'DeepSeek Harness',description:'',website:'',icon:'',source:'registry',installed:{how:'system',version:'',path:'x'},latest:'0.14.0',needs:'',enabled:true,env:[],command:'',args:[]}];"
+    b, p, e4 = start(pw, init=old, lang="en")
+    p.keyboard.press("Control+Alt+i")
+    W()
+    if p.locator(".crowline").count():
+        p.locator(".crowline").first.click()
+        W()
+    ev(
+        p,
+        """window.__agent('c1', {k:'state',state:'ready',how:'new'}, {k:'opts',options:[
+          {id:'mode',name:'模式',category:'mode',type:'select',currentValue:'default',options:[{value:'default',name:'常规'},{value:'plan',name:'计划'}]},
+          {id:'model',name:'模型',category:'model',type:'select',currentValue:'deepseek-flash',options:[{value:'my-model',name:'我的模型'}]},
+          {id:'reasoning',name:'推理档位',category:'thought_level',type:'select',currentValue:'high',options:[{value:'off',name:'关闭'},{value:'high',name:'高'}]},
+          {id:'sandbox',name:'文件权限',category:'mode',type:'select',currentValue:'workspace-write',options:[{value:'workspace-write',name:'可写工作区'}]}]})""",
+    )
+    W()
+    picks = p.locator(".cpick").all_inner_texts()
+    ok(
+        "选项多时底栏不重叠、模型名看得到",
+        ev(
+            p,
+            """(() => { const r = [...document.querySelectorAll('.crow > .ib, .cpick, .gauge:not([hidden]), .cgo')].map(n => n.getBoundingClientRect());
+              return r.some((a, i) => r.some((b, j) => i < j && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1))
+                || document.querySelector('.cpick.wide > span').offsetWidth < 40 || document.querySelector('.cpicks').offsetHeight > 66; })()""",
+        )
+        is False,
+    )
+    ok("DeepSeek 的选项跟着界面语言", picks == ["Normal", "This project", "deepseek-flash", "High"], str(picks))
+    ev(
+        p,
+        """window.__agent('c1', {k:'state',state:'closed',auth:true,code:-32000,text:'no API key for provider route',
+          methods:[{id:'terminal',type:'terminal',name:'在终端里登录',args:['--setup']}]})""",
+    )
+    W()
+    stop = p.inner_text(".cstop")
+    ok("没配密钥时能去登录，也看得到原话", "Enter key in terminal" in stop and "no API key" in stop, stop)
+    ev(
+        p,
+        """window.__agent('c1', {k:'user',blocks:[{type:'text',text:'hi'}]}, {k:'turn',state:'start'}, {k:'turn',state:'end',stop:'error',error:{text:'no API key for x',auth:true}},
+          {k:'state',state:'closed',auth:true,code:-32000,text:'no API key for x',methods:[]})""",
+    )
+    W()
+    stop = p.inner_text(".cstop")
+    ok("上面已经写过的报错不再写一遍", "no API key" not in stop and "false" not in stop, stop)
+    return b, e + e2 + e3 + e4
 
 
 def say(x, lang="zh"):

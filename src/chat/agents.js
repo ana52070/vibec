@@ -5,7 +5,7 @@ import { attempt } from '../app.js';
 import { _ } from '../i18n.js';
 import { card, refresh } from '../settings.js';
 import { $, ask, h, icon, iconButton, toast } from '../ui.js';
-import { agentsChanged, chats, loadAgents } from './store.js';
+import { agentsChanged, byHot, chats, loadAgents } from './store.js';
 import { agentFace } from './panel.js';
 
 const going = new Map(); // 正在装的：id → {text, done, total}
@@ -234,16 +234,6 @@ function edit(a = {}) {
 }
 
 let asked = false; // 每次打开客户端，第一次看这页时在后台更新一下清单
-const HOT = [
-  'claude-acp',
-  'antigravity-acp',
-  'codex-acp',
-  'gemini',
-  'opencode',
-  'kimi-code',
-  'minimax-code',
-  'qwen-code',
-];
 let word = '';
 export function agentPage() {
   if (!chats.agents) {
@@ -254,10 +244,8 @@ export function agentPage() {
     asked = true;
     loadAgents(true).then(refresh, () => {});
   }
-  const have = chats.agents.filter(a => a.installed),
-    rest = chats.agents
-      .filter(a => !a.installed)
-      .sort((a, b) => (HOT.indexOf(a.id) + 1 || 99) - (HOT.indexOf(b.id) + 1 || 99) || a.name.localeCompare(b.name)),
+  const have = chats.agents.filter(a => a.installed).sort(byHot),
+    rest = chats.agents.filter(a => !a.installed).sort(byHot),
     list = h('div.alist'),
     fill = () => {
       const q = word.trim().toLowerCase(),

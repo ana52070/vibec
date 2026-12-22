@@ -187,12 +187,17 @@ const flat = o => (o.options || []).flatMap(x => (x.options ? x.options : [x]));
 const nameOf = o => flat(o).find(x => x.value === o.currentValue)?.name || String(o.currentValue);
 const ICON = { mode: 'shield', model: 'robot', thought_level: 'think' };
 function pickers(s) {
-  const seen = s.options.filter(o => ICON[o.category] || ICON[o.id]),
+  // 各家给的顺序不一样，统一成：模式、模型、思考
+  const order = Object.keys(ICON),
+    at = o => Math.max(order.indexOf(o.category), order.indexOf(o.id)),
+    seen = s.options.filter(o => at(o) >= 0).sort((a, b) => at(a) - at(b)),
     rest = s.options.filter(o => !seen.includes(o)),
     set = (o, v) => attempt(() => option(s, o, v));
   const one = o => {
     const b = h(
-      'button.cpick' + (/bypass|yolo|full|danger/i.test(o.currentValue) && o.category === 'mode' ? '.hot' : ''),
+      'button.cpick' +
+        (o.category === 'model' || o.id === 'model' ? '.wide' : '') +
+        (/bypass|yolo|full|danger/i.test(o.currentValue) && o.category === 'mode' ? '.hot' : ''),
       {
         title: `${o.name}${o.description ? '\n' + o.description : ''}`,
         'aria-haspopup': 'menu',
@@ -508,7 +513,6 @@ export function composer(s, sent) {
       }),
       iconButton('clip', _`加图片，也可以直接粘贴`, () => file.click()),
       picks,
-      h('span.grow'),
       gauge,
       go,
     ),

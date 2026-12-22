@@ -5,7 +5,7 @@ import { api } from './api.js';
 import { app, attempt, copyPrompt, draw, duty, go, handPrompt, issueOf, mine, prOf, put, tick } from './app.js';
 import { canvas } from './canvas.js';
 import { show as showChat } from './chat/panel.js';
-import { agentName, chatsOf } from './chat/store.js';
+import { agentName, chatsOf, titleOfChat } from './chat/store.js';
 import { editor, host } from './editor.js';
 import { fileIcon } from './icons.js';
 import { beats } from './issues.js';
@@ -560,7 +560,7 @@ function infoIssue() {
           _`对话`,
           String(talks.length),
           talks.map(c =>
-            line(icon('talk'), c.title, `${agentName(c.agent)} · ${ago(c.updated)}`, () => showChat(c.id)),
+            line(icon('talk'), titleOfChat(c), `${agentName(c.agent)} · ${ago(c.updated)}`, () => showChat(c.id)),
           ),
         ),
       i.status === 'open' && h('div.handrow', null, handButtons('issue', i.id, 0, _`复制给 AI 的提示词`)),

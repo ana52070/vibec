@@ -92,7 +92,7 @@ export function rich(text, key) {
 }
 
 // 对话里的回复：一边收一边重画，代码上色、能复制，网址和文件名能点
-const TALK = `.in{padding:0}h1{font-size:16px}h2{font-size:15px}
+const TALK = `.in{padding:0}pre,.in{scrollbar-width:thin;scrollbar-color:var(--rim) transparent}h1{font-size:16px}h2{font-size:15px}
 .a{all:unset;color:var(--blue);cursor:pointer;overflow-wrap:anywhere}.a:hover{text-decoration:underline}.a:focus-visible{outline:2px solid var(--blue);border-radius:3px}
 code.a{color:var(--blue)}
 .pre{position:relative}.pre .cp{all:unset;position:absolute;right:6px;top:6px;display:grid;place-items:center;width:26px;height:26px;border-radius:7px;background:var(--sheet);border:1px solid var(--line);color:var(--muted);cursor:pointer;opacity:0}

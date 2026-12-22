@@ -27,6 +27,94 @@ const ICON_FETCH_BUDGET: Duration = Duration::from_secs(8);
 const SNAPSHOT_REGISTRY_JSON: &str = include_str!("../registry.json");
 const SNAPSHOT_ICONS_JSON: &str = include_str!("../icons.json");
 
+/// 官方清单里没有、由 Vibec 自带的 Agent，都从 npm 装。
+/// `version` 是我们试过的版本；刷新清单时会去 npm 查有没有更新的。
+struct ExtraAgent {
+    id: &'static str,
+    name: &'static str,
+    version: &'static str,
+    description: &'static str,
+    website: &'static str,
+    package: &'static str,
+}
+
+const EXTRA_AGENTS: &[ExtraAgent] = &[ExtraAgent {
+    id: "deepseek-acp",
+    name: "DeepSeek Harness",
+    version: "0.14.0",
+    description: "DeepSeek Harness, through the community adapter deepseek-acp",
+    website: "https://github.com/xintaofei/deepseek-acp",
+    package: "deepseek-acp",
+}];
+
+impl ExtraAgent {
+    fn entry(&self, version: &str) -> RawAgent {
+        RawAgent {
+            id: self.id.to_string(),
+            name: self.name.to_string(),
+            version: version.to_string(),
+            description: self.description.to_string(),
+            website: self.website.to_string(),
+            icon: String::new(),
+            distribution: RawDistribution {
+                npx: Some(RawPkgDist {
+                    package: format!("{}@{version}", self.package),
+                    args: Vec::new(),
+                    env: BTreeMap::new(),
+                }),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+/// 正式版本号 `a.b.c`；带后缀的测试版不算。
+fn release_number(v: &str) -> Option<[u64; 3]> {
+    let mut parts = v.split('.').map(|p| p.parse::<u64>().ok());
+    let n = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(n)
+}
+
+/// 把自带的 Agent 补进清单。官方清单有了同名的就用官方的；
+/// 缓存里记的比自带的旧（升级过 Vibec）就用自带的。
+fn add_extra_agents(raw: &mut RawRegistry, latest: impl Fn(&str) -> Option<String>) {
+    for extra in EXTRA_AGENTS {
+        let known = raw.agents.iter().position(|a| a.id == extra.id);
+        let ours = known.is_none_or(|k| raw.agents[k].website == extra.website);
+        if !ours {
+            continue;
+        }
+        let version = known
+            .map(|k| raw.agents[k].version.clone())
+            .into_iter()
+            .chain(latest(extra.package))
+            .filter(|v| release_number(v) > release_number(extra.version))
+            .max_by_key(|v| release_number(v))
+            .unwrap_or_else(|| extra.version.to_string());
+        let entry = extra.entry(&version);
+        match known {
+            Some(k) => raw.agents[k] = entry,
+            None => raw.agents.push(entry),
+        }
+    }
+}
+
+/// 去 npm 查最新的正式版；查不到就算了，用自带的版本。
+fn npm_latest(package: &str) -> Option<String> {
+    let resp = http_client(Duration::from_secs(8))
+        .ok()?
+        .get(format!("https://registry.npmjs.org/{package}/latest"))
+        .send()
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let mut buf = Vec::new();
+    resp.take(MAX_ICON_BYTES).read_to_end(&mut buf).ok()?;
+    let info: Value = serde_json::from_slice(&buf).ok()?;
+    Some(info.get("version")?.as_str()?.to_string())
+}
+
 static TLS_INIT: Once = Once::new();
 
 /// 构建 blocking HTTP 客户端（复用工作区已有 ring CryptoProvider）。
@@ -203,7 +291,7 @@ struct RegistryCache {
     registry: RawRegistry,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentStateRecord {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -211,6 +299,17 @@ pub struct AgentStateRecord {
     pub env: Vec<(String, String)>,
     #[serde(default)]
     pub active_version: Option<String>,
+}
+
+/// 新记下的 Agent 默认是开着的：刚装好、刚改过环境变量的都要马上能用。
+impl Default for AgentStateRecord {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            env: Vec::new(),
+            active_version: None,
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -402,11 +501,12 @@ pub fn load_registry(
         .as_ref()
         .is_some_and(|c| now.saturating_sub(c.fetched_at) < REGISTRY_CACHE_TTL_SECS);
 
-    let (raw, fetched_fresh) = if !refresh && cache_fresh {
+    let (mut raw, fetched_fresh) = if !refresh && cache_fresh {
         (cached.unwrap().registry, false)
     } else if allow_network {
         match fetch_remote_registry() {
-            Ok(fresh) => {
+            Ok(mut fresh) => {
+                add_extra_agents(&mut fresh, npm_latest);
                 let cache = RegistryCache {
                     fetched_at: now,
                     registry: fresh.clone(),
@@ -430,6 +530,7 @@ pub fn load_registry(
         (load_snapshot_registry(), false)
     };
 
+    add_extra_agents(&mut raw, |_| None);
     let agents = parse_and_filter_registry(&raw);
     if fetched_fresh && allow_network {
         refresh_icons_if_needed(data_dir, &agents, &mut icons);
@@ -1013,4 +1114,49 @@ pub fn resolve_launch_spec(
         "Agent 尚未安装：{agent_id}。请先在 Agent 列表里安装后再开始对话。",
         "Agent is not installed: {agent_id}. Install it first before chatting."
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version_after(cached: Option<&str>, website: &str, latest: Option<&str>) -> String {
+        let extra = &EXTRA_AGENTS[0];
+        let mut raw = RawRegistry {
+            version: String::new(),
+            agents: Vec::new(),
+        };
+        if let Some(v) = cached {
+            let mut a = extra.entry(v);
+            a.website = website.to_string();
+            raw.agents.push(a);
+        }
+        add_extra_agents(&mut raw, |_| latest.map(str::to_string));
+        assert_eq!(raw.agents.len(), 1);
+        let valid = parse_and_filter_registry(&raw);
+        assert_eq!(valid[0].name, extra.name);
+        let ChosenDist::Npx { package, .. } = &valid[0].dist else {
+            panic!("应该从 npm 装");
+        };
+        assert_eq!(package, &format!("{}@{}", extra.package, valid[0].version));
+        valid[0].version.clone()
+    }
+
+    #[test]
+    fn extra_agents_join_the_registry() {
+        let ours = EXTRA_AGENTS[0].website;
+        let pinned = EXTRA_AGENTS[0].version;
+        assert_eq!(version_after(None, "", None), pinned);
+        assert_eq!(version_after(None, "", Some("99.0.1")), "99.0.1");
+        // 上次刷新查到的新版本留着；比自带的旧、测试版、乱写的都不要
+        assert_eq!(version_after(Some("99.0.1"), ours, None), "99.0.1");
+        assert_eq!(version_after(Some("0.1.0"), ours, None), pinned);
+        assert_eq!(version_after(None, "", Some("99.0.0-rc.1")), pinned);
+        assert_eq!(version_after(None, "", Some("../99")), pinned);
+        // 官方清单以后收了它，就用官方的
+        assert_eq!(
+            version_after(Some("0.1.0"), "https://example.com", Some("99.0.0")),
+            "0.1.0"
+        );
+    }
 }

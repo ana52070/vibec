@@ -586,6 +586,22 @@ fn stray_output_is_tolerated_and_user_stop_is_not_an_error() {
 }
 
 #[test]
+fn changing_env_or_version_keeps_agent_enabled() {
+    let data = TempDir::new("enabled-data");
+    let (mgr, _) = make_mgr(data.path(), Duration::from_secs(5));
+    let on = || {
+        let list = mgr.agents(false);
+        list.iter().find(|a| a.id == "goose").unwrap().enabled
+    };
+    mgr.set_env("goose", vec![("A".into(), "1".into())])
+        .unwrap();
+    assert!(on());
+    mgr.enable("goose", false).unwrap();
+    mgr.set_env("goose", vec![]).unwrap();
+    assert!(!on(), "用户关掉的不会自己打开");
+}
+
+#[test]
 fn auth_required_agent_and_terminal_login_flow() {
     let data = TempDir::new("auth-data");
     let proj = TempDir::new("auth-proj");
