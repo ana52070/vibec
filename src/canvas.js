@@ -1405,6 +1405,7 @@ export function makeCanvas(root, main) {
       sel = null;
       canvas.picked && canvas.picked(null);
       only = null;
+      const first = !doc?.fns.length; // 第一次有东西看，视角没有可保持的
       doc = d ? clone(d) : clone(base);
       widths = {};
       render();
@@ -1412,7 +1413,7 @@ export function makeCanvas(root, main) {
       noteWidths();
       route();
       bar();
-      if (!keep) fit(true);
+      if (!keep || first) fit(true);
       hooks.change && hooks.change();
     },
     get items() {

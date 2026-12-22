@@ -8,10 +8,11 @@ def attach(pw, port, size=(1480, 900), scale=1, seconds=60):
     while True:
         try:
             b = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-            if b.contexts and b.contexts[0].pages:
-                p = b.contexts[0].pages[0]
+            pages = [p for c in b.contexts for p in c.pages if "tauri.localhost" in p.url]  # 空白页一跳转，定好的大小就丢了
+            if pages:
+                p = pages[0]
                 view = {"width": size[0], "height": size[1], "deviceScaleFactor": scale, "mobile": False}
-                b.contexts[0].new_cdp_session(p).send("Emulation.setDeviceMetricsOverride", view)
+                p.context.new_cdp_session(p).send("Emulation.setDeviceMetricsOverride", view)
                 return p
             b.close()
         except Exception:

@@ -2134,7 +2134,21 @@ def first(pw):  # 第一次用、更新、报错记录
     W()
     ok("界面报错会记进日志", any("boom" in x for x in ev(p, "window.__logged || []")))
     e[:] = [x for x in e if "boom" not in x]
-    return b, e
+    b.close()
+    # 窄窗口里等 AI 画：画好以后自动出现，而且能看见全图
+    d = payload()
+    done, d["graph"] = d["graph"], {"project": "greenhouse", "root": "", "functions": []}
+    b, p, e2 = start(pw, d, size=(1080, 640))
+    ok("还没画布时等着", "还没有画布" in p.inner_text("#page"))
+    p.evaluate("g => { window.__d.graph = g; window.__bump('canvas'); }", done)
+    p.wait_for_selector(".fn")
+    p.wait_for_timeout(600)
+    out = ev(
+        p,
+        "() => { const v = document.querySelector('#view').getBoundingClientRect(); return [...document.querySelectorAll('.fn')].filter(f => { const r = f.getBoundingClientRect(); return r.right > v.right || r.left < v.left || r.bottom > v.bottom || r.top < v.top; }).length; }",
+    )
+    ok("AI 第一次画完，全图都看得见", out == 0, str(out))
+    return b, e + e2
 
 
 GROUPS = {
