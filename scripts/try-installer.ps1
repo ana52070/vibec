@@ -18,8 +18,9 @@ Start-Sleep 15
 $app.Refresh()
 Check (-not $app.HasExited) '打开 15 秒后还在运行'
 Check ($app.MainWindowHandle -ne 0) '有窗口'
-$log = Get-ChildItem $env:VIBEC_DATA_DIR -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Raw
-Check ($log -notmatch 'PANIC|UI_ERROR|\[error\]') "日志里没有报错 $log"
+# 一切正常时可能一个日志都没有；不拼成文字的话，空结果的 -notmatch 会算成“有报错”
+$log = @(Get-ChildItem $env:VIBEC_DATA_DIR -Recurse -Filter *.log -ErrorAction SilentlyContinue | Get-Content -Raw) -join "`n"
+Check ($log -notmatch 'PANIC|FATAL|UI_ERROR|\[error\]') "日志里没有报错 $log"
 $app.CloseMainWindow() | Out-Null
 Check ($app.WaitForExit(15000)) '能正常关掉'
 
