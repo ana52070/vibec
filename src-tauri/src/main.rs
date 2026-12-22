@@ -1,6 +1,7 @@
 //! Vibec 桌面客户端入口：初始化语言、日志、插件、自定义协议与主窗口生命周期。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod acp;
 mod commands;
 mod log;
 mod plugins;
@@ -37,6 +38,8 @@ fn main() {
 
     let term_state = term::TermState::default();
     let term_for_exit = term_state.clone();
+    let acp_state = acp::AcpState::default();
+    let acp_for_exit = acp_state.clone();
     let pending_update = update::PendingUpdate::default();
 
     let mut builder = tauri::Builder::default();
@@ -62,8 +65,10 @@ fn main() {
     }
 
     let term_for_setup = term_state.clone();
+    let acp_for_setup = acp_state.clone();
     let app = builder
         .manage(term_state)
+        .manage(acp_state)
         .manage(pending_update)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -73,6 +78,8 @@ fn main() {
         .setup(move |app| {
             let term_on_load = term_for_setup.clone();
             let term_on_close = term_for_setup.clone();
+            let acp_on_load = acp_for_setup.clone();
+            let acp_on_close = acp_for_setup.clone();
             let win = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_cfg)?
                 .enable_clipboard_access()
                 .on_navigation(|url| {
@@ -80,19 +87,21 @@ fn main() {
                     commands::is_trusted_app_origin(url)
                 })
                 .on_page_load(move |_window, payload| {
-                    // 主页面重新加载时清理旧终端，避免孤儿会话
+                    // 主页面重新加载时清理旧终端与 Agent 进程，避免孤儿会话
                     if payload.event() == PageLoadEvent::Started
                         && commands::is_trusted_app_origin(payload.url())
                     {
                         term_on_load.kill_all();
+                        acp_on_load.kill_all();
                     }
                 })
                 .build()?;
 
             win.on_window_event(move |event| {
-                // 点关闭时界面还会问一句，用户可能反悔，所以等窗口真的没了再收终端
+                // 点关闭时界面还会问一句，用户可能反悔，所以等窗口真的没了再收终端与 Agent
                 if matches!(event, WindowEvent::Destroyed) {
                     term_on_close.kill_all();
+                    acp_on_close.kill_all();
                 }
             });
 
@@ -121,6 +130,7 @@ fn main() {
     app.run(move |_handle, event| {
         if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
             term_for_exit.kill_all();
+            acp_for_exit.kill_all();
         }
     });
 }

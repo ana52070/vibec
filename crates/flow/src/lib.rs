@@ -7,6 +7,7 @@ mod uat;
 
 pub use cli::cli;
 pub use sample::sample;
+pub use store::ensure_gitignore;
 pub use uat::{uat_head, uat_pic, uat_save, uat_submit, Uat, UatItem, UatStep};
 pub use vibec_canvas::{Outside, OutsideNote, Problem};
 

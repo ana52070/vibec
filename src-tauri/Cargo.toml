@@ -16,6 +16,7 @@ vibec-files = { path = "../crates/files" }
 vibec-flow = { path = "../crates/flow" }
 vibec-term = { path = "../crates/term" }
 vibec-plugins = { path = "../crates/plugins" }
+vibec-acp = { path = "../crates/acp" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"

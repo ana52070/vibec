@@ -8,7 +8,8 @@ import { editor } from './editor.js';
 import { COMMANDS, FIXED, GROUPS, combo, isOwn, keyOf, resetKeys, setKey, usedBy } from './keys.js';
 import { chooseFolder, drawNav, drawTop, menu } from './nav.js';
 import { paint } from './paint.js';
-import { running, shellList, toolList } from './plugins/builtin.js';
+import { running, shellList, takerList, takerNow } from './plugins/builtin.js';
+import { agentPage } from './chat/agents.js';
 import { pluginPage } from './plugins/page.js';
 import { isOn } from './plugins/registry.js';
 import { ACCENTS, DEFAULTS, ZOOMS, changed, onPref, pref, setPref, themes } from './prefs.js';
@@ -19,6 +20,7 @@ const PAGES = [
   ['look', _`外观`, 'palette'],
   ['edit', _`编辑器`, 'code'],
   ['review', _`画布与审查`, 'canvas'],
+  ['agents', 'Agent', 'chat'],
   ['ai', _`AI 工具`, 'robot'],
   ['term', _`终端`, 'terminal'],
   ['plugins', _`插件`, 'plug'],
@@ -281,7 +283,6 @@ const DRAW = {
         ),
       )
       .catch(e => shells.replaceChildren(h('p.dim', null, e.message)));
-    const tools = toolList();
     return [
       card('terminal', _`启动`, '', shells),
       card(
@@ -302,29 +303,6 @@ const DRAW = {
             [50000, '50,000'],
           ]),
         ),
-      ),
-      card(
-        'robot',
-        _`AI 命令行`,
-        tools.length
-          ? _`“交给 AI”按钮用哪一个。`
-          : _`没找到。装好 Claude Code、Codex 之类的命令行工具，这里就会出现，需求页上也会多出“交给 AI”按钮。`,
-        tools.length > 0 &&
-          rows(
-            row(
-              _`把提示词交给`,
-              '',
-              pick(
-                tools.map(t => [t.id, t.name, t.path]),
-                () => pref('tool') || tools[0].id,
-                v => {
-                  setPref('tool', v);
-                  draw();
-                },
-                _`把提示词交给`,
-              ),
-            ),
-          ),
       ),
     ];
   },
@@ -519,6 +497,7 @@ const DRAW = {
       card('info', _`提醒`, '', rows(onoff('flash', _`AI 交来 PR 时闪任务栏`, _`窗口不在最前面时才闪`))),
     ];
   },
+  agents: () => agentPage(),
   ai() {
     const n = {};
     app.issues
@@ -536,7 +515,32 @@ const DRAW = {
         placeholder: _`比如：注释写中文；不要引入新的第三方库；改完先在本机编译一遍。`,
         oninput: () => setPref('extra', more.value),
       });
+    const all = takerList();
     return [
+      card(
+        'send',
+        _`“交给 AI”按钮`,
+        all.length
+          ? _`需求和 PR 页上的那个按钮，默认交给谁。`
+          : _`还没有能接活的。到 Agent 页装一个，或者装好 Claude Code 之类的命令行工具。`,
+        all.length > 0
+          ? rows(
+              row(
+                _`默认交给`,
+                '',
+                pick(
+                  all.map(t => [t.id, t.name, t.agent ? _`在右侧对话` : _`在终端里打开`]),
+                  () => takerNow().id,
+                  v => {
+                    setPref('tool', v);
+                    draw();
+                  },
+                  _`默认交给`,
+                ),
+              ),
+            )
+          : h('div.plugtop', null, h('button', { onclick: () => show('agents') }, icon('chat'), _`去 Agent 页`)),
+      ),
       card(
         'robot',
         _`给这个项目干过活的`,

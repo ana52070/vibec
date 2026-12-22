@@ -2,7 +2,9 @@
 // 它的 <style> 出不来，脚本、图片、表单一律去掉，网址只当文字。
 import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
-import { h } from './ui.js';
+import { _ } from './i18n.js';
+import { paint } from './paint.js';
+import { copy, h, icon } from './ui.js';
 
 const TAGS =
   'div span p br hr b strong i em u s del ins mark small sub sup code pre kbd samp blockquote ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col details summary h1 h2 h3 h4 h5 h6 figure figcaption section article header footer aside style label input svg a'.split(
@@ -43,7 +45,8 @@ blockquote{border-left:3px solid var(--rim);padding:1px 0 1px 12px;color:var(--m
 table{border-collapse:collapse;max-width:100%}th,td{border:1px solid var(--line);padding:6px 11px;text-align:left;vertical-align:top}th{background:var(--wash);font-weight:600}
 hr{border:0;border-top:1px solid var(--line);margin:14px 0}summary{cursor:pointer;font-weight:600}svg{max-width:100%;height:auto}`;
 
-export function toHTML(text) {
+export function toHTML(text, links) {
+  // links：对话里的网址和文件名能点；PR 说明里只当文字
   const t = document.createElement('template');
   t.innerHTML = clean.sanitize(md.parse(guard(String(text))), {
     ALLOWED_TAGS: [...TAGS, ...SVG, '#text'],
@@ -54,6 +57,11 @@ export function toHTML(text) {
   t.content.querySelectorAll('a').forEach(a => {
     const url = a.getAttribute('href') || '',
       name = a.textContent;
+    if (links && url && !url.startsWith('#')) {
+      const b = h('button.a', { title: url }, ...a.childNodes);
+      b.dataset.url = url;
+      return a.replaceWith(b);
+    }
     a.replaceWith(
       ...(url && url !== name && !url.startsWith('#')
         ? [...a.childNodes, ' ', h('code', null, url)]
@@ -81,4 +89,64 @@ export function rich(text, key) {
     if (kept.size > 300) kept.delete(kept.keys().next().value);
   }
   return el;
+}
+
+// 对话里的回复：一边收一边重画，代码上色、能复制，网址和文件名能点
+const TALK = `.in{padding:0}h1{font-size:16px}h2{font-size:15px}
+.a{all:unset;color:var(--blue);cursor:pointer;overflow-wrap:anywhere}.a:hover{text-decoration:underline}.a:focus-visible{outline:2px solid var(--blue);border-radius:3px}
+code.a{color:var(--blue)}
+.pre{position:relative}.pre .cp{all:unset;position:absolute;right:6px;top:6px;display:grid;place-items:center;width:26px;height:26px;border-radius:7px;background:var(--sheet);border:1px solid var(--line);color:var(--muted);cursor:pointer;opacity:0}
+.pre:hover .cp,.cp:focus-visible{opacity:1}.cp:hover{color:var(--ink)}.cp svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+.cm{color:var(--c-comment,#008000)}.st{color:var(--c-string,#a31515)}.pp{color:var(--c-macro,#7a7a7a)}.nu{color:var(--c-number,#098658)}.k{color:var(--c-keyword,#0000ff)}.kc{color:var(--c-control,#af00db)}.ty{color:var(--c-type,#267f99)}.fu{color:var(--c-function,#795e26)}.mb{color:var(--c-variable,#001080)}`;
+const LANGS = /language-(c|cc|cpp|h|hpp|js|jsx|ts|tsx|javascript|typescript|java|rust|rs|go|cs|csharp|kotlin|swift)\b/;
+export function talk({ file, onFile, onUrl }) {
+  const el = h('div.rich'),
+    room = el.attachShadow({ mode: 'open' }),
+    style = document.createElement('style'),
+    box = h('div.in');
+  style.textContent = BASE + TALK;
+  room.append(style, box);
+  box.onclick = e => {
+    const b = e.target.closest('[data-url],[data-file]');
+    if (!b) return;
+    const f = file(b.dataset.url || b.dataset.file);
+    f ? onFile(f) : b.dataset.url && onUrl(b.dataset.url);
+  };
+  let now = null;
+  return {
+    el,
+    set(text) {
+      if (text === now) return;
+      now = text;
+      box.innerHTML = toHTML(text, true);
+      for (const c of box.querySelectorAll('pre>code')) {
+        const src = c.textContent;
+        if (LANGS.test(c.className) && src.length < 40000) c.innerHTML = paint(src).join('\n');
+        const wrap = h('div.pre'),
+          pre = c.parentElement;
+        pre.replaceWith(wrap);
+        wrap.append(
+          pre,
+          h(
+            'button.cp',
+            {
+              title: _`复制`,
+              'aria-label': _`复制`,
+              onclick: async e => {
+                const b = e.currentTarget;
+                if (await copy(src)) b.replaceChildren(icon('check'));
+                setTimeout(() => b.replaceChildren(icon('copy')), 1200);
+              },
+            },
+            icon('copy'),
+          ),
+        );
+      }
+      for (const c of box.querySelectorAll(':not(pre)>code'))
+        if (file(c.textContent)) {
+          c.classList.add('a');
+          c.dataset.file = c.textContent;
+        }
+    },
+  };
 }

@@ -34,15 +34,18 @@ pub async fn update_check(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
     term: State<'_, crate::term::TermState>,
+    acp: State<'_, crate::acp::AcpState>,
 ) -> Result<Value, String> {
     let app_for_exit = app.clone();
     let term_for_exit = term.inner().clone();
+    let acp_for_exit = acp.inner().clone();
     let updater = app
         .updater_builder()
         .timeout(UPDATE_CHECK_TIMEOUT)
         .on_before_exit(move || {
-            // updater 在 Windows 启动安装器后会直接 process::exit(0)，这里先清理终端并释放单开锁
+            // updater 在 Windows 启动安装器后会直接 process::exit(0)，这里先清理终端/Agent 并释放单开锁
             term_for_exit.kill_all();
+            acp_for_exit.kill_all();
             tauri_plugin_single_instance::destroy(&app_for_exit);
         })
         .build()
@@ -74,6 +77,7 @@ pub async fn update_check(
 pub async fn update_install(
     pending: State<'_, PendingUpdate>,
     term: State<'_, crate::term::TermState>,
+    acp: State<'_, crate::acp::AcpState>,
     on_progress: Channel<UpdateProgress>,
 ) -> Result<Value, String> {
     let Some(update) = pending.0.lock().await.take() else {
@@ -86,6 +90,7 @@ pub async fn update_install(
     let mut done: u64 = 0;
     let progress_ch = on_progress.clone();
     let term_clone = term.inner().clone();
+    let acp_clone = acp.inner().clone();
 
     let res = update
         .download_and_install(
@@ -94,8 +99,9 @@ pub async fn update_install(
                 let _ = progress_ch.send(UpdateProgress { done, total });
             },
             move || {
-                // 验签完成、即将启动安装器前再次确保终端已清理
+                // 验签完成、即将启动安装器前再次确保终端与 Agent 已清理
                 term_clone.kill_all();
+                acp_clone.kill_all();
             },
         )
         .await;

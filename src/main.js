@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { app, draw, go, goView, move, openProject, tick } from './app.js';
 import { editor } from './editor.js';
 import { findUses, openFind } from './find.js';
-import { toggleAside } from './panel.js';
+import { inSide, openSide, toggleAside } from './panel.js';
 import { uncover } from './outside.js';
 import { forward, toStop } from './pr.js';
 import { apply, setPref, themeNow, zoomBy } from './prefs.js';
@@ -18,11 +18,24 @@ import { chooseFolder, drawTop, menu, toggleNav } from './nav.js';
 import { findTools, newTerminal, running, startBuiltin, toggleTerminal } from './plugins/builtin.js';
 import { commandRun, isOn } from './plugins/registry.js';
 import { emit, loadPlugins } from './plugins/sandbox.js';
+import { home, leaveFull, projectChanged, startChat, visible, whereChanged } from './chat/panel.js';
+import { working } from './chat/store.js';
 import { watch } from './update.js';
 import { $, ask, clamp, hub, iconButton, reshape, store, toast } from './ui.js';
 
-Object.assign(hub, { menu, search, uses: findUses, see: seeOnCanvas, docked: drawTop, commands });
+Object.assign(hub, {
+  redraw: () => app.project && draw(),
+  moved: leaveFull,
+  arrived: whereChanged,
+  menu,
+  search,
+  uses: findUses,
+  see: seeOnCanvas,
+  docked: drawTop,
+  commands,
+});
 startBuiltin();
+startChat();
 apply();
 document.body.classList.toggle('nonav', !!store.get('nonav'));
 document.body.classList.toggle('closed', !!store.get('closed'));
@@ -35,14 +48,16 @@ $('#win').append(
 );
 win.onCloseRequested(async e => {
   const n = editor.unsaved,
-    terms = dock.list.some(p => p.id.startsWith('term') && !p.done);
-  if (!n.length && !terms) return;
+    terms = dock.list.some(p => p.id.startsWith('term') && !p.done),
+    talks = working().length;
+  if (!n.length && !terms && !talks) return;
   e.preventDefault();
+  if (talks && !(await ask(_`关掉 Vibec？`, _`还有 ${talks} 个 AI 对话正在干活，会被停下。`, _`关掉`))) return;
   if (terms) {
     const k = (await running()).length;
     if (k && !(await ask(_`关掉 Vibec？`, _`还有 ${k} 个终端开着，里面的程序会被结束。`, _`关掉`))) return;
-    if (!n.length) return win.destroy();
   }
+  if (!n.length) return win.destroy();
   const a = await ask(_`还有没保存的文件`, n.join('、'), _`保存并关闭`, _`取消`, _`不保存`);
   if (a === _`不保存` || (a && (await editor.saveAll()))) win.destroy();
 });
@@ -63,6 +78,7 @@ split.onpointerdown = e => {
 split.onpointerup = split.onpointercancel = () => (split.onpointermove = null);
 split.ondblclick = () => reshape(() => document.body.classList.toggle('wide'));
 
+const openedChat = () => inSide('x:chat');
 const inFile = fn => () => app.where.type === 'file' && app.where.path && fn();
 // 每条命令做什么。按键在 keys.js，设置里能改
 const RUN = {
@@ -89,6 +105,8 @@ const RUN = {
     untab: inFile(() => cycle(-1)),
     nav: toggleNav,
     aside: () => toggleAside(),
+    chat: () => (visible() && openedChat() ? toggleAside(false) : openSide('x:chat', true)),
+    newChat: home,
   },
   ANY = {
     palette: () => search('>'),
@@ -112,6 +130,8 @@ const ICONS = {
   settings: 'gear',
   nav: 'sidebar',
   aside: 'aside',
+  chat: 'chat',
+  newChat: 'chat',
   close: 'close',
   zoomIn: 'plus',
   zoomOut: 'min',
@@ -121,6 +141,7 @@ function commands() {
   const more = [
     ['openFolder', _`打开项目文件夹`, 'folder', chooseFolder],
     ['theme', _`切换浅色和黑框`, 'theme', () => setPref('theme', themeNow() === 'dark' ? 'light' : 'dark')],
+    ['agents', _`管理 Agent`, 'robot', () => openSettings('agents')],
     ['plugins', _`管理插件`, 'plug', () => openSettings('plugins')],
     ['keys', _`改快捷键`, 'keys', () => openSettings('keys')],
   ].map(([id, name, icon, run]) => ({ id: 'x:' + id, name, icon, run }));
@@ -218,6 +239,7 @@ addEventListener(
   },
   { passive: false },
 );
+let rootNow = '';
 let told = ''; // 告诉插件：换了项目、换了正在看的文件、画布或需求变了
 hub.changed = () => {
   const w = app.where,
@@ -230,6 +252,10 @@ hub.changed = () => {
     },
     old = told || {};
   told = now;
+  if (app.root !== rootNow) {
+    rootNow = app.root;
+    projectChanged();
+  }
   const need = {
     project: 'project.read',
     file: 'project.read',

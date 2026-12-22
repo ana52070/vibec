@@ -129,6 +129,7 @@ export function go(where, { replace } = {}) {
     where = { ...where, view: 'git' };
   const w = { ...where };
   if (w.view === (HOME[w.type] || 'canvas')) delete w.view;
+  if (!replace) hub.moved?.(); // 从铺满的对话里点文件、步骤：先让出中间
   if (same(w, app.where) && spot >= 0) return draw();
   if (replace && spot >= 0) trail[spot] = w;
   else {
@@ -147,6 +148,7 @@ function arrive(w, auto) {
   $('.toast:has(button:not(.x)):not(.bad)')?.remove();
   store.set('where:' + app.root, w.type === 'new' ? { type: 'code' } : w);
   draw();
+  hub.arrived?.();
 }
 const step = d => {
   let k = spot + d;
@@ -158,6 +160,7 @@ export const move = d => {
   const k = step(d);
   if (k >= 0) {
     spot = k;
+    hub.moved?.();
     arrive(trail[k]);
   }
 };

@@ -18,7 +18,8 @@ export function addPanel(p) {
     tell();
   };
 }
-export const panelsAt = where => [...panels.values()].filter(p => p.where === where);
+export const panelsAt = where =>
+  [...panels.values()].filter(p => p.where === where).sort((a, b) => !!b.first - !!a.first);
 export const panelOf = id => panels.get(id);
 
 // key 是默认快捷键；和别人撞了就空着，用户自己去设置里配

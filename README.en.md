@@ -18,7 +18,7 @@ Vibec is a Windows desktop client for vibe coding. It does not write code itself
 
 1. **Read the picture.** The AI draws your project as a canvas: one colour per thread, one box per function, with steps written in plain words. Click a step to see its source on the right.
 2. **Ask for something.** Write one sentence, or edit the canvas directly: add a step, remove one, reword one.
-3. **Hand it to the AI.** Open your AI tool in the built-in terminal with one click, or copy the prompt. The AI works in a separate folder and leaves your working copy alone.
+3. **Hand it to the AI.** One click starts a chat on the right: what it is doing, which lines it changed and what needs your approval, all in the same window. You can also open a command-line tool in the built-in terminal, or copy the prompt. The AI works in a separate folder and leaves your working copy alone.
 4. **Review the PR.** The AI returns small PRs that take about ten minutes each. Changed steps are numbered on the canvas so you can walk through them. Changes the canvas does not show are listed separately, so nothing slips by.
 5. **Try it, then merge.** Follow the test steps for real, and merge once it works.
 
@@ -26,11 +26,20 @@ Vibec is a Windows desktop client for vibe coding. It does not write code itself
 
 Your data stays on your computer, in the project's `.vibec` folder. The canvas is committed along with the code, issues and PRs are kept locally, and merging is an ordinary Git merge. There is no account, and Vibec does not upload your code anywhere.
 
+## Chat with AI in the client
+
+![Chatting with an AI in the client](docs/images/chat-en.png)
+
+Vibec connects to agents through [ACP](https://agentclientprotocol.com). Claude Code, Codex, Google Antigravity, Gemini CLI and dozens more are in the official registry and install with one click in Settings, or you can add your own. They use your own account and handle their own sign-in; Vibec never touches your keys. Modes, models and permissions are the agent's own. When it needs your approval, Vibec passes the question on as it is.
+
+Each issue has its own chat. When you send a PR back, your comments go to the same chat, so the AI still remembers what it did.
+
 ## What is inside
 
 | | |
 |---|---|
 | **Canvas** | Threads by colour, control flow and shared variables, linked to the source both ways. Steps that no longer match the source are flagged |
+| **Chat** | Streaming replies, plans, line-by-line changes, approvals, images, and `@` for files and canvas steps. Fill the middle or keep it on the right |
 | **Review** | Every change numbered, overlaid or side by side. Changes off the canvas show who they affect |
 | **Git** | Commit tree, branches, line diffs and commits, with the AI tool behind each commit |
 | **Editor** | Tabs, search across files, go to definition, completion, conflict protection. Detects encodings such as GBK and saves back in the same one |
@@ -61,7 +70,9 @@ The canvas works best with C, C++, JavaScript, TypeScript and Python. Other lang
 
 ## Privacy
 
-Vibec collects no data. It goes online in two cases only: asking GitHub once a day whether there is a new version (you can turn this off), and plugins you installed reaching the addresses they declared.
+Vibec collects no data. It goes online only for these: asking GitHub once a day whether there is a new version (you can turn this off), reading the official ACP registry when you open the Agents page and downloading an agent when you click Install, and plugins you installed reaching the addresses they declared.
+
+Agents are programs made by their own vendors. When you chat with one, it sends content to its provider under its own terms, just as it does on the command line. Chats are stored only on your computer, in `.vibec`.
 
 ## Contributing
 

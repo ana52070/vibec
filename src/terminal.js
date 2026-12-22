@@ -364,7 +364,7 @@ function inProject(text) {
   return hit.length === 1 ? hit[0] : null;
 }
 
-export const openShell = ({ shell, cwd = app.root, title, ic, tag, program, args = [] } = {}) =>
+export const openShell = ({ shell, cwd = app.root, title, ic, tag, program, args = [], env = [] } = {}) =>
   openPane({
     title: title || shell?.name || _`终端`,
     ic,
@@ -372,11 +372,18 @@ export const openShell = ({ shell, cwd = app.root, title, ic, tag, program, args
     hint: cwd,
     start: (cols, rows, onData, onExit) =>
       api.term_open({
-        opts: { program: program || shell?.path || null, args: program ? args : shell?.args || [], cwd, cols, rows },
+        opts: {
+          program: program || shell?.path || null,
+          args: program ? args : shell?.args || [],
+          cwd,
+          cols,
+          rows,
+          env,
+        },
         onData,
         onExit,
       }),
-    again: () => openShell({ shell, cwd, title, ic, tag, program, args }),
+    again: () => openShell({ shell, cwd, title, ic, tag, program, args, env }),
   });
 export const openSsh = (target, title) =>
   openPane({

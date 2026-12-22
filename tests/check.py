@@ -1881,6 +1881,330 @@ PLUG = ROOT / "examples" / "plugins" / "todo-list"
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 
 
+AGENTS = "window.__withagents = 1;"
+up = lambda **k: {"k": "up", "u": k}
+said = lambda t, m="m": up(sessionUpdate="agent_message_chunk", content={"type": "text", "text": t}, messageId=m)
+used = lambda i, kind, title, status="completed", **k: up(
+    sessionUpdate="tool_call", toolCallId=i, kind=kind, title=title, status=status, **{"content": [], **k}
+)
+END = {"k": "turn", "state": "end", "stop": "end_turn", "error": None}
+MAY = {
+    "k": "ask",
+    "req": "r1",
+    "method": "session/request_permission",
+    "params": {
+        "toolCall": {"toolCallId": "t9", "kind": "execute", "title": "git push", "status": "pending", "rawInput": {"command": "git push"}},
+        "options": [
+            {"optionId": "always", "name": "Always", "kind": "allow_always"},
+            {"optionId": "once", "name": "Yes", "kind": "allow_once"},
+            {"optionId": "no", "name": "No", "kind": "reject_once"},
+        ],
+    },
+}
+FORM = {
+    "k": "ask",
+    "req": "r2",
+    "method": "elicitation/create",
+    "params": {
+        "mode": "form",
+        "message": "有件事要你定",
+        "requestedSchema": {
+            "type": "object",
+            "required": ["q0"],
+            "properties": {
+                "q0": {
+                    "type": "string",
+                    "description": "积压时怎么办？",
+                    "oneOf": [{"const": "x", "title": "只留最新"}, {"const": "y", "title": "最多留 3 份"}],
+                },
+                "q0_custom": {"type": "string", "title": "Other"},
+                "q1": {
+                    "type": "array",
+                    "description": "改哪些？",
+                    "items": {"anyOf": [{"const": "p", "title": "照片"}, {"const": "s", "title": "传感器"}]},
+                },
+            },
+        },
+    },
+}
+
+
+def chat(pw):  # 和 AI 对话
+    b, p, e = start(pw, init=TOOLS + AGENTS)
+    W = lambda t=250: p.wait_for_timeout(t)
+    push = lambda *es, c="window.__chats.at(-1).id": ev(p, f"window.__agent({c}, ...{json.dumps(es)})")
+    text = lambda sel=".aichat": p.inner_text(sel)
+    sent = lambda: calls(p, "chat_send")
+    p.keyboard.press("Control+Alt+i")
+    W()
+    ok("快捷键打开对话，列出能用的 Agent", p.locator(".cnew button").all_inner_texts() == ["Claude Agent", "Google Antigravity"])
+    p.click('.cnew button:has-text("Claude Agent")')
+    W()
+    ok(
+        "新开就能选模式和模型",
+        p.locator(".cpick").all_inner_texts() == ["Default", "Opus 5.6"] and calls(p, "chat_new")[0]["issue"] is None,
+    )
+    ok("还没说话时给几句话头", p.locator(".cempty button").count() == 3 and not p.locator(".round").count())
+    ok("光标在输入框里", ev(p, "document.activeElement.matches('.cbox textarea')"))
+    p.keyboard.type("第一行")
+    p.keyboard.press("Shift+Enter")
+    p.keyboard.type("第二行")
+    p.keyboard.press("Enter")
+    W()
+    ok("回车发送，Shift+回车换行", sent()[0]["blocks"] == [{"type": "text", "text": "第一行\n第二行"}], str(sent()))
+    ok("拿第一句当名字", text(".ctitle h2") == "第一行")
+    push(
+        up(sessionUpdate="agent_thought_chunk", content={"type": "text", "text": "**先看代码**"}),
+        up(sessionUpdate="plan", entries=[{"content": "读代码", "status": "completed"}, {"content": "改", "status": "in_progress"}]),
+        used("t1", "read", "Read", locations=[{"path": "D:/demo/greenhouse/src/common/logger.cpp", "line": 9}]),
+        used(
+            "t2",
+            "edit",
+            "Edit",
+            content=[
+                {"type": "diff", "path": "D:\\demo\\greenhouse\\src\\common\\logger.cpp", "oldText": "a\nb\nc", "newText": "a\nB\nB2\nc"}
+            ],
+        ),
+        used("t3", "execute", "make", "in_progress", rawInput={"command": "make all"}),
+        said("看"),
+        said("完了，"),
+        said("在 `src/common/logger.cpp:9`。<img src=x onerror=window.__bad=1>"),
+    )
+    W()
+    rows = p.locator(".trow").all_inner_texts()
+    ok(
+        "过程一行一件事，路径写成项目里的",
+        rows[0].strip() == "先看代码" and rows[1].strip() == "读文件 src/common/logger.cpp" and "+2" in rows[2] and "make all" in rows[3],
+        str(rows),
+    )
+    ok("计划看得到做到哪", "1 / 2" in text(".act.plan"))
+    ok(
+        "一段话分几次来，接成一段",
+        p.locator(".act.reply").count() == 1
+        and "看完了，在" in ev(p, "document.querySelector('.act.reply .rich').shadowRoot.querySelector('.in').innerText"),
+    )
+    ok("AI 写的 HTML 跑不了脚本", not ev(p, "window.__bad"))
+    ok("图标上有正在做的数", text("#rail button.on i") == "1" and p.locator(".cgo.halt").count() == 1)
+    p.locator(".trow").nth(2).click()
+    W(120)
+    ok("点开看改了什么", p.locator(".tdiff .plus").count() == 2 and p.locator(".tdiff .minus").count() == 1)
+    push(MAY)
+    W()
+    ok(
+        "要同意时弹在输入框上面，命令写全",
+        "git push" in text(".ask pre") and p.locator(".askrow button").all_inner_texts() == ["允许这一次", "以后都允许", "不允许"],
+    )
+    ok("图标变红", p.locator("#rail button.on i.hot").count() == 1)
+    p.click('.askrow button:has-text("不允许")')
+    W()
+    ok(
+        "回答原样送回去，记在那一步上",
+        calls(p, "chat_answer")[0]["result"] == {"outcome": {"outcome": "selected", "optionId": "no"}}
+        and not p.locator(".ask").count()
+        and "不允许" in p.locator(".trow").nth(4).inner_text(),
+    )
+    push(FORM)
+    W()
+    p.click('.askrow button:has-text("回答")')
+    W(100)
+    ok("必答的没答会提醒", p.locator(".ask").count() == 1 and "还有没回答的问题" in p.inner_text("#toasts"))
+    p.click('.opt:has-text("只留最新")')
+    p.click('.opt:has-text("照片")')
+    p.click('.opt:has-text("传感器")')
+    p.click('.askrow button:has-text("回答")')
+    W()
+    ok(
+        "它问的问题能选能答",
+        calls(p, "chat_answer")[1]["result"] == {"action": "accept", "content": {"q0": "x", "q1": ["p", "s"]}}
+        and "只留最新" in text(".act.qa"),
+    )
+    p.fill(".cbox textarea", "接着改第二处")
+    p.keyboard.press("Enter")
+    W()
+    ok("忙着的时候说的话先排队", len(sent()) == 1 and "接着改第二处" in text(".queue"))
+    push(said("都改好了。", "m2"), END)
+    W()
+    ok("做完自动发排队的", len(sent()) == 2 and sent()[1]["blocks"][0]["text"] == "接着改第二处" and not text(".queue").strip())
+    ok(
+        "做完后过程收成一行，回答留着",
+        "做了 4 步" in p.locator(".whead").first.inner_text()
+        and p.locator(".final .act.reply").count() >= 1
+        and not p.locator(".work.done .trow").first.is_visible(),
+    )
+    p.keyboard.press("Escape")
+    W()
+    ok("Esc 停下", len(calls(p, "chat_cancel")) == 1 and "你停下了这一轮" in text())
+    p.click(".cpick >> nth=0")
+    W(120)
+    p.click('#menu button:has-text("Plan")')
+    W()
+    ok(
+        "换模式用它自己的选项",
+        calls(p, "chat_option")[0]["option"] == "mode" and calls(p, "chat_option")[0]["value"] == "plan" and "Plan" in text(".cpicks"),
+    )
+    # 引用、图片、命令
+    p.click(".cbox textarea")
+    p.keyboard.type("看 @logger.c")
+    W(120)
+    p.keyboard.press("Enter")
+    ok("@ 选文件", "logger.cpp" in text(".cbox .refs") and p.input_value(".cbox textarea") == "看 ")
+    ev(
+        p,
+        "(() => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array([137,80,78,71])], 'a.png', {type: 'image/png'})); document.querySelector('.cbox textarea').dispatchEvent(new ClipboardEvent('paste', {clipboardData: d, bubbles: true, cancelable: true})); })()",
+    )
+    W()
+    p.keyboard.press("Enter")
+    W()
+    ok(
+        "引用和贴的图一起发出去",
+        [x["type"] for x in sent()[-1]["blocks"]] == ["resource_link", "image", "text"]
+        and sent()[-1]["blocks"][0]["uri"] == "file:///D:/demo/greenhouse/src/common/logger.cpp",
+        str(sent()[-1])[:300],
+    )
+    push(END)
+    W()
+    p.keyboard.type("/com")
+    W(120)
+    p.keyboard.press("Tab")
+    ok("/ 选命令", p.input_value(".cbox textarea") == "/compact ")
+    p.fill(".cbox textarea", "没写完的话")
+    # 铺满、跳文件
+    p.click('.aichat [aria-label="铺满中间 / 缩回去"]')
+    W(400)
+    ok("铺满中间", ev(p, "document.querySelector('#aside').offsetWidth > 1100") and not p.locator("#stage").is_visible())
+    ev(p, "document.querySelector('.act.reply .rich').shadowRoot.querySelector('code.a').click()")
+    W(500)
+    ok(
+        "点文件名：让出中间，打开那一行",
+        p.locator("#stage").is_visible()
+        and ev(p, "document.querySelector('#editor')?.offsetWidth > 100")
+        and p.locator(".aichat").is_visible(),
+    )
+    ok("换了页面，对话和没写完的话都在", p.input_value(".cbox textarea") == "没写完的话")
+    # 不在眼前时提醒
+    p.click("#rail button >> nth=0")
+    W()
+    push({"k": "turn", "state": "start"}, MAY)
+    W()
+    ok("看着别处时提醒", "在等你回答" in p.inner_text("#toasts"))
+    p.click('#toasts button:has-text("去看")')
+    W()
+    ok("点提醒回到对话，还没回答的还在", p.locator(".ask").count() == 1 and p.input_value(".cbox textarea") == "没写完的话")
+    p.click(".askrow button.main")
+    push({"k": "state", "state": "closed", "code": 1, "text": "boom", "auth": False, "methods": []})
+    W()
+    ok("断了会说原因，能重新连", "boom" in text(".cstop") and p.locator('.cstop button:has-text("重新连接")').count() == 1)
+    push({"k": "state", "state": "closed", "code": 0, "text": "", "auth": True, "methods": [{"id": "term", "name": "Log in"}]})
+    W()
+    p.click('.cstop button:has-text("Log in")')
+    W(500)
+    t = calls(p, "term_open")[-1]["opts"]
+    ok("要登录就在终端里登", t["program"] == "C:/x/agent.exe" and t["args"] == ["login"] and t["env"] == [["A", "1"]], str(t))
+    p.keyboard.press("Control+`")
+    p.click('.cstop button:has-text("重新连接")')
+    W()
+    ok("重新连上", not p.locator(".cstop").is_visible())
+    # 从需求页交活
+    p.keyboard.press("Control+2")
+    W()
+    p.locator(".issue .item").first.click()
+    W()
+    p.click("#rail button >> nth=0")
+    W()
+    p.locator('.hand button:has-text("交给 Claude Agent")').first.click()
+    W(400)
+    n = calls(p, "chat_new")
+    ok(
+        "需求交给 Agent，直接开聊",
+        n[-1]["issue"] == 3 and "需求 #3" in text(".ctitle") and sent()[-1]["id"] == ev(p, "window.__chats.at(-1).id"),
+    )
+    push(END)
+    W()
+    p.click("#rail button >> nth=0")
+    W()
+    p.locator('.hand button:has-text("交给 Claude Agent")').first.click()
+    W(400)
+    ok("再交一次，接着原来的对话", len(calls(p, "chat_new")) == len(n) and p.locator(".round").count() == 2)
+    push(END)
+    p.click('.aichat [aria-label="所有对话"]')
+    W()
+    ok(
+        "列表里这个需求的排在前面",
+        p.locator(".aichat .group").count() == 2 and "这个需求的对话" in p.locator(".aichat .group").first.inner_text(),
+    )
+    p.click('.crowline:has-text("第一行")')
+    W()
+    p.click('.aichat [aria-label="更多"]')
+    W(120)
+    p.click('#menu button:has-text("删除对话")')
+    W(150)
+    p.click("dialog button.main")
+    W()
+    ok("删除后回到列表", len(calls(p, "chat_delete")) == 1 and "第一行" not in text())
+    # 装 Agent
+    p.click('.aichat [aria-label="管理 Agent"]')
+    W()
+    ok(
+        "有新版本能更新，缺东西会说",
+        p.locator('.arow:has-text("Claude Agent") button:has-text("更新")').count() == 1
+        and "Node.js 22" in p.inner_text('.arow:has-text("Codex")'),
+    )
+    p.click('.arow:has-text("Gemini CLI") button:has-text("安装")')
+    W(60)
+    ok("看得到下载进度", p.locator(".aprog:not([hidden])").count() == 1)
+    W(400)
+    ok("装好就能用", p.locator('.alist >> nth=0 >> .arow:has-text("Gemini CLI")').count() == 1)
+    p.click('[aria-label="启用 Google Antigravity"]')
+    p.click('button:has-text("自己加一个")')
+    p.fill(".sshform input >> nth=0", "Mine")
+    p.fill(".sshform input >> nth=1", "C:/mine.exe")
+    p.fill(".sshform textarea >> nth=1", "坏的一行")
+    p.click('dialog button:has-text("保存")')
+    W(150)
+    ok("写错的环境变量会拦下", p.locator("dialog").count() == 1 and not calls(p, "acp_custom"))
+    p.fill(".sshform textarea >> nth=1", "KEY=a=b")
+    p.click('dialog button:has-text("保存")')
+    W(300)
+    c = calls(p, "acp_custom")[0]["agent"]
+    ok("自己加的 Agent", c == {"name": "Mine", "command": "C:/mine.exe", "args": [], "env": [["KEY", "a=b"]]}, str(c))
+    p.keyboard.press("Escape")
+    W()
+    ok(
+        "关掉的不出现，新装的出现",
+        p.locator(".cnew button > span").all_inner_texts() == ["Claude Agent", "Gemini CLI", "Mine"],
+        str(p.locator(".cnew button").all_inner_texts()),
+    )
+    b.close()
+    # 重新打开：接着上次的对话；一个 Agent 都没有时先教怎么装
+    old = "window.__chats = [{id:'c1',agent:'claude-acp',title:'旧对话',issue:null,created:1,updated:2,session:'s',turns:1}]; window.__logs = {c1: [{k:'user',t:1,blocks:[{type:'text',text:'以前问的'}]},{k:'turn',t:1,state:'start'},{k:'up',t:2,u:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'以前答的'}}}]};"
+    b, p, e2 = start(pw, init=AGENTS + old, size=(1080, 640))
+    p.keyboard.press("Control+Alt+i")
+    W()
+    p.click(".crowline")
+    W(300)
+    ok(
+        "旧对话读得回来，没说完的不算还在做",
+        "以前问的" in text() and p.locator(".final .act.reply").count() == 1 and not p.locator(".cgo.halt").count(),
+    )
+    ok(
+        "窄窗里不撑破",
+        ev(
+            p,
+            "[...document.querySelectorAll('.aichat *')].filter(n => n.offsetParent && n.getBoundingClientRect().right > document.querySelector('.aichat').getBoundingClientRect().right + 1).length",
+        )
+        == 0,
+    )
+    b.close()
+    b, p, e3 = start(pw, init="window.__withagents = 2;")
+    p.keyboard.press("Control+Alt+i")
+    W()
+    ok("一个都没装时，当场就能装", "直接在这里和 AI 对话" in text() and p.locator(".arow").count() == 4, text())
+    p.click('.arow:has-text("Claude Agent") button:has-text("安装")')
+    p.wait_for_selector(".cnew button")
+    ok("装完马上能开聊", p.locator(".cnew button").count() == 1)
+    return b, e + e2 + e3
+
+
 def say(x, lang="zh"):
     return (
         x[lang]
@@ -2038,7 +2362,7 @@ HAN = "(() => { const out = [], w = document.createTreeWalker(document.body, 4),
 def english(pw):  # 英文界面：不残留中文，不撑破。数据全换成英文，剩下的中文就是漏翻的
     d = json.loads(re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "text ", json.dumps(payload(), ensure_ascii=False)))
     left = {}
-    b, p, e = start(pw, d, lang="en-US", init=TOOLS, size=(1180, 760))
+    b, p, e = start(pw, d, lang="en-US", init=TOOLS + AGENTS, size=(1180, 760))
     W = lambda t=250: p.wait_for_timeout(t)
 
     def see(where):
@@ -2084,6 +2408,16 @@ def english(pw):  # 英文界面：不残留中文，不撑破。数据全换成
     see("需求总览")
     p.keyboard.press("Control+n")
     see("新需求")
+    p.keyboard.press("Control+Alt+i")
+    see("对话")
+    p.locator(".cnew button").first.click()
+    see("新对话")
+    p.keyboard.type("hello")
+    p.keyboard.press("Enter")
+    W()
+    ev(p, f"window.__agent(window.__chats.at(-1).id, ...{json.dumps([used('t1', 'execute', 'make', 'failed'), MAY])})")
+    see("对话中")
+    p.click(".askrow button.main")
     p.keyboard.press("Control+`")
     W(500)
     see("终端")
@@ -2176,6 +2510,7 @@ GROUPS = {
         write,
         prefs,
         term,
+        chat,
         plug,
         english,
         first,

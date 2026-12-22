@@ -95,6 +95,11 @@ jobs:
       - name: Terminal, plugins, sample project, English
         if: ${{ !cancelled() }}
         run: python tests/e2e_tools.py target/debug/vibec.exe
+      - name: Chat with a fake agent
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build -p vibec-acp --example fake_agent
+          python tests/e2e_chat.py target/debug/vibec.exe
       - uses: actions/upload-artifact@v7
         if: failure()
         with: { name: client, path: tests/shots, if-no-files-found: ignore }

@@ -9,6 +9,8 @@ import { menu } from '../nav.js';
 import { openSide } from '../panel.js';
 import { pref, setPref } from '../prefs.js';
 import { $, ask, group, h, icon, iconButton, toast } from '../ui.js';
+import { handTo } from '../chat/panel.js';
+import { chats, usable } from '../chat/store.js';
 import { addPanel, isOn, onRegistry } from './registry.js';
 
 const load = () => import('../terminal.js'); // 用到终端才加载，不拖慢启动
@@ -77,8 +79,6 @@ export async function findTools() {
 }
 const runTool = (t, args = [], tag) => newTerminal({ program: t.path, args, title: t.name, ic: logo(t.name), tag });
 const logo = name => h('i.tlogo', null, mark(name));
-export const toolNow = () => isOn('terminal') && (tools.find(t => t.id === pref('tool')) || tools[0]);
-export const toolList = () => tools;
 
 async function hand(t, kind, id, n) {
   await attempt(async () => {
@@ -91,11 +91,37 @@ async function hand(t, kind, id, n) {
     await runTool(t, SAY[t.id](_`请完整读一遍 ${path} ，然后照里面说的做。`), id ? '#' + id : '');
   });
 }
-// “交给 Claude Code ▾”：装了 AI 命令行就直接在终端里开工，没装就还是复制提示词
+// 能接活的：能直接对话的 Agent 在前，终端里的 AI 工具在后
+const takers = () => [
+  ...usable().map(a => ({ id: 'acp:' + a.id, name: a.name, agent: a.id })),
+  ...(isOn('terminal') ? tools : []),
+];
+export const takerNow = () => {
+  const all = takers();
+  return all.find(t => t.id === pref('tool')) || all[0];
+};
+export const takerList = takers;
+const giveTo = (t, kind, id, n, fresh) =>
+  t.agent ? attempt(() => handTo(t.agent, kind, id, n, fresh)) : hand(t, kind, id, n);
+// “交给 Claude Code ▾”：装了 Agent 就在右边直接开聊；只有命令行工具就在终端里开工；都没有就复制提示词
 export function handButtons(kind, id, n, label = _`复制提示词`, main = true) {
-  const t = toolNow(),
+  const t = takerNow(),
     plain = h('button' + (main && !t ? '.main' : ''), { onclick: handPrompt(kind, id, n) }, icon('copy'), label);
   if (!t) return plain;
+  const old = t.agent && id && chats.list.some(c => c.issue === id && c.agent === t.agent),
+    pick = x => ({
+      icon: x.agent ? 'chat' : 'terminal',
+      text: x.name,
+      on: x.id === t.id,
+      run: () => {
+        setPref('tool', x.id);
+        giveTo(x, kind, id, n);
+        draw();
+      },
+    }),
+    all = takers(),
+    here = all.filter(x => x.agent),
+    there = all.filter(x => !x.agent);
   const more = h(
     'button' + (main ? '.main' : ''),
     {
@@ -103,16 +129,16 @@ export function handButtons(kind, id, n, label = _`复制提示词`, main = true
       'aria-label': _`换一个工具`,
       onclick: () =>
         menu(more, [
-          ...tools.map(x => ({
-            icon: 'robot',
-            text: x.name,
-            on: x.id === t.id,
-            run: () => {
-              setPref('tool', x.id);
-              hand(x, kind, id, n);
-              draw();
-            },
-          })),
+          here.length > 0 && { head: _`在这里对话` },
+          ...here.map(pick),
+          old && {
+            icon: 'plus',
+            text: _`新开一个对话`,
+            sub: _`不接着这个需求原来的说`,
+            run: () => giveTo(t, kind, id, n, true),
+          },
+          there.length > 0 && { head: _`在终端里打开` },
+          ...there.map(pick),
           { sep: true },
           { icon: 'copy', text: label, sub: _`自己贴给别的 AI`, run: () => plain.click() },
         ]),
@@ -124,8 +150,15 @@ export function handButtons(kind, id, n, label = _`复制提示词`, main = true
     null,
     h(
       'button' + (main ? '.main' : ''),
-      { title: _`在终端里打开 ${t.name}，把提示词直接给它`, onclick: e => hand(t, kind, id, n) },
-      icon('terminal'),
+      {
+        title: t.agent
+          ? old
+            ? _`接着这个需求原来的对话，把提示词发给 ${t.name}`
+            : _`开一个对话，把提示词发给 ${t.name}`
+          : _`在终端里打开 ${t.name}，把提示词直接给它`,
+        onclick: e => attempt(() => giveTo(t, kind, id, n), e.currentTarget),
+      },
+      icon(t.agent ? 'chat' : 'terminal'),
       _`交给 ${t.name}`,
     ),
     more,

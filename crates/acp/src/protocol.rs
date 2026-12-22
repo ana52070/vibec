@@ -1,0 +1,339 @@
+//! ACP v1 协议辅助：initialize 参数、能力解析、选项统一化、认证错误识别与终端登录命令构造。
+
+use crate::registry::LaunchSpec;
+use crate::types::TerminalCommand;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use vibec_lang::tr;
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// 构造 ACP `initialize` 请求参数（严格遵循任务约定的能力声明）。
+pub fn initialize_params() -> Value {
+    json!({
+        "protocolVersion": PROTOCOL_VERSION,
+        "clientInfo": {
+            "name": "vibec",
+            "title": "Vibec",
+            "version": env!("CARGO_PKG_VERSION"),
+        },
+        "clientCapabilities": {
+            "fs": {
+                "readTextFile": false,
+                "writeTextFile": false,
+            },
+            "terminal": false,
+            "session": {
+                "configOptions": {
+                    "boolean": {}
+                }
+            },
+            "elicitation": {
+                "form": {},
+                "url": {}
+            },
+            "auth": {
+                "terminal": true
+            }
+        }
+    })
+}
+
+/// Agent 在 `initialize` 响应里声明的能力摘要。
+#[derive(Debug, Clone, Default)]
+pub struct AgentCaps {
+    pub supports_resume: bool,
+    pub supports_load: bool,
+    pub auth_methods: Vec<Value>,
+}
+
+impl AgentCaps {
+    pub fn from_initialize_result(result: &Value) -> Self {
+        let caps = result.get("agentCapabilities");
+        let sess_caps = caps.and_then(|c| {
+            c.get("sessionCapabilities")
+                .or_else(|| c.get("session_capabilities"))
+        });
+
+        let supports_resume = sess_caps
+            .and_then(|s| s.get("resume"))
+            .is_some_and(|v| !v.is_null());
+
+        let supports_load = caps
+            .and_then(|c| c.get("loadSession").or_else(|| c.get("load_session")))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || sess_caps
+                .and_then(|s| s.get("load"))
+                .is_some_and(|v| !v.is_null());
+
+        let auth_methods = result
+            .get("authMethods")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        Self {
+            supports_resume,
+            supports_load,
+            auth_methods,
+        }
+    }
+}
+
+/// 会话选项状态：优先使用 `configOptions`，仅提供旧式 `modes`/`models` 时自动合成。
+#[derive(Debug, Clone, Default)]
+pub struct SessionOptionsState {
+    pub options: Vec<Value>,
+    pub has_native_config_options: bool,
+    pub has_legacy_modes: bool,
+    pub has_legacy_models: bool,
+}
+
+impl SessionOptionsState {
+    pub fn from_session_response(result: &Value) -> Self {
+        if let Some(arr) = result.get("configOptions").and_then(Value::as_array) {
+            if !arr.is_empty() {
+                return Self {
+                    options: arr.clone(),
+                    has_native_config_options: true,
+                    has_legacy_modes: false,
+                    has_legacy_models: false,
+                };
+            }
+        }
+
+        let mut options = Vec::new();
+        let mut has_legacy_modes = false;
+        let mut has_legacy_models = false;
+
+        if let Some(modes) = result.get("modes") {
+            if let Some(opt) = synthesize_mode_option(modes) {
+                options.push(opt);
+                has_legacy_modes = true;
+            }
+        }
+        if let Some(models) = result.get("models") {
+            if let Some(opt) = synthesize_model_option(models) {
+                options.push(opt);
+                has_legacy_models = true;
+            }
+        }
+
+        Self {
+            options,
+            has_native_config_options: false,
+            has_legacy_modes,
+            has_legacy_models,
+        }
+    }
+
+    pub fn update_from_config_options(&mut self, arr: &[Value]) {
+        self.options = arr.to_vec();
+        self.has_native_config_options = true;
+    }
+
+    pub fn apply_current_mode_update(&mut self, mode_id: &str) -> bool {
+        for opt in &mut self.options {
+            let is_mode = opt.get("id").and_then(Value::as_str) == Some("mode")
+                || opt.get("category").and_then(Value::as_str) == Some("mode");
+            if is_mode {
+                if let Some(obj) = opt.as_object_mut() {
+                    obj.insert(
+                        "currentValue".to_string(),
+                        Value::String(mode_id.to_string()),
+                    );
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn apply_local_value(&mut self, option_id: &str, value: &Value) {
+        for opt in &mut self.options {
+            if opt.get("id").and_then(Value::as_str) == Some(option_id) {
+                if let Some(obj) = opt.as_object_mut() {
+                    obj.insert("currentValue".to_string(), value.clone());
+                }
+                return;
+            }
+        }
+    }
+
+    pub fn option_exists(&self, option_id: &str) -> bool {
+        self.options
+            .iter()
+            .any(|o| o.get("id").and_then(Value::as_str) == Some(option_id))
+    }
+
+    pub fn option_is_boolean(&self, option_id: &str) -> bool {
+        self.options
+            .iter()
+            .find(|o| o.get("id").and_then(Value::as_str) == Some(option_id))
+            .and_then(|o| o.get("type"))
+            .and_then(Value::as_str)
+            == Some("boolean")
+    }
+}
+
+fn synthesize_mode_option(modes: &Value) -> Option<Value> {
+    let available = modes.get("availableModes")?.as_array()?;
+    if available.is_empty() {
+        return None;
+    }
+    let current = modes
+        .get("currentModeId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let mapped: Vec<Value> = available
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("id")?.as_str()?;
+            let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
+            let mut o = json!({ "value": id, "name": name });
+            if let Some(desc) = m.get("description").and_then(Value::as_str) {
+                o["description"] = Value::String(desc.to_string());
+            }
+            Some(o)
+        })
+        .collect();
+    if mapped.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "id": "mode",
+        "name": tr!("模式", "Mode"),
+        "category": "mode",
+        "type": "select",
+        "currentValue": current,
+        "options": mapped,
+    }))
+}
+
+fn synthesize_model_option(models: &Value) -> Option<Value> {
+    let available = models.get("availableModels")?.as_array()?;
+    if available.is_empty() {
+        return None;
+    }
+    let current = models
+        .get("currentModelId")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let mapped: Vec<Value> = available
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("modelId")?.as_str()?;
+            let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
+            let mut o = json!({ "value": id, "name": name });
+            if let Some(desc) = m.get("description").and_then(Value::as_str) {
+                o["description"] = Value::String(desc.to_string());
+            }
+            Some(o)
+        })
+        .collect();
+    if mapped.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "id": "model",
+        "name": tr!("模型", "Model"),
+        "category": "model",
+        "type": "select",
+        "currentValue": current,
+        "options": mapped,
+    }))
+}
+
+/// 判断 JSON-RPC error 是否属于“需要登录”。
+pub fn is_auth_error(code: i64, message: &str) -> bool {
+    if code == -32000 {
+        return true;
+    }
+    let lower = message.to_ascii_lowercase();
+    lower.contains("auth_required")
+        || lower.contains("authentication required")
+        || lower.contains("unauthenticated")
+        || lower.contains("not authenticated")
+        || lower.contains("login required")
+}
+
+/// 把 JSON-RPC error 对象格式化成可读说明。
+pub fn format_rpc_error(code: i64, message: &str, data: Option<&Value>) -> String {
+    let base = if message.trim().is_empty() {
+        tr!("错误码 {code}", "Error code {code}")
+    } else {
+        message.trim().to_string()
+    };
+    if let Some(d) = data.filter(|v| !v.is_null()) {
+        let extra = match d {
+            Value::String(s) => s.trim().to_string(),
+            other => other.to_string(),
+        };
+        if !extra.is_empty() && !base.contains(&extra) && extra.len() <= 300 {
+            return format!("{base}（{extra}）");
+        }
+    }
+    base
+}
+
+/// 危险环境变量名（终端登录方法不允许静默覆盖）。
+fn is_dangerous_login_env(upper_key: &str) -> bool {
+    matches!(
+        upper_key,
+        "PATH"
+            | "NODE_OPTIONS"
+            | "PYTHONPATH"
+            | "BASH_ENV"
+            | "ENV"
+            | "HTTPS_PROXY"
+            | "HTTP_PROXY"
+            | "ALL_PROXY"
+            | "NO_PROXY"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+            | "NODE_EXTRA_CA_CERTS"
+            | "COMSPEC"
+            | "PATHEXT"
+    ) || upper_key.starts_with("LD_")
+        || upper_key.starts_with("DYLD_")
+}
+
+/// 根据 `type: "terminal"` 的认证方式构造前端终端应启动的命令。
+pub fn build_terminal_login_command(
+    spec: &LaunchSpec,
+    method: &Value,
+) -> Result<TerminalCommand, String> {
+    let mut args = spec.args.clone();
+    if let Some(extra_args) = method.get("args").and_then(Value::as_array) {
+        for item in extra_args {
+            if let Some(s) = item.as_str() {
+                args.push(s.to_string());
+            }
+        }
+    }
+
+    let mut env_map: HashMap<String, (String, String)> = HashMap::new();
+    for (k, v) in &spec.env {
+        env_map.insert(k.to_ascii_lowercase(), (k.clone(), v.clone()));
+    }
+    if let Some(extra_env) = method.get("env").and_then(Value::as_object) {
+        for (k, v) in extra_env {
+            let upper = k.to_ascii_uppercase();
+            if is_dangerous_login_env(&upper) {
+                continue;
+            }
+            if let Some(val_str) = v.as_str() {
+                env_map.insert(k.to_ascii_lowercase(), (k.clone(), val_str.to_string()));
+            }
+        }
+    }
+    let mut env: Vec<(String, String)> = env_map.into_values().collect();
+    env.sort_by(|a, b| a.0.cmp(&b.0));
+
+    Ok(TerminalCommand {
+        program: spec.program.clone(),
+        args,
+        env,
+    })
+}

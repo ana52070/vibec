@@ -4,6 +4,8 @@ import { replier, writer, writers } from './agent.js';
 import { api } from './api.js';
 import { app, attempt, copyPrompt, draw, duty, go, handPrompt, issueOf, mine, prOf, put, tick } from './app.js';
 import { canvas } from './canvas.js';
+import { show as showChat } from './chat/panel.js';
+import { agentName, chatsOf } from './chat/store.js';
 import { editor, host } from './editor.js';
 import { fileIcon } from './icons.js';
 import { beats } from './issues.js';
@@ -26,6 +28,7 @@ import {
   enter,
   group,
   h,
+  hub,
   icon,
   iconButton,
   reshape,
@@ -146,8 +149,7 @@ const line = (no, text, sub, run, on) =>
   );
 const num = n => h('i.num', null, String(n));
 
-export function drawPanel(soft) {
-  // soft：后台刷新引起的重画，不打断正在打字的人
+function drawRail() {
   if (!app.project) return;
   const cur = now(),
     n = app.changed.filter(c => !c.vibec).length,
@@ -155,10 +157,13 @@ export function drawPanel(soft) {
     p = t === 'pr' && prOf();
   $('#rail').replaceChildren(
     ...have(kindOf()).map(k => {
-      const [ic, name] = SIDES[k] || [panelOf(k.slice(2)).icon, panelOf(k.slice(2)).title],
+      const x = !SIDES[k] && panelOf(k.slice(2)),
+        [ic, name] = SIDES[k] || [x.icon, x.title],
         label = k === 'info' && t === 'new' ? _`写需求` : name,
-        mark =
-          k === 'changes'
+        own = x && x.mark?.(),
+        mark = own
+          ? own.n
+          : k === 'changes'
             ? n
             : k === 'talk' && p
               ? p.comments.filter(c => c.round === p.round && p.status === 'review').length
@@ -173,11 +178,20 @@ export function drawPanel(soft) {
           onclick: () => railClick(k),
         },
         typeof ic === 'string' ? icon(k === 'info' && t === 'new' ? 'write' : ic) : ic.cloneNode(true),
-        mark > 0 && h('i', null, mark > 99 ? '99+' : String(mark)),
+        mark > 0 && h('i' + (own?.hot ? '.hot' : ''), null, mark > 99 ? '99+' : String(mark)),
       );
     }),
   );
   slide($('#rail'), 'rail');
+}
+hub.rail = drawRail;
+export function drawPanel(soft) {
+  // soft：后台刷新引起的重画，不打断正在打字的人
+  if (!app.project) return;
+  drawRail();
+  const cur = now(),
+    t = app.where.type,
+    p = t === 'pr' && prOf();
   if (cur.startsWith('x:')) return panelPlugin(cur.slice(2));
   leavePlugin();
   if (
@@ -522,6 +536,7 @@ const prLine = (i, p) =>
   );
 function infoIssue() {
   const i = issueOf(),
+    talks = chatsOf(i.id),
     sum = k => i.prs.reduce((n, p) => n + (p.size?.[k] || 0), 0);
   put2(
     h(
@@ -539,6 +554,15 @@ function infoIssue() {
         _`共 ${i.prs.length} 个`,
         i.prs.length ? i.prs.map(p => prLine(i, p)) : h('p.dim', null, _`还没有。`),
       ),
+      talks.length > 0 &&
+        group(
+          'chat',
+          _`对话`,
+          String(talks.length),
+          talks.map(c =>
+            line(icon('talk'), c.title, `${agentName(c.agent)} · ${ago(c.updated)}`, () => showChat(c.id)),
+          ),
+        ),
       i.status === 'open' && h('div.handrow', null, handButtons('issue', i.id, 0, _`复制给 AI 的提示词`)),
     ),
   );

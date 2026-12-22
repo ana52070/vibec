@@ -24,6 +24,8 @@ export const COMMANDS = [
   ['newTerminal', _`新建终端`, 'Ctrl+Shift+`', 'view'],
   ['nav', _`收起或展开左栏`, 'Ctrl+B', 'view'],
   ['aside', _`收起或展开右栏`, 'Ctrl+Alt+B', 'view'],
+  ['chat', _`打开或收起和 AI 的对话`, 'Ctrl+Alt+I', 'view'],
+  ['newChat', _`新开一个对话`, 'Ctrl+Alt+N', 'view'],
   ['zoomIn', _`放大界面`, 'Ctrl+=', 'view'],
   ['zoomOut', _`缩小界面`, 'Ctrl+-', 'view'],
   ['zoom0', _`恢复 100%`, 'Ctrl+0', 'view'],
