@@ -1,6 +1,7 @@
 """前端操作检查。python check.py [组名...]，不写就全跑（并行）。先 npm run dev。"""
 
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from mock import *
 import talks
 
@@ -2964,15 +2965,17 @@ GROUPS = {
 if len(sys.argv) != 2:
     want = sys.argv[1:] or list(GROUPS)
     bad = 0
-    for batch in (
-        *([g for g in want if g != "motion"][k::3] for k in range(3)),
-        [g for g in want if g == "motion"],
-    ):  # 量动画要等别的跑完，机器忙的时候量不准
-        ps = [(g, subprocess.Popen([sys.executable, __file__, g], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)) for g in batch]
-        for g, q in ps:
-            o = q.communicate(timeout=100)[0].decode("utf-8", "replace")
-            print(g + "\n" + o.rstrip())
-            bad |= q.returncode
+
+    def one(g):
+        q = subprocess.run([sys.executable, __file__, g], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=170)
+        return g, q.returncode, q.stdout.decode("utf-8", "replace").rstrip()
+
+    # 几个核就同时跑几组：开太多浏览器，慢机器上页面会迟迟打不开
+    with ThreadPoolExecutor(min(9, max(2, os.cpu_count() or 2))) as pool:
+        for batch in ([g for g in want if g != "motion"], [g for g in want if g == "motion"]):  # 量动画要等别的跑完，机器忙的时候量不准
+            for g, code, out in pool.map(one, batch):
+                print(g + "\n" + out, flush=True)
+                bad |= code
     sys.exit(bad)
 with sync_playwright() as pw:
     b, e = GROUPS[sys.argv[1]](pw)
