@@ -175,6 +175,10 @@ try:
         p.evaluate(
             "localStorage.setItem('vibec:prefs', JSON.stringify({lang: 'zh'})); localStorage.setItem('vibec:plugins:off', JSON.stringify(['terminal']))"
         )
+        # 这里查的是复制提示词这条路：把本机装着的 Agent 都停用（只写进临时数据目录），哪台电脑上跑都一样
+        p.evaluate(
+            "async () => { const go = window.__TAURI_INTERNALS__.invoke; for (const a of await go('acp_agents', {refresh: false})) if (a.installed) await go('acp_enable', {id: a.id, on: false}) }"
+        )
         p.reload()
         p.wait_for_selector("body.ready")
         ok("真客户端能打开", "打开一个项目" in p.inner_text("#page"))

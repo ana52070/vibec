@@ -123,7 +123,7 @@ function drawTabs() {
       .filter(Boolean)
       .map(c => {
         const name = h('span', null, titleOfChat(c)),
-          again = () => retitle(c, name);
+          again = () => retitle(c, name, `#bar .tab[data-id="${c.id}"] > span`);
         return h(
           'div.tab' + (c.id === cur ? '.on' : ''),
           {
@@ -204,17 +204,19 @@ function drawTabs() {
 // 按下就切过去；拖动时和旁边的换位置
 function grab(e, id) {
   if (e.button || e.target.closest('.x,input')) return;
-  const x0 = e.clientX;
+  const from = e.clientX;
   let on = false;
   if (id !== app.where.id) center(id);
   const move = m => {
-      if (!on && Math.abs(m.clientX - x0) < 6) return;
+      if (!on && Math.abs(m.clientX - from) < 6) return;
       on = true;
       const list = $$('#bar .tab[data-id]'),
         k = tabs.indexOf(id),
+        // 用排版位置算，不受换位动画影响
+        x0 = (list[0]?.offsetParent?.getBoundingClientRect().left || 0) - (list[0]?.parentElement.scrollLeft || 0),
         to = list.findIndex((t, i) => {
-          const r = t.getBoundingClientRect();
-          return i < k ? m.clientX < r.left + r.width / 2 : i > k && m.clientX > r.left + r.width / 2;
+          const mid = x0 + t.offsetLeft + t.offsetWidth / 2;
+          return i < k ? m.clientX < mid : i > k && m.clientX > mid;
         });
       if (to >= 0 && k >= 0) {
         tabs.splice(to, 0, tabs.splice(k, 1)[0]);

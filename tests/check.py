@@ -732,7 +732,7 @@ def motion(pw):  # 动画要真的在动、按时停、不挡操作
     moves("右栏展开", "document.querySelector('#rail button').click()", W("#aside"))
     moves("左栏收起", "document.querySelector('#left button').click()", W("#nav"))
     moves("左栏展开", "document.querySelector('#left button').click()", W("#nav"))
-    [(ev(p, f"document.querySelectorAll('#seg button')[{k}].click()"), p.wait_for_timeout(300)) for k in (0, 1)]
+    [(ev(p, f"document.querySelectorAll('#seg button')[{k}].click()"), p.wait_for_timeout(600)) for k in (0, 1)]
     moves("视角切换，底色滑过去", "document.querySelectorAll('#seg button')[0].click()", seat)
     o = watch("document.querySelectorAll('#seg button')[2].click()", "+getComputedStyle(document.querySelector('#page')).opacity")
     ok("切过来的内容淡入", min(o) < 0.6 and o[-1] == 1, str(o[:4]))
@@ -774,6 +774,10 @@ def motion(pw):  # 动画要真的在动、按时停、不挡操作
     top = lambda i: f"document.querySelector('.convo[data-id={i}]').getBoundingClientRect().top"
     tall = lambda q: f"(document.querySelector('{q}')?.getBoundingClientRect().height || 0)"
     push = lambda x: f"window.__agent('t1', {json.dumps(x)})"
+    # 全新的浏览器第一次画某种效果，显卡要现编着色器，会停一两百毫秒；之后有缓存。先做一遍再量
+    for _ in range(2):
+        ev(p, "document.querySelector('.convo[data-id=t5] .tgo').click()")
+        p.wait_for_timeout(500)
     moves("置顶后列表滑过去", "document.querySelector('.convo[data-id=t5] .tgo').click()", top("t5"))
     o = watch("document.querySelector('.convo[data-id=t1]').click()", "+getComputedStyle(document.querySelector('#page')).opacity")
     ok("打开对话淡入", min(o) < 0.6 and o[-1] == 1, str(o[:4]))
@@ -789,6 +793,9 @@ def motion(pw):  # 动画要真的在动、按时停、不挡操作
     ev(p, push({"k": "user", "blocks": [{"type": "text", "text": "x"}]}) + ";" + push({"k": "turn", "state": "start"}))
     p.wait_for_timeout(400)
     plan = lambda a, b: up(sessionUpdate="plan", entries=[{"content": "一", "status": a}, {"content": "二", "status": b}])
+    for x in ("in_progress", "completed"):
+        ev(p, push(plan("completed", x)))
+        p.wait_for_timeout(500)
     moves("计划条冒出来", push(plan("completed", "in_progress")), tall(".planbar"))
     moves("权限卡冒出来", push(MAY), tall("section.ask"))
     moves("答完收回去", "document.querySelector('.ask .main').click()", tall("section.ask"))
@@ -2386,6 +2393,14 @@ def talk(pw):  # AI 视角：对话列表、标签页、正文、分叉、改了
         p.keyboard.press("Enter")
         W(60)
     ok("忙的时候接着写会排队", [x.strip() for x in p.locator(".qrow span").all_inner_texts()] == ["第一句", "第二句", "第三句"])
+    x, y = mid(p, ".qrow >> nth=0 >> span")
+    drag(p, mid(p, ".qrow >> nth=2 >> span"), (x, y - 5))
+    W(300)
+    line = [x.strip() for x in p.locator(".qrow[data-key] span").all_inner_texts()]
+    ok("排队的顺序能拖", line == ["第三句", "第一句", "第二句"] and not p.locator(".qrow.held").count(), str(line))
+    x, y = mid(p, ".qrow >> nth=2 >> span")
+    drag(p, mid(p, ".qrow >> nth=0 >> span"), (x, y + 5))
+    W(300)
     p.locator(".qrow").nth(0).locator('[aria-label="拿回来改"]').click()
     W(60)
     ok("排着的话能拿回来改", p.input_value(".cbox textarea") == "第一句" and p.locator(".qrow:not([inert])").count() == 2)
@@ -2426,6 +2441,17 @@ def talk(pw):  # AI 视角：对话列表、标签页、正文、分叉、改了
     p.keyboard.press("Enter")
     W()
     ok("F2 改名", calls(p, "chat_rename")[-1]["title"] == "接线表" and "接线表" in row("t6").inner_text())
+    # 菜单开着的时候列表刷新了，也要改得成
+    row("t6").click(button="right")
+    ev(p, "document.querySelector('.convo[data-id=t6]').old = true")
+    ev(p, "window.__agent('t1', {k: 'turn', state: 'start'})")
+    W(300)
+    fresh = not ev(p, "!!document.querySelector('.convo[data-id=t6]').old")
+    p.click('#menu button:has(b:text-is("改名字"))')
+    ok("菜单开着时列表刷新，照样能改名", fresh and p.locator(".convo[data-id=t6] .retitle").count() == 1, str(fresh))
+    p.keyboard.press("Escape")
+    ev(p, "window.__agent('t1', {k: 'turn', state: 'end', reason: 'end_turn'})")
+    W(300)
     p.click('[aria-label="分组和排序"]')
     p.click('#menu button:has-text("按 Agent")')
     W()
@@ -2496,6 +2522,12 @@ def talk(pw):  # AI 视角：对话列表、标签页、正文、分叉、改了
     W(400)
     # 标签页
     n = len(tabs())
+    old, x, y = tabs(), *mid(p, "#bar .tab[data-id] >> nth=0")
+    drag(p, mid(p, "#bar .tab[data-id] >> nth=1"), (x - 20, y))
+    W(300)
+    ok("标签能拖着换位置", tabs()[:2] == [old[1], old[0]], f"{old} → {tabs()}")
+    row("t1").click()
+    W(300)
     p.keyboard.press("Control+w")
     W(300)
     ok("Ctrl+W 关标签，对话还在", len(tabs()) == n - 1 and row("t1").count() == 1)

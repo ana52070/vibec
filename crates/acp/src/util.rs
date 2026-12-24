@@ -576,6 +576,11 @@ fn normalize_dir_for_cmp(raw: &str) -> String {
     } else if let Some(rest) = s.strip_prefix("//?/") {
         s = rest.to_string();
     }
+    // 有的工具从网址里截出来，写成 `/D:/x`
+    let b = s.as_bytes();
+    if b.len() > 2 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+        s.remove(0);
+    }
     while s.len() > 1 && s.ends_with('/') {
         // 保留 Windows 盘符根 `C:/`
         if s.len() == 3 && s.as_bytes()[1] == b':' {
@@ -744,6 +749,7 @@ mod tests {
         if cfg!(windows) {
             assert!(paths_same_dir(r"D:\Proj\Demo\", "d:/proj/demo"));
             assert!(paths_same_dir(r"\\?\D:\Proj\Demo", "D:/Proj/Demo/"));
+            assert!(paths_same_dir("/D:/Proj/Demo", r"D:\Proj\Demo"));
             assert!(!paths_same_dir(r"D:\Proj\Demo", r"D:\Proj\Other"));
         } else {
             assert!(paths_same_dir("/tmp/demo/", "/tmp/demo"));

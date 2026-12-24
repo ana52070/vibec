@@ -256,8 +256,11 @@ export function room(s, { center }) {
     },
   };
 }
-// 改名：标题原地变成输入框。回车保存，Esc 不改
-export function retitle(c, title) {
+// 改名：标题原地变成输入框。回车保存，Esc 不改。
+// 菜单开着的时候列表可能刚重画过，手上的标题已经不在页面上，就按 now 找现在的那个
+export function retitle(c, title, now) {
+  if (!title.isConnected && now) title = document.querySelector(now);
+  if (!title) return;
   const i = h('input.retitle', {
     type: 'text',
     value: titleOfChat(c),

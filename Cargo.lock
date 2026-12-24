@@ -4440,7 +4440,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vibec"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4464,7 +4464,7 @@ dependencies = [
 
 [[package]]
 name = "vibec-acp"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -4484,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "vibec-canvas"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "encoding_rs",
  "saphyr",
@@ -4498,7 +4498,7 @@ dependencies = [
 
 [[package]]
 name = "vibec-files"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "encoding_rs",
  "regex",
@@ -4511,7 +4511,7 @@ dependencies = [
 
 [[package]]
 name = "vibec-flow"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4521,14 +4521,14 @@ dependencies = [
 
 [[package]]
 name = "vibec-lang"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "sys-locale",
 ]
 
 [[package]]
 name = "vibec-plugins"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "semver",
  "serde",
@@ -4539,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "vibec-term"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "portable-pty",
  "serde",

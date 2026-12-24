@@ -32,14 +32,14 @@ Your data stays on your computer, in the project's `.vibec` folder. The canvas i
 
 Vibec connects to agents through [ACP](https://agentclientprotocol.com). Claude Code, Codex, Google Antigravity, Gemini CLI and dozens more are in the official registry, and DeepSeek Harness (through the community adapter [deepseek-acp](https://github.com/xintaofei/deepseek-acp)) is built in. Install any of them with one click in Settings, or add your own. They use your own account and handle their own sign-in; Vibec never touches your keys. Modes, models and permissions are the agent's own. When it needs your approval, Vibec passes the question on as it is.
 
-Each issue has its own chat. When you send a PR back, your comments go to the same chat, so the AI still remembers what it did.
+Each issue has its own chat. When you send a PR back, your comments go to the same chat, so the AI still remembers what it did. You can also bring in past sessions from Claude Code and other tools, or fork a new chat from any turn to try another path.
 
 ## What is inside
 
 | | |
 |---|---|
 | **Canvas** | Threads by colour, control flow and shared variables, linked to the source both ways. Steps that no longer match the source are flagged |
-| **Chat** | Streaming replies, plans, line-by-line changes, approvals, images, and `@` for files and canvas steps. Fill the middle or keep it on the right |
+| **Chat** | The AI view holds every chat: groups, pins, search and tabs. A timeline shows each step and the lines it changed, and diagrams in answers are drawn. Or keep a chat on the right beside the canvas |
 | **Review** | Every change numbered, overlaid or side by side. Changes off the canvas show who they affect |
 | **Git** | Commit tree, branches, line diffs and commits, with the AI tool behind each commit |
 | **Editor** | Tabs, search across files, go to definition, completion, conflict protection. Detects encodings such as GBK and saves back in the same one |

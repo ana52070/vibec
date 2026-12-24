@@ -6625,6 +6625,9 @@ dialog.sshdialog {
   color: var(--on-dim);
   padding: 8px;
 }
+.talks > header .ib:focus-visible {
+  outline-offset: -2px;
+}
 .talks > header .ib:hover {
   color: var(--on);
   background: var(--frame-hi);
@@ -6879,6 +6882,10 @@ body[data-at='chat'] #page {
 .chome > * {
   max-width: 780px;
   margin-inline: auto;
+}
+.chome > .group:first-child {
+  border-top: 0;
+  padding-top: 0;
 }
 .chelp {
   color: var(--muted);
@@ -8251,6 +8258,14 @@ dialog.bring {
   background: var(--wash);
   color: var(--muted);
   font-size: 12.5px;
+}
+.many > .qrow {
+  cursor: grab;
+}
+.many > .qrow.held {
+  cursor: grabbing;
+  background: var(--press);
+  color: var(--ink);
 }
 .qrow span {
   flex: 1;

@@ -84,7 +84,7 @@ function row(c, hit) {
     name = h('span.t', null, titleOfChat(c)),
     st = statusOf(c),
     [m, tip] = mood(c);
-  const again = () => retitle(c, name);
+  const again = () => retitle(c, name, `.convo[data-id="${c.id}"] .t`);
   return h(
     'div.convo' + (cur ? '.cur' : '') + (over(c) ? '.over' : '') + (m === 'new' ? '.new' : ''),
     {

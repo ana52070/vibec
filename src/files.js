@@ -80,7 +80,7 @@ function fill(node, prefix, depth, seen) {
           oncontextmenu: e => {
             e.preventDefault();
             e.stopPropagation();
-            menu(e, dirMenu(path, b));
+            menu(e, dirMenu(path));
           },
         },
         icon('right'),
@@ -122,7 +122,7 @@ function fill(node, prefix, depth, seen) {
           oncontextmenu: e => {
             e.preventDefault();
             e.stopPropagation();
-            menu(e, fileMenu(f, b));
+            menu(e, fileMenu(f));
           },
         },
         h('span.fi', null, fileIcon(f)),
@@ -163,7 +163,7 @@ const fresh = d => [
   { icon: 'newfile', text: _`新建文件`, run: () => create(d, false) },
   { icon: 'newdir', text: _`新建文件夹`, run: () => create(d, true) },
 ];
-const fileMenu = (f, b) =>
+const fileMenu = f =>
   [
     {
       icon: 'file',
@@ -189,10 +189,10 @@ const fileMenu = (f, b) =>
     { sep: true },
     ...outer(f),
     { sep: true },
-    { icon: 'pen', text: _`重命名`, right: 'F2', run: () => rename(f, b) },
+    { icon: 'pen', text: _`重命名`, right: 'F2', run: () => rename(f) },
     { icon: 'trash', text: _`删除`, right: 'Delete', bad: true, run: () => remove(f) },
   ].filter(Boolean);
-const dirMenu = (d, b) => [
+const dirMenu = d => [
   ...fresh(d),
   { sep: true },
   { icon: 'search', text: _`在这个文件夹里搜`, run: () => openFind({ include: d + '/' }) },
@@ -205,7 +205,7 @@ const dirMenu = (d, b) => [
   { sep: true },
   ...outer(d),
   { sep: true },
-  { icon: 'pen', text: _`重命名`, right: 'F2', run: () => rename(d, b) },
+  { icon: 'pen', text: _`重命名`, right: 'F2', run: () => rename(d) },
   { icon: 'trash', text: _`删除`, right: 'Delete', bad: true, run: () => remove(d) },
 ];
 const rootMenu = () => [
@@ -388,7 +388,9 @@ function create(d, dir) {
       }),
   );
 }
-function rename(p, b = rowOf(p)) {
+// 菜单开着的时候树可能刚重画过，所以现找这一行
+function rename(p) {
+  const b = rowOf(p);
   if (!b) return;
   const dir = b.matches('.dir'),
     depth = +b.style.getPropertyValue('--d');
@@ -586,7 +588,7 @@ function keys(e) {
     return e.preventDefault();
   }
   if (c) return;
-  if (e.key === 'F2') rename(p, at);
+  if (e.key === 'F2') rename(p);
   else if (e.key === 'Delete') remove(p);
   else if (e.key === 'ArrowDown') all[k + 1]?.focus();
   else if (e.key === 'ArrowUp') all[k - 1]?.focus();

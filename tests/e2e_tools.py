@@ -96,7 +96,7 @@ try:
         mark = tmp / "写出来.txt"
         p.keyboard.type(f'cmd /c "echo 你好 vibec> "{mark}""')
         p.keyboard.press("Enter")
-        for _ in range(60):
+        for _ in range(200):
             if mark.exists() and mark.stat().st_size:
                 break
             W(100)

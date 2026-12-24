@@ -1,7 +1,7 @@
 """给 README 截图：真客户端打开示例工程，中英文各一套，写进 docs/images。
 python tests/pictures.py target/debug/vibec.exe <放示例工程的空文件夹>（它的路径会出现在图里）"""
 
-import json, os, subprocess, sys, tempfile, time
+import base64, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from client import attach
@@ -20,6 +20,20 @@ TALK = {  # 一段存好的对话，照真实的一次改写。不启动 Agent�
         "Done. PR 2 is submitted again and ready for you.\n\nI added a comment above the line in `src/control/climate.cpp`:\n\n```cpp\n// One photo takes seconds; old ones would pile up\nstd::queue<Photo>().swap(photo_queue_);\n```\n\nThe step on the canvas has the same note. **The logic is unchanged.**",
         ["Find the line that clears the queue", "Explain why in the comment", "Check the canvas and submit again"],
     ),
+}
+
+
+OTHERS = {
+    "zh": [
+        ("带我看懂主线", "claude-acp", 1, "done"),
+        ("给温度读数加滤波", "antigravity-acp", 2, "review"),
+        ("日志写满磁盘怎么办", "claude-acp", 50, "done"),
+    ],
+    "en": [
+        ("Walk me through the main flow", "claude-acp", 1, "done"),
+        ("Smooth the temperature readings", "antigravity-acp", 2, "review"),
+        ("Logs are filling the disk", "claude-acp", 50, "done"),
+    ],
 }
 
 
@@ -54,7 +68,33 @@ def talk(root, lang):
     d.mkdir(parents=True)
     (d / "log.jsonl").write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in log), encoding="utf-8")
     chat = {"id": "c-1-1", "agent": "claude-acp", "title": "新对话", "issue": 1, "created": now, "updated": now, "session": "", "turns": 1}
+    chat |= {
+        "title": ask.rstrip("。."),
+        "model": "Opus 5.6",
+        "branch": "vibec/1-2",
+        "status": "review",
+        "ended": now,
+        "seen": now,
+        "spent": 54000,
+    }
+    chat |= {"tokens": {"input": 5200, "output": 2100, "total": 48300}, "context": {"used": 48200, "size": 200000}}
     (d / "chat.json").write_text(json.dumps(chat, ensure_ascii=False), encoding="utf-8")
+    for k, (title, agent, hours, status) in enumerate(OTHERS[lang]):
+        t = now - int(hours * 3600e3)
+        more = {
+            "id": f"c-2-{k}",
+            "title": title,
+            "agent": agent,
+            "issue": None,
+            "created": t,
+            "updated": t,
+            "ended": t,
+            "seen": t * (k != 1),
+        }
+        (d.parent / more["id"]).mkdir()
+        (d.parent / more["id"] / "chat.json").write_text(
+            json.dumps({**chat, **more, "status": status}, ensure_ascii=False), encoding="utf-8"
+        )
 
 
 EXE, DEMO = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
@@ -64,13 +104,16 @@ env = {**os.environ, "VIBEC_DATA_DIR": data + "/data", "WEBVIEW2_USER_DATA_FOLDE
 app = subprocess.Popen([str(EXE)], env=env)
 try:
     with sync_playwright() as pw:
-        p = attach(pw, 9335, scale=1.5)
+        p = attach(pw, 9335)
         p.set_default_timeout(8000)
 
         def shot(name):
             p.wait_for_timeout(900)
             f = OUT / f"{name}-{lang}.png"
-            p.screenshot(path=str(f), scale="device")
+            # 直接按 1.5 倍取图。playwright 自己截的，清晰度随它的版本变
+            view = {"x": 0, "y": 0, "width": 1480, "height": 900, "scale": 1.5}
+            got = p.context.new_cdp_session(p).send("Page.captureScreenshot", {"format": "png", "clip": view})
+            f.write_bytes(base64.b64decode(got["data"]))
             Image.open(f).convert("RGB").quantize(256, dither=Image.Dither.NONE).save(f, optimize=True)
             print(f.name, Image.open(f).size, f.stat().st_size // 1024, "KB")
 
@@ -103,9 +146,8 @@ try:
             p.locator(".tabs button").nth(1).click()
             p.wait_for_timeout(1000)
             shot("review")
-            p.keyboard.press("Control+Alt+i")
-            p.wait_for_selector(".crowline")
-            p.locator(".crowline").first.click()
+            p.keyboard.press("Control+4")
+            p.click('.convo[data-id="c-1-1"]')
             p.wait_for_selector(".whead:not([hidden])")
             p.click(".whead:not([hidden])")
             p.wait_for_timeout(300)

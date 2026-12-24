@@ -1,5 +1,27 @@
 # 更新记录 · Changelog
 
+## 1.1.0
+
+和 AI 对话的部分重做了一遍，多了一个 **AI 视角**（`Ctrl+4`）。
+
+- **对话管理**：左边是全部对话，按时间、需求或 Agent 分组；能置顶、标状态、改名、搜名字和内容；没看过的有蓝点，等你回答的标红。中间用标签页同时开着几个，也可以随时放到右栏，边看画布边聊。
+- **对话显示**：每一步在时间线上，成败一眼看得到；连着的读取和命令合成一行，子 Agent 单独一张；改了哪些文件汇总在最后，点开看逐行改动。报错会说人话，并给出下一步。
+- **流程图**：回答里的 mermaid 直接画成图，可以放大、看源码。
+- **分叉和重问**：从任意一轮分出新对话，或者改以前说过的话重新问，原来的都留着。需要 Agent 支持。
+- **拿进以前的会话**：把在 Claude Code 等工具里聊过的接到 Vibec 里继续。
+- **输入框**：排队的话能改、能拖顺序、能马上发；草稿自动保存；能附电脑上的文件；常说的话可以存起来；选中一段回答就能引用着问。
+- 恢复会话失败时多试一种办法，少丢记忆；拒绝一步操作后立刻标出来，不再转圈。
+
+Chatting with AI has been rebuilt, with a new **AI view** (`Ctrl+4`).
+
+- **Managing chats**: every chat on the left, grouped by time, issue or agent. Pin, set a status, rename, and search names and messages. New answers get a blue dot, questions for you turn red. Keep several open in tabs, or move one beside the canvas.
+- **Reading chats**: each step on a timeline with its result. Reads and commands in a row fold into one line, subagents get their own entry, and changed files are listed at the end with line diffs. Errors come in plain words with a next step.
+- **Diagrams**: mermaid in answers is drawn as a diagram you can enlarge or view as source.
+- **Fork and ask again**: branch a new chat from any turn, or edit an earlier message. The original stays. Needs support from the agent.
+- **Import past sessions**: continue sessions from Claude Code and other tools.
+- **Message box**: edit, reorder or send queued messages at once. Drafts are saved, any file can be attached, phrases can be stored, and selected text can be quoted.
+- One more way to restore a session before starting fresh, and a rejected step is marked right away.
+
 ## 1.0.0
 
 全新重写的第一个正式版。

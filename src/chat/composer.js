@@ -698,19 +698,56 @@ export function composer(s, on) {
   let sig = '',
     lined = '';
   const cards = new Map();
+  // 按住一行上下拖，换发送的顺序
+  let held = null;
+  const drag = (e, q) => {
+    if (e.button || e.target.closest('button') || s.queue.length < 2) return;
+    e.preventDefault();
+    held = q;
+    drawLine();
+    const move = m => {
+        const k = s.queue.indexOf(q),
+          rows = [...line.querySelectorAll('.qrow[data-key]')],
+          // 用排版位置算，不受滑动动画影响
+          y0 = line.getBoundingClientRect().top - (rows[0]?.offsetTop || 0),
+          to = rows.findIndex((r, i) => {
+            const mid = y0 + r.offsetTop + r.offsetHeight / 2;
+            return i < k ? m.clientY < mid : i > k && m.clientY > mid;
+          });
+        if (k < 0) return end(); // 拖着的时候它已经发出去了
+        if (to < 0) return;
+        s.queue.splice(to, 0, s.queue.splice(k, 1)[0]);
+        drawLine();
+      },
+      end = () => {
+        held = null;
+        drawLine();
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', end);
+        removeEventListener('pointercancel', end);
+      };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+  };
   // 排着队的话：能改、能插到最前面马上发、能不要
   const drawLine = () => {
-    const now = s.queue.map(q => (q.key ||= ++keys)).join();
+    line.classList.toggle('many', s.queue.length > 1);
+    const now = s.queue.map(q => (q.key ||= ++keys)).join() + (held?.key || '');
     if (now === lined) return;
     lined = now;
     glide(el, '[data-key]', 'key', () =>
       line.replaceChildren(
         ...s.queue.map((q, k) =>
           h(
-            'div.qrow',
-            { 'data-key': q.key },
+            'div.qrow' + (q === held ? '.held' : ''),
+            { 'data-key': q.key, onpointerdown: e => drag(e, q) },
             icon('clock'),
-            h('span', { title: wordsIn(q.blocks) }, wordsIn(q.blocks) || _`图片`),
+            h(
+              'span',
+              { title: wordsIn(q.blocks) + (s.queue.length > 1 ? '\n' + _`拖动可以换顺序` : '') },
+              wordsIn(q.blocks) || _`图片`,
+            ),
             iconButton('pen', _`拿回来改`, () => {
               s.queue.splice(k, 1);
               const t = wordsIn(q.blocks);
