@@ -1280,6 +1280,23 @@ fn handle_prompt(state: Arc<State>, req_id: Value, params: Value) {
         return;
     }
 
+    if text.contains("画图") {
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": "m-chart",
+                "content": { "type": "text", "text": "```mermaid\nflowchart TD\n  A[读温度] --> B{太热?}\n  B -->|是| C[开风扇]\n  B -->|否| A\n```\n" }
+            }),
+        );
+        state.send(&json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": { "stopReason": "end_turn" }
+        }));
+        return;
+    }
+
     if text.contains("nomid-body") {
         state.send_update(
             &sid,

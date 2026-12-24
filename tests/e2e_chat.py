@@ -188,6 +188,16 @@ try:
         say("接着以前的说")
         done(rounds + 1)
         ok("拿进来的能接着聊", "接不回" not in text(".croom"))
+        say("画图")
+        done(rounds + 2)
+        until("[...document.querySelectorAll('.act.reply .rich')].at(-1)?.shadowRoot.querySelector('.chart img')?.naturalWidth > 50")
+        W(400)
+        p.screenshot(path=str(SHOTS / "real-chart.png"))
+        ok("真客户端里流程图画得出来", True)
+        gap = p.evaluate(
+            "(() => { const l = document.querySelector('#page .clist'); return l.scrollHeight - l.scrollTop - l.clientHeight })()"
+        )
+        ok("图画完内容变高，还贴在最下面", gap < 5, str(gap))
         p.locator(".convo").first.hover()
         p.locator(".convo").first.locator(".tgo").first.click()
         W(500)

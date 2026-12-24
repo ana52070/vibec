@@ -144,6 +144,7 @@ export function room(s, { center }) {
   const c = s.chat;
   let input = null,
     stick = true,
+    last = 0, // 上次滚到哪
     raf = 0;
   const act = {
     fork: turn => split(c, s.turns.indexOf(turn)),
@@ -198,7 +199,10 @@ export function room(s, { center }) {
   list.onscroll = () => {
     if (!list.clientHeight) return;
     const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
-    stick = gap < 60;
+    // 只有真的往上翻才放手：滚动通知来得晚，中间内容可能又变高了（比如图刚画完）
+    if (gap < 60) stick = true;
+    else if (list.scrollTop < last - 1) stick = false;
+    last = list.scrollTop;
     const far = gap > 240;
     if (down.hidden === far) {
       down.hidden = !far;

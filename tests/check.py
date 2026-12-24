@@ -2593,6 +2593,32 @@ def talk(pw):  # AI 视角：对话列表、标签页、正文、分叉、改了
     )
     row("t2").click()
     ok("窄窗里正文、列表、右栏都不撑破", [p.evaluate(wide, x) for x in (".croom.mid", ".talks", ".cinfo")] == [0, 0, 0])
+    # 跟着最新的一句走：往上翻就不拽，回到底部接着跟
+    gap = lambda: ev(
+        p,
+        "(() => { const l = document.querySelector('.croom.mid .clist'); return Math.round(l.scrollHeight - l.scrollTop - l.clientHeight) })()",
+    )
+    more = lambda k: push("t2", said("\n\n".join(f"第 {i} 段" for i in range(30)), f"tail{k}"))
+    push("t2", {"k": "user", "blocks": [{"type": "text", "text": "说长一点"}]}, {"k": "turn", "state": "start"})
+    more(1)
+    W(500)
+    ok("新的话一直贴在最下面", gap() < 5, str(gap()))
+    p.locator(".croom.mid .clist").hover()
+    p.mouse.wheel(0, -400)
+    W(300)
+    seen = ev(p, "document.querySelector('.croom.mid .clist').scrollTop")
+    more(2)
+    W(500)
+    ok(
+        "往上翻着看，不会被拽回去",
+        gap() > 400 and abs(ev(p, "document.querySelector('.croom.mid .clist').scrollTop") - seen) < 2,
+        str(gap()),
+    )
+    ev(p, "document.querySelector('.croom.mid .clist').scrollTop = 1e7")
+    W(200)
+    more(3)
+    W(500)
+    ok("回到底部又接着跟", gap() < 5, str(gap()))
     return b, e + e2
 
 
