@@ -7,9 +7,9 @@ use crate::registry::{
 };
 use crate::types::{Agent, Progress};
 use crate::util::{
-    is_symlink_or_reparse, make_temp_dir, safe_join_inside, sanitize_archive_rel_path,
-    sanitize_rel_path, strip_verbatim, validate_https_url, validate_registry_id, write_atomic,
-    TempDirGuard,
+    bytes_to_lower_hex, is_symlink_or_reparse, make_temp_dir, safe_join_inside,
+    sanitize_archive_rel_path, sanitize_rel_path, strip_verbatim, validate_https_url,
+    validate_registry_id, write_atomic, TempDirGuard,
 };
 use flate2::read::GzDecoder;
 use serde_json::Value;
@@ -646,16 +646,6 @@ pub fn verify_sha256(actual_hex: &str, expected_hex: &str) -> Result<(), String>
         ));
     }
     Ok(())
-}
-
-fn bytes_to_lower_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

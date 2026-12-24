@@ -1,13 +1,16 @@
-// 输入框：打字、贴图、@ 引用、/ 命令、模式和模型。上面压着它问你的事。
+// 输入框：打字、贴图、@ 引用、/ 命令、模式和模型。上面压着它问你的事、做到哪了、排着队的话。
+import { open as pickFile } from '@tauri-apps/plugin-dialog';
 import { api } from '../api.js';
 import { app, attempt } from '../app.js';
 import { canvas } from '../canvas.js';
 import { _ } from '../i18n.js';
 import { fileIcon } from '../icons.js';
 import { menu } from '../nav.js';
-import { $, baseName, dirName, enter, h, icon, iconButton, toast } from '../ui.js';
-import { answer, busy, option, optionName, send, start, stop } from './store.js';
-import { command, diffBox, fieldsOf, kindOf, titleOf } from './view.js';
+import { baseName, dirName, enter, glide, h, icon, iconButton, reveal, store, toast } from '../ui.js';
+import { answer, busy, hurry, keepDraft, option, optionName, send, stop } from './store.js';
+import { command, diffBox, fieldsOf, kindOf, prose, short, titleOf, tokens } from './steps.js';
+import { planBar, wordsIn } from './view.js';
+import { modelName } from './words.js';
 
 const PICS = /^image\/(png|jpeg|webp|gif)$/;
 const toBase64 = file =>
@@ -17,7 +20,8 @@ const toBase64 = file =>
     r.onerror = no;
     r.readAsDataURL(file);
   });
-const uri = p => 'file:///' + encodeURI((app.root + '/' + p).replace(/\\/g, '/').replace(/^\/+/, ''));
+const uriOf = p => 'file:///' + encodeURI(p.replace(/\\/g, '/').replace(/^\/+/, '')),
+  uri = p => uriOf(app.root + '/' + p);
 
 // ---------- 它在等你回答 ----------
 function permission(s, a) {
@@ -31,21 +35,47 @@ function permission(s, a) {
         () => (card.inert = false),
       );
     };
+  // 改哪个文件、在哪个目录里跑，都写明白再让人同意
+  const r = it.rawInput || {},
+    dir = r.cwd || r.workdir || r.Cwd,
+    files = [...new Set((it.locations || []).map(l => short(l.path)))].filter(
+      p => p && !diffs.some(d => short(d.path) === p),
+    ),
+    plan = it.kind === 'switch_mode' && (r.plan || words.join('\n\n')),
+    where = [
+      cmd && [_`在`, dir ? short(dir) || app.project.name : app.project.name],
+      ...diffs.map(d => [d.oldText == null ? _`新建` : _`改`, short(d.path)]),
+      ...files.map(p => [_`文件`, p]),
+    ].filter(Boolean);
   const order = ['allow_once', 'allow_always', 'reject_always', 'reject_once'],
     options = [...a.params.options].sort((x, y) => order.indexOf(x.kind) - order.indexOf(y.kind)),
     main = options.find(o => o.kind === 'allow_once') || options[0];
   // 有好几个同类选项时，名字里才有区别，用它自己的名字
   const label = o => (options.filter(x => x.kind === o.kind).length > 1 ? o.name : optionName(o));
+  const text = plan && prose();
+  if (text) text.set(plan);
+  const title = plan ? _`它的计划，等你点头` : _`要你同意`;
   const card = h(
     'section.ask',
-    { role: 'alertdialog', 'aria-label': _`要你同意` },
-    h('header', null, icon('shield'), h('b', null, _`要你同意`), h('span', null, kindOf(it)[1])),
+    { role: 'alertdialog', 'aria-label': title },
+    h('header', null, icon(plan ? 'list' : 'shield'), h('b', null, title), h('span', null, plan ? '' : kindOf(it)[1])),
     h(
       'div.askbody',
       null,
-      cmd ? h('pre.tout', null, cmd) : h('p', null, titleOf(it)),
-      diffs.map(diffBox),
-      !cmd && !diffs.length && words.map(w => h('pre.tout', null, w.slice(0, 4000))),
+      plan
+        ? h('div.askplan', null, text.el)
+        : [
+            cmd ? h('pre.tout', null, cmd) : !diffs.length && h('p', null, titleOf(it)),
+            cmd && r.description && h('p.dim', null, r.description),
+            where.length > 0 &&
+              h(
+                'dl.askat',
+                null,
+                where.slice(0, 8).map(([a, b]) => [h('dt', null, a), h('dd', { title: b }, b)]),
+              ),
+            diffs.map(diffBox),
+            !cmd && !diffs.length && words.map(w => h('pre.tout', null, w.slice(0, 4000))),
+          ],
     ),
     h(
       'div.askrow',
@@ -184,7 +214,10 @@ function question(s, a) {
 
 // ---------- 选模式、模型 ----------
 const flat = o => (o.options || []).flatMap(x => (x.options ? x.options : [x]));
-const nameOf = o => flat(o).find(x => x.value === o.currentValue)?.name || String(o.currentValue);
+const nameOf = o => {
+  const x = flat(o).find(x => x.value === o.currentValue);
+  return (x && (o.category === 'model' || o.id === 'model' ? modelName(x) : x.name)) || String(o.currentValue);
+};
 const ICON = { mode: 'shield', model: 'robot', thought_level: 'think' };
 function pickers(s) {
   // 各家给的顺序不一样，统一成：模式、模型、思考
@@ -202,9 +235,9 @@ function pickers(s) {
         title: `${o.name}${o.description ? '\n' + o.description : ''}`,
         'aria-haspopup': 'menu',
         onclick: () =>
-          menu(
-            b,
-            o.options.flatMap(x => [
+          menu(b, [
+            flat(o).length > 8 && { find: _`找一个` },
+            ...o.options.flatMap(x => [
               x.options && { head: x.name },
               ...(x.options || [x]).map(v => ({
                 text: v.name,
@@ -213,7 +246,7 @@ function pickers(s) {
                 run: () => set(o, v.value),
               })),
             ]),
-          ),
+          ]),
       },
       icon(ICON[o.category] || ICON[o.id]),
       h('span', null, nameOf(o)),
@@ -245,7 +278,13 @@ function pickers(s) {
 }
 
 // ---------- 输入框本体 ----------
-export function composer(s, sent) {
+// 常说的话：存在本机，所有项目都能用
+const phrases = () => store.get('phrases') || [];
+const TEXTY = /^(text\/|application\/(json|xml|yaml|toml|javascript|x-sh))/,
+  NAMED =
+    /\.(txt|md|log|csv|json|ya?ml|toml|ini|cfg|conf|xml|c|cc|cpp|h|hpp|py|js|ts|rs|go|java|cs|sh|bat|ps1|cmake|sql|proto|launch|urdf|xacro)$/i;
+// on: {sent(真正收到的对话), rewrite(第几轮, 新的话)}
+export function composer(s, on) {
   const area = h('textarea', {
       rows: 1,
       value: s.draft.text,
@@ -254,9 +293,12 @@ export function composer(s, sent) {
     }),
     refs = h('div.refs'),
     asks = h('div.askbox'),
+    left = h('div.askmore', { hidden: true }),
+    plan = planBar(),
     line = h('div.queue'),
+    again = h('div.rewrite', { hidden: true }),
     picks = h('div.cpicks'),
-    gauge = h('span.gauge'),
+    gauge = h('button.gauge', { hidden: true, onclick: () => usage() }),
     go = h('button.cgo'),
     hint = h('div.chint', { hidden: true, role: 'listbox' }),
     file = h('input', {
@@ -283,7 +325,9 @@ export function composer(s, sent) {
             ? h('img', { src: `data:${f.mimeType};base64,${f.data}`, alt: '' })
             : f.step
               ? icon('canvas')
-              : fileIcon(f.path),
+              : f.block?.type === 'image'
+                ? icon('clip')
+                : fileIcon(f.path || f.name),
           !f.data && f.name,
           h(
             'button',
@@ -300,16 +344,25 @@ export function composer(s, sent) {
       ),
     );
     refs.hidden = !s.draft.files.length;
+    keepDraft(s);
     drawGo();
   };
   const addRef = f => {
     if (!s.draft.files.some(x => (x.path || x.text) === (f.path || f.text) && !x.data)) s.draft.files.push(f);
     drawRefs();
   };
+  // 拖进来、贴进来的：图片直接带上，文字文件带上内容（网页拿不到它在电脑上的位置）
   const addPics = list =>
     attempt(async () => {
       for (const f of list) {
-        if (!PICS.test(f.type)) continue;
+        if (!PICS.test(f.type)) {
+          if (!(TEXTY.test(f.type) || NAMED.test(f.name)) || f.size > 256 << 10) {
+            toast(_`${f.name} 不能直接拖进来，用回形针里的“电脑上的文件”`, { bad: true });
+            continue;
+          }
+          s.draft.files.push({ name: f.name, body: await f.text(), mimeType: f.type || 'text/plain' });
+          continue;
+        }
         if (f.size > 8 << 20) {
           toast(_`${f.name} 超过 8 MB，太大了`, { bad: true });
           continue;
@@ -318,6 +371,104 @@ export function composer(s, sent) {
       }
       drawRefs();
     });
+
+  const attach = e =>
+    menu(e.currentTarget, [
+      { icon: 'at', text: _`项目里的文件、函数、画布步骤`, right: '@', run: typeAt },
+      { icon: 'file', text: _`电脑上的文件…`, sub: _`告诉它在哪，它自己去读`, run: outside },
+      { icon: 'clip', text: _`图片…`, sub: _`也可以直接粘贴、拖进来`, run: () => file.click() },
+    ]);
+  const outside = () =>
+    attempt(async () => {
+      const got = await pickFile({ multiple: true, title: _`选要给它看的文件` });
+      for (const p of [got].flat().filter(Boolean)) {
+        const q = short(p);
+        addRef(
+          app.files.includes(q)
+            ? fileRef(q)
+            : { path: p.replace(/\\/g, '/'), name: baseName(p.replace(/\\/g, '/')), far: true },
+        );
+      }
+      area.focus();
+    });
+  const typeAt = () => {
+    area.focus();
+    area.setRangeText(
+      /(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @',
+      area.selectionStart,
+      area.selectionEnd,
+      'end',
+    );
+    area.oninput();
+  };
+  const say = e => {
+    const list = phrases(),
+      now = area.value.trim();
+    menu(e.currentTarget, [
+      list.length > 8 && { find: _`找一句` },
+      ...list.map(t => ({ text: t, run: () => insert(t) })),
+      !list.length && { head: _`把常说的话存在这里，点一下就填进来` },
+      { sep: true },
+      {
+        icon: 'plus',
+        text: _`存下现在写的这句`,
+        sub: !now && _`先在输入框里写好`,
+        off: !now || list.includes(now),
+        run: () => {
+          store.set('phrases', [now, ...list].slice(0, 40));
+          toast(_`存好了，点书签图标就能用`);
+        },
+      },
+      list.length > 0 && {
+        icon: 'trash',
+        text: _`删掉一句…`,
+        run: () =>
+          menu(more, [
+            { head: _`点一下就删掉` },
+            ...list.map(t => ({
+              icon: 'close',
+              text: t,
+              run: () =>
+                store.set(
+                  'phrases',
+                  phrases().filter(x => x !== t),
+                ),
+            })),
+          ]),
+      },
+    ]);
+  };
+  const insert = t => {
+    const a = area.value;
+    area.value = s.draft.text = a.trim() ? a.replace(/\s*$/, '\n') + t : t;
+    keepDraft(s);
+    grow();
+    drawGo();
+    area.focus();
+  };
+  // 用了多少：点开看明细
+  const usage = () => {
+    const u = s.usage,
+      k = s.chat.tokens || {},
+      small = s.commands.find(c => c.name === 'compact');
+    menu(gauge, [
+      { head: _`它的记忆装了 ${Math.round((u.used / u.size) * 100)}%` },
+      { note: `${tokens(u.used)} / ${tokens(u.size)}`, sub: _`装满之前它会自己压缩前面的内容` },
+      k.total > 0 && { head: _`这个对话一共用了` },
+      k.total > 0 && {
+        note: `${tokens(k.total)} tokens`,
+        sub: _`输入 ${tokens(k.input || 0)}，输出 ${tokens(k.output || 0)}，读缓存 ${tokens(k.cache_read || 0)}`,
+      },
+      small && { sep: true },
+      small && {
+        icon: 'squeeze',
+        text: _`现在就压缩`,
+        sub: _`腾出空间，前面的细节可能记不全`,
+        off: busy(s),
+        run: () => attempt(() => send(s, [{ type: 'text', text: '/compact' }])),
+      },
+    ]);
+  };
 
   // 光标前面正打着 @xxx 或 /xxx 时，弹出能选的
   let list = [],
@@ -379,7 +530,10 @@ export function composer(s, sent) {
         ),
       ),
     );
-    hint.hidden = false;
+    if (hint.hidden) {
+      hint.hidden = false;
+      enter(hint, 0, 6, 150);
+    }
     light();
   };
   const light = () =>
@@ -405,30 +559,60 @@ export function composer(s, sent) {
       const blocks = files.map(f =>
         f.data
           ? { type: 'image', mimeType: f.mimeType, data: f.data }
-          : f.step
-            ? { type: 'text', text: f.text }
-            : { type: 'resource_link', uri: uri(f.path) + (f.line ? '#L' + f.line : ''), name: f.name },
+          : f.block // 重新问的时候带回来的，原样发
+            ? f.block
+            : f.body
+              ? { type: 'resource', resource: { uri: uriOf(f.name), mimeType: f.mimeType, text: f.body } }
+              : f.step
+                ? { type: 'text', text: f.text }
+                : {
+                    type: 'resource_link',
+                    uri: f.far ? uriOf(f.path) : uri(f.path) + (f.line ? '#L' + f.line : ''),
+                    name: f.name,
+                  },
       );
       if (t) blocks.push({ type: 'text', text: t });
+      const old = s.rewrite;
       s.draft = { text: '', files: [] };
+      s.rewrite = null;
       area.value = '';
       grow();
       drawRefs();
+      drawAgain();
       close();
-      sent();
       try {
-        await send(s, blocks);
+        on.sent(old ? await on.rewrite(old.turn, blocks) : await send(s, blocks));
       } catch (e) {
         // 没发出去：把写的字还给用户
         if (!area.value) {
           s.draft = { text: t, files };
+          s.rewrite = old;
           area.value = t;
           grow();
           drawRefs();
+          drawAgain();
         }
         throw e;
       }
     });
+  // 正在改以前说过的话
+  const drawAgain = () => {
+    const x = s.rewrite;
+    if (!x) return reveal(again, false);
+    again.replaceChildren(
+      icon('pen'),
+      h('span', null, _`改第 ${x.turn + 1} 句，发出去会分出一个新对话，原来的留着`),
+      iconButton('close', _`不改了`, () => {
+        s.rewrite = null;
+        s.draft = { text: '', files: [] };
+        area.value = '';
+        grow();
+        drawRefs();
+        drawAgain();
+      }),
+    );
+    reveal(again);
+  };
   const drawGo = () => {
     const has = !!area.value.trim() || s.draft.files.length > 0,
       run = busy(s);
@@ -439,8 +623,11 @@ export function composer(s, sent) {
     go.replaceChildren(icon(run && !has ? 'stop' : 'send'));
     go.onclick = () => (run && !has ? attempt(() => stop(s)) : fire());
   };
+  let saving = 0;
   area.oninput = () => {
     s.draft.text = area.value;
+    clearTimeout(saving);
+    saving = setTimeout(() => keepDraft(s), 300);
     grow();
     find();
     drawGo();
@@ -476,17 +663,23 @@ export function composer(s, sent) {
     }
   };
   area.onpaste = e => {
-    const pics = [...e.clipboardData.files].filter(f => PICS.test(f.type));
-    if (!pics.length) return;
+    const got = [...e.clipboardData.files];
+    if (!got.length) return;
     e.preventDefault();
-    addPics(pics);
+    addPics(got);
   };
+  const more = iconButton('phrase', _`常说的话`, say);
   const box = h(
     'div.cbox',
     {
-      ondragover: e => e.preventDefault(),
+      ondragover: e => {
+        e.preventDefault();
+        box.classList.add('over');
+      },
+      ondragleave: e => !box.contains(e.relatedTarget) && box.classList.remove('over'),
       ondrop: e => {
         e.preventDefault();
+        box.classList.remove('over');
         addPics([...e.dataTransfer.files]);
       },
       onpointerdown: e => {
@@ -498,88 +691,133 @@ export function composer(s, sent) {
     },
     refs,
     area,
-    h(
-      'div.crow',
-      null,
-      iconButton('at', _`引用文件或画布上的步骤`, () => {
-        area.focus();
-        area.setRangeText(
-          /(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @',
-          area.selectionStart,
-          area.selectionEnd,
-          'end',
-        );
-        area.oninput();
-      }),
-      iconButton('clip', _`加图片，也可以直接粘贴`, () => file.click()),
-      picks,
-      gauge,
-      go,
-    ),
+    h('div.crow', null, iconButton('clip', _`加文件、图片`, attach), more, picks, gauge, go),
     file,
   );
-  const el = h('footer.composer', null, asks, line, h('div.chold', null, hint, box));
-  let sig = '';
+  const el = h('footer.composer', null, left, asks, plan.el, line, h('div.chold', null, hint, again, box));
+  let sig = '',
+    lined = '';
   const cards = new Map();
+  // 排着队的话：能改、能插到最前面马上发、能不要
+  const drawLine = () => {
+    const now = s.queue.map(q => (q.key ||= ++keys)).join();
+    if (now === lined) return;
+    lined = now;
+    glide(el, '[data-key]', 'key', () =>
+      line.replaceChildren(
+        ...s.queue.map((q, k) =>
+          h(
+            'div.qrow',
+            { 'data-key': q.key },
+            icon('clock'),
+            h('span', { title: wordsIn(q.blocks) }, wordsIn(q.blocks) || _`图片`),
+            iconButton('pen', _`拿回来改`, () => {
+              s.queue.splice(k, 1);
+              const t = wordsIn(q.blocks);
+              s.draft.files.push(...q.blocks.filter(b => b.type !== 'text').map(refOf));
+              insert(t);
+              drawRefs();
+              drawLine();
+            }),
+            iconButton('send', busy(s) ? _`停下手上的，马上发这句` : _`马上发`, () => attempt(() => hurry(s, k))),
+            iconButton('close', _`不发了`, () => {
+              s.queue.splice(k, 1);
+              drawLine();
+            }),
+          ),
+        ),
+      ),
+    );
+  };
   return {
     el,
+    area,
     focus: () => area.focus(),
     fill(t) {
       area.value = s.draft.text = t;
+      keepDraft(s);
       grow();
       drawGo();
       area.focus();
     },
+    quote(t) {
+      insert(
+        t
+          .split('\n')
+          .map(l => '> ' + l)
+          .join('\n') + '\n\n',
+      );
+      area.setSelectionRange(area.value.length, area.value.length);
+    },
+    // 把说过的话拿回来改；发出去时从它前面分出一个新对话
+    rewrite(turn, blocks) {
+      s.rewrite = { turn };
+      s.draft = { text: wordsIn(blocks), files: blocks.filter(b => b.type !== 'text').map(refOf) };
+      area.value = s.draft.text;
+      grow();
+      drawRefs();
+      drawAgain();
+      area.focus();
+      area.setSelectionRange(area.value.length, area.value.length);
+    },
     sync() {
-      // 问你的事
+      // 问你的事：一次只看一件，答完再出下一件
+      const first = s.asks[0];
       for (const [req, c] of cards)
-        if (!s.asks.some(a => a.req === req)) {
-          c.remove();
+        if (req !== first?.req) {
+          c.inert = true;
+          reveal(c, false, () => c.remove());
           cards.delete(req);
         }
-      for (const a of s.asks)
-        if (!cards.has(a.req)) {
-          const c = (a.method === 'session/request_permission' ? permission : question)(s, a);
-          cards.set(a.req, c);
-          asks.append(c);
-          enter(c, 0, 8);
-        }
-      // 排着队的话
-      line.replaceChildren(
-        ...s.queue.map((q, k) =>
-          h(
-            'div',
-            null,
-            icon('clock'),
-            h('span', null, q.blocks.find(b => b.type === 'text')?.text || _`图片`),
-            iconButton('close', _`不发了`, () => {
-              s.queue.splice(k, 1);
-              line.children[k].remove();
-            }),
-          ),
-        ),
-      );
+      if (first && !cards.has(first.req)) {
+        const c = (first.method === 'session/request_permission' ? permission : question)(s, first);
+        cards.set(first.req, c);
+        c.hidden = true;
+        c.dataset.key = 'ask';
+        asks.append(c);
+        reveal(c);
+      }
+      left.hidden = s.asks.length < 2;
+      left.textContent = _`答完这件，后面还有 ${s.asks.length - 1} 件`;
+      plan.set(s);
+      drawLine();
       const now = JSON.stringify(s.options);
       if (now !== sig) {
         sig = now;
         picks.replaceChildren(...pickers(s));
       }
       const u = s.usage,
-        part = u?.size ? u.used / u.size : 0;
+        part = u?.size ? u.used / u.size : 0,
+        full = Math.max(1, Math.round(part * 100));
       gauge.hidden = !part;
-      gauge.textContent = Math.max(1, Math.round(part * 100)) + '%';
+      gauge.style.setProperty('--part', full + '%');
+      if (gauge.textContent !== full + '%') gauge.replaceChildren(h('i'), full + '%');
       gauge.classList.toggle('hot', part > 0.8);
-      gauge.title = u ? _`这个对话占了它记忆的多少：${u.used.toLocaleString()} / ${u.size.toLocaleString()}` : '';
-      area.placeholder = busy(s) ? _`接着写，会排队发给它` : _`写给它。@ 引用文件，/ 用命令`;
+      gauge.title = u ? _`它的记忆装了多少：${u.used.toLocaleString()} / ${u.size.toLocaleString()}` : '';
+      area.placeholder = s.fresh
+        ? _`想做什么？@ 引用文件，/ 用命令`
+        : busy(s)
+          ? _`接着写，会排队发给它`
+          : _`写给它。@ 引用文件，/ 用命令`;
       drawGo();
     },
     ready() {
       grow();
       drawRefs();
+      drawAgain();
     },
-    start: () => attempt(() => start(s)),
   };
 }
+let keys = 0;
+// 说过的话里带的图片、文件，拿回来还是那一份
+const refOf = b =>
+  b.type === 'image' && b.data
+    ? { name: _`图片`, mimeType: b.mimeType, data: b.data }
+    : {
+        name: b.name || (b.type === 'image' ? _`图片` : baseName(b.uri || b.resource?.uri || '')),
+        text: b.path || b.uri || b.name,
+        block: b,
+      };
 
 // ---------- 引用 ----------
 const fileRef = p => ({ path: p, name: baseName(p) });

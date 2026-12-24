@@ -2,6 +2,8 @@
 import { _ } from './i18n.js';
 import { STATE, app, go } from './app.js';
 import { canvas, walk } from './canvas.js';
+import { seat } from './chat/room.js';
+import { agentName, chats, titleOfChat } from './chat/store.js';
 import { editor } from './editor.js';
 import { fileIcon } from './icons.js';
 import { KIND_NAME } from './suggest.js';
@@ -85,6 +87,9 @@ function everything() {
         }),
     );
   });
+  chats.list.forEach(c =>
+    out.push({ ic: 'chat', text: titleOfChat(c), sub: _`对话 · ${agentName(c.agent)}`, run: () => seat.open(c.id) }),
+  );
   const see = (q, fn) => () => {
     go({ type: 'code', view: 'canvas' });
     canvas.pick(q);

@@ -73,6 +73,7 @@ const ICONS = {
     'M2.5 4.3a1.2 1.2 0 0 1 1.2-1.2h2.5l1.5 1.6h4.6a1.2 1.2 0 0 1 1.2 1.2v5.8a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2z',
   newdir:
     'M13.5 8V5.9a1.2 1.2 0 0 0-1.2-1.2H7.7L6.2 3.1H3.7a1.2 1.2 0 0 0-1.2 1.2v7.4a1.2 1.2 0 0 0 1.2 1.2H8M12 10v4M10 12h4',
+  out: 'M9.2 3H13v3.8M13 3 7.6 8.4M11.6 9.4v2.4a1.2 1.2 0 0 1-1.2 1.2H4.2A1.2 1.2 0 0 1 3 11.8V5.6a1.2 1.2 0 0 1 1.2-1.2h2.4',
   newfile: 'M12 7V5L9.2 2.2h-5A1.2 1.2 0 0 0 3 3.4v9.2a1.2 1.2 0 0 0 1.2 1.2H8M9 2.4v2.8h2.8M12 10v4M10 12h4',
   findall: 'M2.5 3.5h7M2.5 6.7h3.4M2.5 9.9h2.6M9.6 6.6a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 0 1 0-5.8zM11.7 11.6l2 2',
   filter: 'M2.5 3.5h11L9.3 8.4v3.8l-2.6 1.3V8.4z',
@@ -111,6 +112,19 @@ const ICONS = {
   move: 'M2.500 8h9M8.500 5l3 3-3 3M13.500 3.500v9',
   search: 'M7 2.8a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4zM10.2 10.2l3.3 3.3',
   copy: 'M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3',
+  pin: 'M6 2.500h4l-.600 4 2.100 2.300H4.500L6.600 6.500zM8 8.800v4.700',
+  fork: 'M4 2.500a1.600 1.600 0 1 1 0 3.200 1.600 1.600 0 0 1 0-3.200zM12 2.500a1.600 1.600 0 1 1 0 3.200 1.600 1.600 0 0 1 0-3.200zM8 10.300a1.600 1.600 0 1 1 0 3.200 1.600 1.600 0 0 1 0-3.200zM4 5.700v.800A1.500 1.500 0 0 0 5.500 8h5A1.500 1.500 0 0 0 12 6.500v-.800M8 8v2.300',
+  quote: 'M3 4.500h10M3 7.500h6M3 10.500h4M12.500 7.500v4.500M10.300 9.800l2.200 2.200 2.200-2.200',
+  hand: 'M5.600 8.200V4a1 1 0 0 1 2 0v3.400M7.600 7.200V3a1 1 0 0 1 2 0v4.200M9.600 7.400V4a1 1 0 0 1 2 0v5.600c0 2.400-1.500 3.900-3.700 3.900-1.800 0-2.800-.800-3.700-2.300L2.900 9a1 1 0 0 1 1.700-1l1 1.300',
+  ring: 'M8 2.800a5.200 5.200 0 1 1 0 10.400A5.200 5.200 0 0 1 8 2.800z',
+  done: 'M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11zM5.500 8.200l1.800 1.800 3.300-3.700',
+  cancel: 'M8 2.500a5.500 5.500 0 1 1 0 11 5.500 5.500 0 0 1 0-11zM6 6l4 4M10 6l-4 4',
+  bring:
+    'M8 2.500v7M5.200 6.800L8 9.600l2.800-2.800M2.800 10v1.900a1.400 1.400 0 0 0 1.400 1.400h7.600a1.400 1.400 0 0 0 1.400-1.400V10',
+  retry: 'M13 8a5 5 0 1 1-1.500-3.600M13 2.500v2.700h-2.700',
+  squeeze: 'M8 2v3.800M5.800 3.900L8 6l2.200-2.100M8 14v-3.800M5.800 12.100L8 10l2.200 2.100M2.500 8h11',
+  zoom: 'M7 2.800a4.200 4.200 0 1 1 0 8.400 4.200 4.200 0 0 1 0-8.400zM10.200 10.200l3.300 3.300M7 5.200v3.600M5.200 7h3.600',
+  phrase: 'M4.500 2.500h7a1 1 0 0 1 1 1v10L8 10.600 3.500 13.500v-10a1 1 0 0 1 1-1z',
   wide: 'M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9',
 };
 export function icon(name) {
@@ -232,6 +246,19 @@ export function fold(key, head, ...kids) {
     );
   return [b, wrap];
 }
+// 点一下展开的身子：和 fold 用同一套收放动画，只是头由用的人自己画
+export function drawer(...kids) {
+  const inner = h('div', null, ...kids),
+    el = h('div.wrap.shut', { inert: true }, inner);
+  return {
+    el,
+    inner,
+    set(on) {
+      el.classList.toggle('shut', !on);
+      el.inert = !on;
+    },
+  };
+}
 export const group = (ic, title, count, ...kids) =>
   h(
     'section.group',
@@ -242,6 +269,13 @@ export const group = (ic, title, count, ...kids) =>
       h('div.gbody', null, ...kids),
     ),
   );
+
+// 看大图：点一下或按 Esc 关掉
+export function zoom(src) {
+  const d = h('dialog.zoom', { onclick: () => d.close(), onclose: () => d.remove() }, h('img', { src, alt: '' }));
+  document.body.append(d);
+  d.showModal();
+}
 
 // ---------- 动画：都在 0.2 秒左右；系统关了动画效果就不播 ----------
 const still = matchMedia('(prefers-reduced-motion:reduce)'),
@@ -257,6 +291,50 @@ export const leave = (e, y = 0) => {
   if (a) a.onfinish = () => e.remove();
   else e.remove();
 };
+// 冒出来、收回去：高度跟着走，旁边的东西不会突然跳一下。end 是收完以后做什么
+export function reveal(e, on = true, end = () => (e.hidden = true)) {
+  if (on === (e.up ?? !e.hidden)) return;
+  e.up = on;
+  e.moving?.cancel();
+  if (on) e.hidden = false;
+  const flat = { height: 0, opacity: 0, marginBlock: 0, paddingBlock: 0, overflow: 'hidden' },
+    full = { height: e.offsetHeight + 'px', opacity: 1, overflow: 'hidden' },
+    a = e.offsetHeight > 0 && play(e, on ? flat : full, on ? full : flat, 200);
+  e.moving = a || null;
+  if (on) return;
+  if (a) a.onfinish = end;
+  else end();
+}
+// 列表换位：重画前记下每一行在哪，画完让它们从原来的位置滑过去，新来的淡入
+export function glide(box, sel, key, change) {
+  const old = $$(sel, box),
+    rects = new Map(old.map(e => [e, e.getBoundingClientRect()])),
+    was = new Map(old.map(e => [e.dataset[key], rects.get(e).top]));
+  change();
+  if (!was.size || still.matches || document.body.classList.contains('calm')) return;
+  // 没了的那几行留个影子淡出去
+  const now = new Set($$(sel, box).map(e => e.dataset[key])),
+    gone = old.filter(e => !now.has(e.dataset[key]) && rects.get(e).height);
+  if (gone.length < 6)
+    for (const e of gone) {
+      const r = rects.get(e);
+      delete e.dataset[key];
+      e.inert = true;
+      e.style.cssText = `position:fixed;margin:0;pointer-events:none;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+      box.append(e);
+      leave(e);
+    }
+  for (const e of $$(sel, box)) {
+    const from = was.get(e.dataset[key]);
+    if (e.dataset[key] == null) continue;
+    if (from == null) enter(e, 0, -6);
+    else {
+      const d = from - e.getBoundingClientRect().top;
+      if (Math.abs(d) > 1 && Math.abs(d) < innerHeight)
+        play(e, { transform: `translateY(${d}px)` }, { transform: 'none' }, 240);
+    }
+  }
+}
 // 选中的底色从上一个滑到这一个。页面会整块重画，所以记住它上次在哪、滑到了第几毫秒
 const seats = new Map();
 export function slide(box, key) {

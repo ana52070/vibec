@@ -13,6 +13,7 @@ export const COMMANDS = [
   ['git', _`切到 Git`, 'Ctrl+1', 'go'],
   ['canvas', _`切到画布`, 'Ctrl+2', 'go'],
   ['files', _`切到文件`, 'Ctrl+3', 'go'],
+  ['ai', _`切到 AI`, 'Ctrl+4', 'go'],
   ['new', _`新需求`, 'Ctrl+N', 'do'],
   ['save', _`保存`, 'Ctrl+S', 'do'],
   ['saveAll', _`全部保存`, 'Ctrl+Alt+S', 'do'],

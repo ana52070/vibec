@@ -2,6 +2,7 @@
 
 import subprocess
 from mock import *
+import talks
 
 
 def ok(name, cond, extra=""):
@@ -765,7 +766,37 @@ def motion(pw):  # 动画要真的在动、按时停、不挡操作
     p.keyboard.type("x")
     p.wait_for_timeout(200)
     ok("收起再打开也能接着打", got(p) == "dirx", str(got(p)))
-    return b, e
+    b.close()
+    # AI 视角
+    b, p, e2 = start(pw, init=talks.INIT, motion=True)
+    p.keyboard.press("Control+4")
+    p.wait_for_timeout(500)
+    top = lambda i: f"document.querySelector('.convo[data-id={i}]').getBoundingClientRect().top"
+    tall = lambda q: f"(document.querySelector('{q}')?.getBoundingClientRect().height || 0)"
+    push = lambda x: f"window.__agent('t1', {json.dumps(x)})"
+    moves("置顶后列表滑过去", "document.querySelector('.convo[data-id=t5] .tgo').click()", top("t5"))
+    o = watch("document.querySelector('.convo[data-id=t1]').click()", "+getComputedStyle(document.querySelector('#page')).opacity")
+    ok("打开对话淡入", min(o) < 0.6 and o[-1] == 1, str(o[:4]))
+    o = watch(
+        "document.querySelector('.convo[data-id=t2]').click()",
+        "[document.querySelector('#bar').getAnimations().length, +getComputedStyle(document.querySelector('.clist')).opacity]",
+    )
+    ok("换对话只换正文，标签条不闪", max(x[0] for x in o) == 0 and min(x[1] for x in o) < 0.6 and o[-1][1] == 1, str(o[:4]))
+    ev(p, "document.querySelector('.convo[data-id=t1]').click()")
+    p.wait_for_timeout(500)
+    moves("过程展开", "document.querySelector('.whead').click()", tall(".round .wrap"))
+    moves("过程收起", "document.querySelector('.whead').click()", tall(".round .wrap"))
+    ev(p, push({"k": "user", "blocks": [{"type": "text", "text": "x"}]}) + ";" + push({"k": "turn", "state": "start"}))
+    p.wait_for_timeout(400)
+    plan = lambda a, b: up(sessionUpdate="plan", entries=[{"content": "一", "status": a}, {"content": "二", "status": b}])
+    moves("计划条冒出来", push(plan("completed", "in_progress")), tall(".planbar"))
+    moves("权限卡冒出来", push(MAY), tall("section.ask"))
+    moves("答完收回去", "document.querySelector('.ask .main').click()", tall("section.ask"))
+    moves("计划做完收回去", push(plan("completed", "completed")), tall(".planbar"))
+    p.wait_for_timeout(300)
+    idle = "document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity).length"
+    ok("AI 视角的动画都停了", ev(p, idle) == 0)
+    return b, e + e2
 
 
 def agent(pw):  # PR 是哪个工具写的
@@ -1937,21 +1968,19 @@ def chat(pw):  # 和 AI 对话
     sent = lambda: calls(p, "chat_send")
     p.keyboard.press("Control+Alt+i")
     W()
-    ok("快捷键打开对话，列出能用的 Agent", p.locator(".cnew button").all_inner_texts() == ["Claude Agent", "Google Antigravity"])
-    p.click('.cnew button:has-text("Claude Agent")')
-    W()
-    ok(
-        "新开就能选模式和模型",
-        p.locator(".cpick").all_inner_texts() == ["Default", "Opus 5.6"] and calls(p, "chat_new")[0]["issue"] is None,
-    )
-    ok("还没说话时给几句话头", p.locator(".cempty button").count() == 3 and not p.locator(".round").count())
-    ok("光标在输入框里", ev(p, "document.activeElement.matches('.cbox textarea')"))
+    ok("快捷键打开对话，列出能用的 Agent", p.locator(".agents button").all_inner_texts() == ["Claude Agent", "Google Antigravity"])
+    ok("还没说话时给几句话头，不会先建一个空对话", p.locator(".csays button").count() == 3 and not calls(p, "chat_new"))
+    p.click('.agents button:has-text("Google Antigravity")')
+    p.click('.agents button:has-text("Claude Agent")')
+    ok("选好 Agent，光标在输入框里", ev(p, "document.activeElement.matches('.cbox textarea')"))
     p.keyboard.type("第一行")
     p.keyboard.press("Shift+Enter")
     p.keyboard.type("第二行")
     p.keyboard.press("Enter")
     W()
     ok("回车发送，Shift+回车换行", sent()[0]["blocks"] == [{"type": "text", "text": "第一行\n第二行"}], str(sent()))
+    ok("说了第一句才真的新建", [c["issue"] for c in calls(p, "chat_new")] == [None] and calls(p, "chat_new")[0]["agent"] == "claude-acp")
+    ok("启动好就能选模式和模型", p.locator(".cpick").all_inner_texts() == ["Default", "Opus 5.6"])
     ok("拿第一句当名字", text(".ctitle h2") == "第一行")
     push(
         up(sessionUpdate="agent_thought_chunk", content={"type": "text", "text": "**先看代码**"}),
@@ -1971,13 +2000,17 @@ def chat(pw):  # 和 AI 对话
         said("在 `src/common/logger.cpp:9`。<img src=x onerror=window.__bad=1>"),
     )
     W()
-    rows = p.locator(".trow").all_inner_texts()
+    rows = [" ".join(t.split()) for t in p.locator(".pline .phead").all_inner_texts()]
     ok(
         "过程一行一件事，路径写成项目里的",
-        rows[0].strip() == "先看代码" and rows[1].strip() == "读文件 src/common/logger.cpp" and "+2" in rows[2] and "make all" in rows[3],
+        rows == ["思考 先看代码", "计划 1 / 2 · 改", "读 src/common/logger.cpp", "改 src/common/logger.cpp +2 −1", "make all"],
         str(rows),
     )
-    ok("计划看得到做到哪", "1 / 2" in text(".act.plan"))
+    ok("计划贴在输入框上面，看得到做到哪", "计划 1 / 2" in text(".planbar > button") and "改" in text(".planbar > button"))
+    p.click(".planbar > button")
+    W(120)
+    ok("计划点开看全部", p.locator(".planbar .plist").is_visible() and "读代码" in text(".planbar .plist"))
+    p.click(".planbar > button")
     ok(
         "一段话分几次来，接成一段",
         p.locator(".act.reply").count() == 1
@@ -1985,7 +2018,7 @@ def chat(pw):  # 和 AI 对话
     )
     ok("AI 写的 HTML 跑不了脚本", not ev(p, "window.__bad"))
     ok("图标上有正在做的数", text("#rail button.on i") == "1" and p.locator(".cgo.halt").count() == 1)
-    p.locator(".trow").nth(2).click()
+    p.locator('.phead:has-text("+2")').click()
     W(120)
     ok("点开看改了什么", p.locator(".tdiff .plus").count() == 2 and p.locator(".tdiff .minus").count() == 1)
     push(MAY)
@@ -1997,17 +2030,19 @@ def chat(pw):  # 和 AI 对话
     ok("图标变红", p.locator("#rail button.on i.hot").count() == 1)
     p.click('.askrow button:has-text("不允许")')
     W()
+    p.locator('.phead:has-text("make all")').click()
+    W()
     ok(
         "回答原样送回去，记在那一步上",
         calls(p, "chat_answer")[0]["result"] == {"outcome": {"outcome": "selected", "optionId": "no"}}
-        and not p.locator(".ask").count()
-        and "不允许" in p.locator(".trow").nth(4).inner_text(),
+        and not p.locator("section.ask").count()
+        and "不允许" in text(".pline"),
     )
     push(FORM)
     W()
     p.click('.askrow button:has-text("回答")')
     W(100)
-    ok("必答的没答会提醒", p.locator(".ask").count() == 1 and "还有没回答的问题" in p.inner_text("#toasts"))
+    ok("必答的没答会提醒", p.locator("section.ask").count() == 1 and "还有没回答的问题" in p.inner_text("#toasts"))
     p.click('.opt:has-text("只留最新")')
     p.click('.opt:has-text("照片")')
     p.click('.opt:has-text("传感器")')
@@ -2029,8 +2064,10 @@ def chat(pw):  # 和 AI 对话
         "做完后过程收成一行，回答留着",
         "做了 4 步" in p.locator(".whead").first.inner_text()
         and p.locator(".final .act.reply").count() >= 1
-        and not p.locator(".work.done .trow").first.is_visible(),
+        and not p.locator(".pline .phead").first.is_visible(),
+        p.locator(".whead").first.inner_text(),
     )
+    ok("改了哪些文件单独列出来", "改了 1 个文件" in text(".tmade") and "logger.cpp" in text(".tmade") and "+2" in text(".tmade"))
     p.keyboard.press("Escape")
     W()
     ok("Esc 停下", len(calls(p, "chat_cancel")) == 1 and "你停下了这一轮" in text())
@@ -2068,19 +2105,14 @@ def chat(pw):  # 和 AI 对话
     p.keyboard.press("Tab")
     ok("/ 选命令", p.input_value(".cbox textarea") == "/compact ")
     p.fill(".cbox textarea", "没写完的话")
-    # 铺满、跳文件
-    p.click('.aichat [aria-label="铺满中间 / 缩回去"]')
-    W(400)
-    ok("铺满中间", ev(p, "document.querySelector('#aside').offsetWidth > 1100") and not p.locator("#stage").is_visible())
+    # 跳文件
     ev(p, "document.querySelector('.act.reply .rich').shadowRoot.querySelector('code.a').click()")
     W(500)
     ok(
-        "点文件名：让出中间，打开那一行",
-        p.locator("#stage").is_visible()
-        and ev(p, "document.querySelector('#editor')?.offsetWidth > 100")
-        and p.locator(".aichat").is_visible(),
+        "点文件名：中间打开那一行，对话还在右边",
+        ev(p, "document.querySelector('#editor')?.offsetWidth > 100") and p.locator(".aichat").is_visible(),
     )
-    ok("换了页面，对话和没写完的话都在", p.input_value(".cbox textarea") == "没写完的话")
+    ok("换了页面，没写完的话还在", p.input_value(".cbox textarea") == "没写完的话")
     # 不在眼前时提醒
     p.click("#rail button >> nth=0")
     W()
@@ -2089,7 +2121,7 @@ def chat(pw):  # 和 AI 对话
     ok("看着别处时提醒", "在等你回答" in p.inner_text("#toasts"))
     p.click('#toasts button:has-text("去看")')
     W()
-    ok("点提醒回到对话，还没回答的还在", p.locator(".ask").count() == 1 and p.input_value(".cbox textarea") == "没写完的话")
+    ok("点提醒回到对话，还没回答的还在", p.locator("section.ask").count() == 1 and p.input_value(".cbox textarea") == "没写完的话")
     p.click(".askrow button.main")
     push({"k": "state", "state": "closed", "code": 1, "text": "boom", "auth": False, "methods": []})
     W()
@@ -2136,7 +2168,7 @@ def chat(pw):  # 和 AI 对话
     W()
     p.click('.aichat [aria-label="更多"]')
     W(120)
-    p.click('#menu button:has-text("删除对话")')
+    p.click('#menu button:has-text("删除")')
     W(150)
     p.click("dialog button.main")
     W()
@@ -2171,8 +2203,8 @@ def chat(pw):  # 和 AI 对话
     W()
     ok(
         "关掉的不出现，新装的出现",
-        p.locator(".cnew button > span").all_inner_texts() == ["Claude Agent", "Gemini CLI", "Mine"],
-        str(p.locator(".cnew button").all_inner_texts()),
+        p.locator(".agents button > span").all_inner_texts() == ["Claude Agent", "Gemini CLI", "Mine"],
+        str(p.locator(".agents button").all_inner_texts()),
     )
     b.close()
     # 重新打开：接着上次的对话；一个 Agent 都没有时先教怎么装
@@ -2200,8 +2232,8 @@ def chat(pw):  # 和 AI 对话
     W()
     ok("一个都没装时，当场就能装", "直接在这里和 AI 对话" in text() and p.locator(".arow").count() == 4, text())
     p.click('.arow:has-text("Claude Agent") button:has-text("安装")')
-    p.wait_for_selector(".cnew button")
-    ok("装完马上能开聊", p.locator(".cnew button").count() == 1)
+    p.wait_for_selector(".agents button")
+    ok("装完马上能开聊", p.locator(".agents button").count() == 1 and p.locator(".cbox textarea").is_visible())
     b.close()
     # DeepSeek 的选项名写死成中文，英文界面里要换成英文；没配密钥时给登录按钮，也看得到它的原话
     old = "window.__chats = [{id:'c1',agent:'deepseek-acp',title:'x',issue:null,created:1,updated:2,session:'s',turns:1}]; window.__agents = [{id:'deepseek-acp',name:'DeepSeek Harness',description:'',website:'',icon:'',source:'registry',installed:{how:'system',version:'',path:'x'},latest:'0.14.0',needs:'',enabled:true,env:[],command:'',args:[]}];"
@@ -2246,9 +2278,290 @@ def chat(pw):  # 和 AI 对话
           {k:'state',state:'closed',auth:true,code:-32000,text:'no API key for x',methods:[]})""",
     )
     W()
-    stop = p.inner_text(".cstop")
-    ok("上面已经写过的报错不再写一遍", "no API key" not in stop and "false" not in stop, stop)
+    room = p.inner_text(".croom")
+    ok("要登录时只出一张卡，报错不写两遍", room.count("no API key") == 1 and "false" not in room and not p.locator(".twrong").count(), room)
     return b, e + e2 + e3 + e4
+
+
+def talk(pw):  # AI 视角：对话列表、标签页、正文、分叉、改了重问、导入
+    b, p, e = start(pw, init=TOOLS + talks.INIT)
+    W = lambda t=250: p.wait_for_timeout(t)
+    push = lambda c, *es: ev(p, f"window.__agent({json.dumps(c)}, ...{json.dumps(es)})")
+    names = lambda: [" ".join(x.split()) for x in p.locator(".talks .block > button").all_inner_texts()]
+    row = lambda i: p.locator(f".convo[data-id={i}]").first
+    tabs = lambda: [x.strip() for x in p.locator("#bar .tab[data-id]").all_inner_texts()]
+    ink = lambda sel: ev(p, f"document.querySelector({json.dumps(sel)}).shadowRoot.querySelector('.in').innerText")
+    p.keyboard.press("Control+4")
+    W()
+    ok("Ctrl+4 进 AI 视角，左边是全部对话", p.locator(".convo").count() == 8 and p.locator(".lobby.mid").count() == 1)
+    heads = names()
+    ok(
+        "置顶的在最上面，其余按时间分",
+        heads[0] == "置顶的 1" and any(x.startswith("今天") for x in heads) and heads[-1].startswith("前 30 天"),
+        str(heads),
+    )
+    ok("没看过的回答有蓝点", row("t2").locator(".cmood[data-m=new]").count() == 1 and row("t3").locator(".cmood[data-m=done]").count() == 1)
+    ok(
+        "每一行都露全，没有被裁掉",
+        ev(
+            p,
+            "[...document.querySelectorAll('.convo')].every(n => n.closest('.wrap').getBoundingClientRect().bottom >= n.getBoundingClientRect().bottom - 0.5)",
+        ),
+    )
+    # 正文
+    row("t1").click()
+    W(400)
+    ok("点一下在中间打开，标签页多一个", tabs() == ["风扇在设定温度附近来回开关"] and p.locator(".round").count() == 2)
+    head = p.locator(".whead").first.inner_text()
+    ok(
+        "过程收成一行，数得对",
+        "做了 11 步" in head and "4 条命令" in head and "3 次编辑" in head and "读了 3 个文件" in head and "1 个子 Agent" in head,
+        head,
+    )
+    ok("失败过又修好的会说明", "1 次失败，后来好了" in p.locator(".wbad").first.inner_text())
+    p.locator(".wbad").first.click()
+    W(400)
+    ok("点失败直接跳到那一步", p.locator(".act.lit").count() == 1 and "cmake --build build" in p.locator(".act.lit").inner_text())
+    rows = [" ".join(t.split()) for t in p.locator(".round").first.locator(".pline:not(.pline .pline) > .act > .phead").all_inner_texts()]
+    ok(
+        "连着看的、连着跑的各收成一行",
+        "查看 2 个文件，1 次查找" in rows and "运行了 3 条命令 17 秒" in rows and any(x.startswith("子 Agent") for x in rows),
+        str(rows),
+    )
+    p.locator('.phead:has-text("运行了 3 条命令")').click()
+    W(120)
+    ok(
+        "grep 没找到不算失败",
+        "没找到" in p.locator('.phead:has-text("grep -rn")').inner_text() and p.locator('.prow.bad:has-text("grep -rn")').count() == 0,
+    )
+    p.locator('.phead:has-text("ctest")').last.click()
+    W(120)
+    ok(
+        "命令输出里的颜色码去掉了",
+        "100% tests passed" in p.inner_text(".tterm >> nth=-1") and "[32m" not in p.inner_text(".tterm >> nth=-1"),
+    )
+    ok(
+        "压缩过上下文会标出来",
+        "152k → 21k" in p.inner_text(".round >> nth=1") or "压缩过了" in ev(p, "document.querySelectorAll('.round')[1].textContent"),
+    )
+    bad = p.inner_text(".twrong")
+    ok("出错说人话，给下一步", "它的服务暂时不可用" in bad and "再试一次" in bad and "Overloaded" not in bad, bad)
+    ok(
+        "每轮写明模型、用量、时间",
+        "Opus 5.6" in p.locator(".tfoot").first.inner_text() and "48.3k tokens" in p.locator(".tfoot").first.inner_text(),
+    )
+    side = p.inner_text(".cinfo")
+    ok(
+        "右栏是这个对话的底细",
+        "95.9k" in side and "它改过的文件" in side and "climate.cpp" in side and "24%" in side and "1:14" in side,
+        side[:300],
+    )
+    # 图
+    row("t2").click()
+    p.wait_for_function(
+        "[...document.querySelectorAll('.final .rich')].some(r => r.shadowRoot.querySelector('.chart img'))", polling=100, timeout=20000
+    )
+    ok(
+        "流程图画出来；写错的留源码并说原因",
+        ev(
+            p,
+            "(() => { const c = [...document.querySelector('.final .rich').shadowRoot.querySelectorAll('.chart')]; return c.length === 2 && c[0].querySelector('img').naturalWidth > 100 && !c[0].classList.contains('src'); })()",
+        ),
+    )
+    p.wait_for_function(
+        "document.querySelector('.final .rich').shadowRoot.querySelectorAll('.chart')[1].querySelector('.tip').hidden === false",
+        polling=100,
+    )
+    ok("打开看过就不算新的了", row("t2").locator(".cmood[data-m=new]").count() == 0 and len(tabs()) == 2)
+    # 接着说：还是这个对话，不新开
+    n = len(calls(p, "chat_new"))
+    p.fill(".cbox textarea", "窗口改成 8")
+    p.keyboard.press("Enter")
+    W()
+    ok("旧对话里接着说，发到这个对话", calls(p, "chat_send")[-1]["id"] == "t2" and len(calls(p, "chat_new")) == n)
+    ok("正在做的排到上面单独一组", "正在做 1" in names() and row("t2").locator(".cmood[data-m=busy]").count() == 1, str(names()))
+    # 排队：改、插队、不要
+    for t in ("第一句", "第二句", "第三句"):
+        p.fill(".cbox textarea", t)
+        p.keyboard.press("Enter")
+        W(60)
+    ok("忙的时候接着写会排队", [x.strip() for x in p.locator(".qrow span").all_inner_texts()] == ["第一句", "第二句", "第三句"])
+    p.locator(".qrow").nth(0).locator('[aria-label="拿回来改"]').click()
+    W(60)
+    ok("排着的话能拿回来改", p.input_value(".cbox textarea") == "第一句" and p.locator(".qrow:not([inert])").count() == 2)
+    p.fill(".cbox textarea", "")
+    p.locator(".qrow:not([inert])").nth(0).locator('[aria-label="不发了"]').click()
+    W(200)
+    p.locator(".qrow").nth(0).locator('[aria-label^="停下手上的"]').click()
+    W(300)
+    ok(
+        "马上发：先停下，再发这一句",
+        len(calls(p, "chat_cancel")) == 1 and calls(p, "chat_send")[-1]["blocks"][0]["text"] == "第三句" and not p.locator(".qrow").count(),
+    )
+    push("t2", MAY)
+    W()
+    ok(
+        "等你回答时标签和列表都变红",
+        p.locator("#bar .cmood[data-m=ask]").count() == 1 and row("t2").locator(".cmood[data-m=ask]").count() == 1,
+    )
+    p.click('.askrow button:has-text("允许这一次")')
+    push("t2", said("改好了。", "m9"), {"k": "turn", "state": "end", "stop": "end_turn", "error": None})
+    W(300)
+    ok("做完回到“等你看”", "等你看" in p.inner_text(".cstate"))
+    # 管理
+    row("t5").hover()
+    row("t5").locator(".tgo").nth(0).click()
+    W(300)
+    ok("悬停就能置顶", names()[0] == "置顶的 2" and calls(p, "chat_mark")[-1]["change"] == {"pinned": True})
+    row("t5").hover()
+    row("t5").locator(".tgo").nth(1).click()
+    W()
+    ok(
+        "悬停就能标完成",
+        calls(p, "chat_mark")[-1]["change"] == {"status": "done"} and row("t5").locator(".cmood[data-m=done]").count() == 1,
+    )
+    row("t6").focus()
+    p.keyboard.press("F2")
+    p.fill(".convo .retitle", "接线表")
+    p.keyboard.press("Enter")
+    W()
+    ok("F2 改名", calls(p, "chat_rename")[-1]["title"] == "接线表" and "接线表" in row("t6").inner_text())
+    p.click('[aria-label="分组和排序"]')
+    p.click('#menu button:has-text("按 Agent")')
+    W()
+    ok(
+        "能按 Agent 分组",
+        any(x.startswith("Claude Agent") for x in names()) and any(x.startswith("Google Antigravity") for x in names()),
+        str(names()),
+    )
+    p.click('[aria-label="分组和排序"]')
+    p.click('#menu button:has-text("显示已完成")')
+    W()
+    ok("能藏起已完成的，置顶的不藏", p.locator(".convo").count() == 4 and row("t3").count() == 1, str(p.locator(".convo").count()))
+    p.click('[aria-label="分组和排序"]')
+    p.click('#menu button:has-text("显示已完成")')
+    p.fill(".talks header input", "kGap")
+    p.wait_for_selector(".convo .hit")
+    ok("内容里的字也搜得到，标出来", "kGap" in p.inner_text(".convo .hit mark") and "内容里有 1" in names())
+    p.click(".convo:has(.hit)")
+    W(600)
+    ok("点搜到的，跳到那一轮", p.locator(".lit").count() >= 1 and p.locator(".tab.on").inner_text().strip().startswith("风扇"))
+    p.focus(".talks header input")
+    p.keyboard.press("Escape")
+    W()
+    ok("Esc 清掉搜索", p.input_value(".talks header input") == "" and p.locator(".convo").count() == 8)
+    # 分叉、改了重问
+    p.locator('.round >> nth=0 >> .tfoot [aria-label="从这里分出一个新对话"]').click()
+    W(500)
+    f = calls(p, "chat_fork")[-1]
+    ok(
+        "从某一轮分出去，新对话接着打开",
+        (f["id"], f["turn"]) == ("t1", 0) and p.locator(".round").count() == 1 and "从哪分来" in p.inner_text(".cinfo"),
+        str(f),
+    )
+    row("t1").click()
+    W(300)
+    p.locator(".said").last.hover()
+    p.locator('.said >> nth=-1 >> [aria-label^="改一改重新问"]').click()
+    W()
+    ok(
+        "改以前的话：先说清楚会分出新对话",
+        "改第 2 句" in p.inner_text(".rewrite") and p.input_value(".cbox textarea") == "再加一个手动模式",
+    )
+    p.fill(".cbox textarea", "再加一个定时模式")
+    p.keyboard.press("Enter")
+    W(500)
+    f, x = calls(p, "chat_fork")[-1], calls(p, "chat_send")[-1]
+    ok(
+        "改完发到新对话，原来的不动",
+        f["turn"] == 0
+        and x["id"] != "t1"
+        and x["blocks"][0]["text"] == "再加一个定时模式"
+        and ev(p, "window.__logs.t1.filter(e => e.k === 'user').length") == 2,
+    )
+    push(x["id"], {"k": "turn", "state": "end", "stop": "end_turn", "error": None})
+    # 选中引用
+    row("t1").click()
+    W(400)
+    ev(
+        p,
+        """(() => { const r = document.querySelector('.final .rich').shadowRoot, t = r.querySelector('p'), g = document.createRange(); g.selectNodeContents(t);
+          const s = (r.getSelection ? r : document).getSelection(); s.removeAllRanges(); s.addRange(g);
+          t.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, composed: true})); })()""",
+    )
+    W(200)
+    p.click('.selbar button:has-text("引用着问")')
+    ok("选中一段能引用着问", p.input_value(".cbox textarea").startswith("> 修好了"), p.input_value(".cbox textarea")[:60])
+    p.fill(".cbox textarea", "写到一半")
+    W(400)
+    # 标签页
+    n = len(tabs())
+    p.keyboard.press("Control+w")
+    W(300)
+    ok("Ctrl+W 关标签，对话还在", len(tabs()) == n - 1 and row("t1").count() == 1)
+    row("t1").click()
+    W(300)
+    ok("没发出去的话留着", p.input_value(".cbox textarea") == "写到一半")
+    p.fill(".cbox textarea", "")
+    # 放到右栏、再放回来
+    p.click('.cinfo button:has-text("放到右栏")')
+    W(500)
+    ok("放到右栏：回到画布，对话在右边", p.locator(".aichat .round").count() == 2 and p.locator("#views").is_visible())
+    p.click('.aichat [aria-label="放到中间，用 AI 视角看"]')
+    W(500)
+    ok("再放回中间", p.locator(".croom.mid .round").count() == 2 and not p.locator(".aichat").count())
+    # 导入
+    p.click("#bar .tab.add")
+    W()
+    p.click(".cbring")
+    p.wait_for_selector(".blist label")
+    ok("列出这个 Agent 以前的会话，没名字的也列", p.locator(".blist label").count() == 3 and "没有名字" in p.inner_text(".blist"))
+    p.keyboard.press("Escape")
+    p.wait_for_selector("dialog", state="detached")
+    p.click(".cbring")
+    p.wait_for_selector(".blist label")
+    p.fill('dialog input[type="text"]', "日志")
+    W(100)
+    ok("会话多时能按名字找", p.locator(".blist label:visible").count() == 1)
+    p.fill('dialog input[type="text"]', "")
+    ev(p, "window.__badimport = 's2'")
+    p.locator(".blist label").nth(0).click()
+    p.locator(".blist label").nth(1).click()
+    p.click("dialog button.main")
+    p.wait_for_selector("dialog", state="detached")
+    W()
+    ok(
+        "拿进来的能打开，没成的说原因",
+        "1 个拿进来了，1 个没成" in p.inner_text("#toasts") and p.locator('.convo:has-text("修好温控的抖动")').count() == 1,
+        p.inner_text("#toasts"),
+    )
+    b.close()
+    # 重开：标签页还在；删掉正开着的，换到旁边那个；一个对话都没有时
+    b, p, e2 = start(
+        pw,
+        init=TOOLS + talks.INIT + "localStorage.setItem('vibec:talktabs:D:/demo/greenhouse', JSON.stringify(['t1','t2']));",
+        size=(1040, 700),
+    )
+    p.keyboard.press("Control+4")
+    W()
+    ok("重开以后标签页还在", len(p.locator("#bar .tab[data-id]").all()) == 2)
+    row("t1").click()
+    W(400)
+    p.locator(".whead").first.click()
+    W(300)
+    wide = "(sel) => [...document.querySelectorAll(sel + ' *')].filter(n => n.offsetParent && n.getBoundingClientRect().right > document.querySelector(sel).getBoundingClientRect().right + 1 && !n.closest('.tdiff,.tterm,pre,.strip')).length"
+    row("t1").click(button="right")
+    p.click('#menu button:has-text("删除")')
+    p.click("dialog button.main")
+    W(400)
+    ok(
+        "删掉正开着的对话，换到旁边那个标签",
+        tabs() == ["给传感器读数加滤波"] and p.locator(".tab.on").count() == 1 and p.locator(".convo").count() == 7,
+        str(tabs()),
+    )
+    row("t2").click()
+    ok("窄窗里正文、列表、右栏都不撑破", [p.evaluate(wide, x) for x in (".croom.mid", ".talks", ".cinfo")] == [0, 0, 0])
+    return b, e + e2
 
 
 def say(x, lang="zh"):
@@ -2408,7 +2721,10 @@ HAN = "(() => { const out = [], w = document.createTreeWalker(document.body, 4),
 def english(pw):  # 英文界面：不残留中文，不撑破。数据全换成英文，剩下的中文就是漏翻的
     d = json.loads(re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "text ", json.dumps(payload(), ensure_ascii=False)))
     left = {}
-    b, p, e = start(pw, d, lang="en-US", init=TOOLS + AGENTS, size=(1180, 760))
+    old = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "text ", talks.INIT)
+    b, p, e = start(
+        pw, d, lang="en-US", init=TOOLS + AGENTS + old + "window.__sessions = [['s1', 'Fix jitter', 2], ['s2', '', 30]];", size=(1180, 760)
+    )
     W = lambda t=250: p.wait_for_timeout(t)
 
     def see(where):
@@ -2456,14 +2772,38 @@ def english(pw):  # 英文界面：不残留中文，不撑破。数据全换成
     see("新需求")
     p.keyboard.press("Control+Alt+i")
     see("对话")
-    p.locator(".cnew button").first.click()
-    see("新对话")
+    p.click(".agents button >> nth=0")
     p.keyboard.type("hello")
     p.keyboard.press("Enter")
     W()
     ev(p, f"window.__agent(window.__chats.at(-1).id, ...{json.dumps([used('t1', 'execute', 'make', 'failed'), MAY])})")
     see("对话中")
     p.click(".askrow button.main")
+    p.keyboard.press("Control+4")
+    see("AI 视角")
+    p.locator(".convo[data-id=t1]").click()
+    W(400)
+    p.locator(".whead").first.click()
+    [(x.click(), W(60)) for x in p.locator(".round >> nth=0 >> .pline:not(.pline .pline) > .act > .phead").all()]
+    see("对话正文")
+    p.click(".gauge")
+    see("用量")
+    p.keyboard.press("Escape")
+    p.click(".crow .ib >> nth=0")
+    see("附件")
+    p.keyboard.press("Escape")
+    p.click('.talks [aria-label="Group and sort"]')
+    see("筛选")
+    p.keyboard.press("Escape")
+    p.locator(".convo[data-id=t2]").click(button="right")
+    see("右键")
+    p.keyboard.press("Escape")
+    p.click("#bar .tab.add")
+    see("新开页")
+    p.click(".cbring")
+    p.wait_for_selector(".blist label")
+    see("拿进会话")
+    p.keyboard.press("Escape")
     p.keyboard.press("Control+`")
     W(500)
     see("终端")
@@ -2557,6 +2897,7 @@ GROUPS = {
         prefs,
         term,
         chat,
+        talk,
         plug,
         english,
         first,

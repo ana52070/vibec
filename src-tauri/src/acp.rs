@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::State;
-use vibec_acp::{AcpManager, ChatEventEnvelope, CustomAgentInput, Progress};
+use vibec_acp::{
+    AcpManager, ChatEventEnvelope, ChatMarkChange, CustomAgentInput, ImportProgress,
+    ImportSessionItem, Progress,
+};
 
 /// 共享的 ACP 会话管理器，供命令、页面重载、窗口关闭与更新前清理复用。
 #[derive(Clone)]
@@ -285,6 +288,82 @@ pub async fn chat_delete(
     away(move || {
         mgr.delete_chat(&root, &id)?;
         Ok(json!(true))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn chat_mark(
+    state: State<'_, AcpState>,
+    root: PathBuf,
+    ids: Vec<String>,
+    change: ChatMarkChange,
+) -> Result<Value, String> {
+    let mgr = state.0.clone();
+    away(move || {
+        let updated = mgr.mark(&root, ids, change)?;
+        serde_json::to_value(updated).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn chat_search(
+    state: State<'_, AcpState>,
+    root: PathBuf,
+    q: String,
+) -> Result<Value, String> {
+    let mgr = state.0.clone();
+    away(move || {
+        let hits = mgr.search(&root, &q)?;
+        serde_json::to_value(hits).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn chat_fork(
+    state: State<'_, AcpState>,
+    root: PathBuf,
+    id: String,
+    turn: Option<u32>,
+) -> Result<Value, String> {
+    let mgr = state.0.clone();
+    away(move || {
+        let chat = mgr.fork(&root, &id, turn)?;
+        serde_json::to_value(chat).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn chat_sessions(
+    state: State<'_, AcpState>,
+    root: PathBuf,
+    agent: String,
+) -> Result<Value, String> {
+    let mgr = state.0.clone();
+    away(move || {
+        let list = mgr.sessions(&root, &agent)?;
+        serde_json::to_value(list).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn chat_import(
+    state: State<'_, AcpState>,
+    root: PathBuf,
+    agent: String,
+    items: Vec<ImportSessionItem>,
+    on: Channel<ImportProgress>,
+) -> Result<Value, String> {
+    let mgr = state.0.clone();
+    away(move || {
+        let res = mgr.import_sessions(&root, &agent, items, move |p| {
+            let _ = on.send(p);
+        })?;
+        serde_json::to_value(res).map_err(|e| e.to_string())
     })
     .await
 }

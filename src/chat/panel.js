@@ -1,70 +1,64 @@
-// 右侧的“对话”：没选对话时是列表和新建，选了就是对话本身。可以铺满中间。
-import { mark } from '../agent.js';
+// 对话摆在哪：AI 视角的中间（标签页），或者别的视角的右栏。还管提醒和图标上的数字。
+import { app, go, goView, issueOf } from '../app.js';
 import { api } from '../api.js';
-import { app, attempt, go, issueOf } from '../app.js';
 import { _ } from '../i18n.js';
-import { menu } from '../nav.js';
-import { openSide } from '../panel.js';
-import { newTerminal } from '../plugins/builtin.js';
+import { combo, hint } from '../keys.js';
+import { drawNav, drawSeg, menu } from '../nav.js';
+import { drawPanel, openSide } from '../panel.js';
 import { addPanel } from '../plugins/registry.js';
 import { pref } from '../prefs.js';
 import { openSettings } from '../settings.js';
+import { show as stage } from '../stage.js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ago, ask, group, h, hub, icon, iconButton, reshape, store, toast } from '../ui.js';
-import { installRow } from './agents.js';
-import { composer } from './composer.js';
+import { $, $$, ago, enter, group, h, hub, icon, iconButton, play, store, toast } from '../ui.js';
+import { chatInfo, lobbyInfo } from './info.js';
+import { bringIn } from './import.js';
+import { draw as drawList } from './list.js';
+import { actions, badged, faceOf, lobby, mood, retitle, room, seat } from './room.js';
 import {
   agentName,
-  agentOf,
   asking,
-  busy,
+  chatOf,
   chats,
   create,
-  drop,
   forget,
   loadAgents,
   loadChats,
+  look,
   onChat,
   open as sessionOf,
-  rename,
   restore,
   send,
-  session,
-  shut,
   titleOfChat,
-  start,
-  usable,
+  unread,
   working,
 } from './store.js';
-import { transcript } from './view.js';
-import { loginWords } from './words.js';
 
-let box = null, // 面板的位置；没打开时是 null
-  shown = null; // 正显示着的对话：{s, sync, ...}
+const inAI = () => app.where.type === 'chat';
+let box = null, // 右栏里的位置；没打开时是 null
+  aside = null, // 右栏里正显示的：对话或新开页
+  mid = null; // 中间正显示的
 export const visible = () => !!box?.isConnected && !document.body.classList.contains('closed');
-const full = on => {
-  if (document.body.classList.contains('chatfull') === on) return;
-  reshape(() => document.body.classList.toggle('chatfull', on));
-  store.set('chatfull', on);
-};
-export const leaveFull = () => full(false);
+const onScreen = id =>
+  document.hasFocus() && ((inAI() && mid?.s?.id === id && !!mid.el.isConnected) || (visible() && aside?.s?.id === id));
 
-// ---------- 打开、新建、交活 ----------
+// ---------- 打开 ----------
+// 右栏里打开；id 为 null 是回到列表
 export async function show(id) {
   chats.cur = id;
   store.set('chat:' + app.root, id);
-  if (box?.isConnected) draw();
+  if (inAI()) goView('canvas'); // AI 视角里中间已经是对话，右栏不再放一份
   openSide('x:chat', true);
+  if (box?.isConnected) drawSide();
 }
-export const home = () => show(null);
-export async function newChat(agent, issue = null) {
-  const s = await attempt(() => create(agent, issue));
-  if (!s) return;
-  await show(s.id);
-  start(s).catch(e => toast(e.message, { bad: true })); // 先启动，好让模型和模式能选
-  shown?.input?.focus();
-  return s;
-}
+export const center = id => {
+  if (id) addTab(id);
+  go(id ? { type: 'chat', id } : { type: 'chat' });
+};
+export const home = () => {
+  seat.open(null);
+  setTimeout(() => (inAI() ? mid : aside)?.input?.focus(), 60);
+};
 // 把提示词交给 Agent。同一个需求默认接着原来的对话说
 export async function handTo(agent, kind, id, n, fresh) {
   const old = !fresh && id && chats.list.find(c => c.issue === id && c.agent === agent),
@@ -75,320 +69,361 @@ export async function handTo(agent, kind, id, n, fresh) {
   await send(s, [{ type: 'text', text: more ? _`${text}\n\n我另外的要求：\n${more}` : text }]);
 }
 
-// ---------- 画 ----------
-export const agentFace = a => {
-  const m = mark(a.name);
-  return h(
-    'i.cface',
-    null,
-    m.tagName === 'IMG' || !a.icon
-      ? m
-      : h('img', { src: 'data:image/svg+xml,' + encodeURIComponent(a.icon), alt: '', draggable: false }),
+// ---------- 中间：标签页 ----------
+let tabs = [],
+  tabsOf = null;
+const saveTabs = () => store.set('talktabs:' + app.root, tabs);
+function readTabs() {
+  if (tabsOf !== app.root) {
+    tabsOf = app.root;
+    tabs = store.get('talktabs:' + app.root) || [];
+  }
+  if (chats.ready) tabs = tabs.filter(chatOf);
+}
+function addTab(id) {
+  readTabs();
+  if (tabs.includes(id)) return;
+  const k = tabs.indexOf(app.where.id);
+  tabs.splice(k < 0 ? tabs.length : k + 1, 0, id);
+  saveTabs();
+}
+export function closeTab(ids = [app.where.id]) {
+  readTabs();
+  const k = tabs.indexOf(app.where.id),
+    gone = ids.includes(app.where.id);
+  tabs = tabs.filter(id => !ids.includes(id));
+  saveTabs();
+  if (gone && inAI()) go({ type: 'chat', id: tabs[k] || tabs[k - 1] || undefined }, { replace: true });
+  else drawTabs();
+}
+export const cycleTab = d => {
+  readTabs();
+  if (tabs.length) go({ type: 'chat', id: tabs[(tabs.indexOf(app.where.id) + d + tabs.length) % tabs.length] });
+};
+function drawTabs() {
+  if (!inAI()) return;
+  readTabs();
+  const bar = $('#bar'),
+    old = $('.strip.talking', bar),
+    was = new Map(old ? $$('.tab', old).map(t => [t.dataset.id, t.getBoundingClientRect().left]) : []),
+    at = old?.scrollLeft || 0,
+    cur = app.where.id;
+  if (old?.querySelector('.retitle')) return;
+  const strip = h(
+    'div.strip.talking',
+    {
+      role: 'tablist',
+      'aria-label': _`打开的对话`,
+      onwheel: e => {
+        if (e.deltaY) strip.scrollLeft += e.deltaY;
+      },
+    },
+    tabs
+      .map(chatOf)
+      .filter(Boolean)
+      .map(c => {
+        const name = h('span', null, titleOfChat(c)),
+          again = () => retitle(c, name);
+        return h(
+          'div.tab' + (c.id === cur ? '.on' : ''),
+          {
+            'data-id': c.id,
+            role: 'tab',
+            tabIndex: 0,
+            title: `${titleOfChat(c)}\n${agentName(c.agent)} · ${mood(c)[1]}`,
+            'aria-selected': String(c.id === cur),
+            onpointerdown: e => grab(e, c.id),
+            onclick: e => e.detail === 2 && !e.target.closest('.x,input') && again(), // 头一下会重画标签，等不到 dblclick
+            onkeydown: e => {
+              if (e.key === 'Enter' && e.target === e.currentTarget) center(c.id);
+            },
+            onauxclick: e => {
+              if (e.button === 1) {
+                e.preventDefault();
+                closeTab([c.id]);
+              }
+            },
+            oncontextmenu: e => {
+              e.preventDefault();
+              e.stopPropagation();
+              const k = tabs.indexOf(c.id);
+              menu(e, [
+                { icon: 'close', text: _`关闭`, right: combo('close'), run: () => closeTab([c.id]) },
+                tabs.length > 1 && { text: _`关闭其他`, run: () => closeTab(tabs.filter(x => x !== c.id)) },
+                k < tabs.length - 1 && { text: _`关闭右边的`, run: () => closeTab(tabs.slice(k + 1)) },
+                { sep: true },
+                ...actions(c, { rename: again, side: () => show(c.id) }),
+              ]);
+            },
+          },
+          badged(c),
+          name,
+          h(
+            'button.x',
+            {
+              title: hint(_`关闭`, 'close'),
+              'aria-label': _`关闭 ` + titleOfChat(c),
+              onclick: e => {
+                e.stopPropagation();
+                closeTab([c.id]);
+              },
+            },
+            icon('close'),
+          ),
+        );
+      }),
+    h(
+      'div.tab.add' + (cur ? '' : '.on'),
+      {
+        role: 'tab',
+        tabIndex: 0,
+        title: hint(_`新开一个对话`, 'newChat'),
+        'aria-label': _`新开一个对话`,
+        'aria-selected': String(!cur),
+        onpointerdown: e => e.button || center(null),
+        onkeydown: e => {
+          if (e.key === 'Enter') center(null);
+        },
+      },
+      icon('plus'),
+      !cur && h('span', null, _`新对话`),
+    ),
   );
+  bar.className = 'strips';
+  bar.replaceChildren(strip);
+  strip.scrollLeft = at;
+  $('.on', strip)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (old)
+    $$('.tab', strip).forEach(t => {
+      const x = was.get(t.dataset.id),
+        d = x - t.getBoundingClientRect().left;
+      if (x == null) enter(t, 0, 6);
+      else if (Math.abs(d) > 1) play(t, { transform: `translateX(${d}px)` }, { transform: 'none' });
+    });
+}
+// 按下就切过去；拖动时和旁边的换位置
+function grab(e, id) {
+  if (e.button || e.target.closest('.x,input')) return;
+  const x0 = e.clientX;
+  let on = false;
+  if (id !== app.where.id) center(id);
+  const move = m => {
+      if (!on && Math.abs(m.clientX - x0) < 6) return;
+      on = true;
+      const list = $$('#bar .tab[data-id]'),
+        k = tabs.indexOf(id),
+        to = list.findIndex((t, i) => {
+          const r = t.getBoundingClientRect();
+          return i < k ? m.clientX < r.left + r.width / 2 : i > k && m.clientX > r.left + r.width / 2;
+        });
+      if (to >= 0 && k >= 0) {
+        tabs.splice(to, 0, tabs.splice(k, 1)[0]);
+        saveTabs();
+        drawTabs();
+      }
+      $(`#bar .tab[data-id="${CSS.escape(id)}"]`)?.classList.add('held');
+    },
+    end = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      $$('.tab.held').forEach(t => t.classList.remove('held'));
+    };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+}
+export function stageChat() {
+  const id = app.where.id,
+    c = id && chatOf(id);
+  if (id && !c && chats.ready) {
+    // 已经删了：换到旁边那个标签
+    const k = tabsOf === app.root ? tabs.indexOf(id) : -1;
+    readTabs();
+    return go({ type: 'chat', id: tabs[k] || tabs[k - 1] || undefined }, { replace: true });
+  }
+  if (c) addTab(id);
+  drawTabs();
+  if (id && !c) {
+    mid = null;
+    return stage('page', h('div.croom.mid', null, h('div.cload', null, h('i.spin'), _`正在读记录…`)));
+  }
+  if (c) {
+    const s = sessionOf(c);
+    if (mid?.s !== s || !mid.el.isConnected || !$('#page').contains(mid.el)) {
+      mid = room(s, { center: true });
+      stage('page', mid.el);
+      mid.placed();
+    } else mid.sync();
+    load(s, c);
+    look(c);
+  } else if (!mid?.s?.fresh || !$('#page').contains(mid.el) || mid.ready !== chats.agents) {
+    mid = lobby({ center: true });
+    mid.ready = chats.agents;
+    stage('page', mid.el);
+    mid.placed();
+    mid.input?.focus();
+  }
+}
+const load = (s, c) => {
+  if (!s.loaded)
+    restore(c).then(
+      () => [mid, aside].forEach(x => x?.s === s && x.sync()),
+      e => toast(e.message, { bad: true }),
+    );
 };
-const faceOf = id => agentFace(agentOf(id) || { name: id });
-const dot = c => {
-  const s = session(c.id);
-  return s?.asks.length
-    ? h('i.cdot.ask', { title: _`在等你回答` })
-    : busy(s)
-      ? h('i.spin', { title: _`正在做` })
-      : null;
+// AI 视角右栏的“概览”
+export const sideOfChat = () => {
+  const c = app.where.id && chatOf(app.where.id);
+  return c ? chatInfo(c) : lobbyInfo();
 };
+
+// ---------- 右栏 ----------
 const row = c =>
   h(
     'button.crowline',
     { onclick: () => show(c.id), title: titleOfChat(c) },
-    faceOf(c.agent),
+    badged(c),
     h(
       'span',
       null,
       h('b', null, titleOfChat(c)),
       h('small', null, c.issue ? _`需求 #${c.issue} · ` : '', agentName(c.agent), ' · ', ago(c.updated)),
     ),
-    dot(c),
   );
-
-function drawHome() {
-  const ready = usable(),
-    w = app.where,
-    here = ['issue', 'pr'].includes(w.type) && issueOf(),
+const toCenter = id => iconButton('wide', _`放到中间，用 AI 视角看`, () => center(id));
+function drawSide(keep) {
+  if (!box) return;
+  const c = chats.cur && chatOf(chats.cur);
+  if (c) {
+    const s = sessionOf(c);
+    if (aside?.s === s && box.contains(aside.el)) {
+      aside.head();
+      return aside.sync();
+    }
+    return drawRoom(s);
+  }
+  const w = app.where,
+    here = ['issue', 'pr'].includes(w.type) ? issueOf() : null,
     mine = here ? chats.list.filter(c => c.issue === here.id) : [],
     rest = chats.list.filter(c => !mine.includes(c));
-  shown = null;
-  const tell = !ready.length && [
+  const below =
+    chats.list.length > 0 &&
     h(
-      'div.big',
+      'div.chome',
       null,
-      h('i', null, icon('chat')),
-      h('div', null, h('h2', null, _`直接在这里和 AI 对话`), h('p', null, _`不用再切到别的窗口`)),
-    ),
-    h('p.chelp', null, _`先装一个 Agent。用的是你自己的账号，登录由它自己完成，Vibec 不碰密钥。`),
-    chats.agents
-      ? h(
-          'div.alist',
-          null,
-          first().map(a => installRow(a, () => draw())),
-        )
-      : h('p.dim', null, _`正在看电脑上有哪些 Agent…`),
-    h('button', { onclick: () => openSettings('agents') }, _`看全部 Agent`),
-  ];
-  box.replaceChildren(
-    ...(ready.length
-      ? [
-          h(
-            'header',
-            null,
-            h(
-              'div',
-              null,
-              h('h2', null, _`和 AI 对话`),
-              h('span.path', null, here ? _`需求 #${here.id}：${here.title}` : app.project.name),
-            ),
-            h(
-              'div.tools',
-              null,
-              iconButton('gear', _`管理 Agent`, () => openSettings('agents')),
-              wide(),
-            ),
-          ),
-        ]
-      : []),
-    h(
-      'div.body.chome',
-      null,
-      tell ||
-        h(
-          'div.cnew',
-          null,
-          h('p', null, here ? _`为这个需求新开一个对话` : _`新开一个对话`),
-          h(
-            'div',
-            null,
-            ready.map(a =>
-              h('button', { onclick: () => newChat(a.id, here?.id ?? null) }, agentFace(a), h('span', null, a.name)),
-            ),
-          ),
-        ),
       mine.length > 0 && group('issue', _`这个需求的对话`, String(mine.length), mine.map(row)),
       rest.length > 0 &&
-        group('clock', here ? _`其他对话` : _`最近的对话`, String(rest.length), rest.slice(0, 60).map(row)),
-    ),
-  );
-}
-// 没装任何 Agent 时，先推荐这几个
-const first = () =>
-  ['claude-acp', 'antigravity-acp', 'codex-acp', 'deepseek-acp', 'gemini', 'kimi-code', 'minimax-code']
-    .map(agentOf)
-    .filter(Boolean);
-const wide = () => iconButton('wide', _`铺满中间 / 缩回去`, () => full(!document.body.classList.contains('chatfull')));
-
-function drawChat(s) {
-  const c = s.chat,
-    view = transcript(s),
-    input = composer(s, () => (stick = true)),
-    title = h('h2'),
-    sub = h('span.path'),
-    stop = h('div.cstop'),
-    down = h(
-      'button.cdown',
-      { hidden: true, title: _`到最下面`, 'aria-label': _`到最下面`, onclick: () => bottom(true) },
-      icon('down'),
-    ),
-    list = h('div.clist', { tabIndex: -1 }, view.el, view.wait, stop),
-    more = iconButton('down', _`更多`, () =>
-      menu(more, [
-        { icon: 'plus', text: _`新开一个对话`, run: home },
-        c.issue &&
-          issueOf({ id: c.issue }) && {
-            icon: 'issue',
-            text: _`看需求 #${c.issue}`,
-            run: () => go({ type: 'issue', id: c.issue }),
-          },
-        { icon: 'pen', text: _`改名字`, run: retitle },
-        s.state !== 'idle' &&
-          s.state !== 'closed' && {
-            icon: 'close',
-            text: _`结束它的进程`,
-            sub: _`记录留着，下次接着说会重新启动`,
-            run: () => attempt(() => shut(s)),
-          },
-        { sep: true },
-        {
-          icon: 'trash',
-          text: _`删除对话`,
-          bad: true,
-          run: async () => {
-            if (await ask(_`删除这个对话？`, _`记录会进回收站。它改过的代码和交过的 PR 不受影响。`, _`删除`))
-              attempt(async () => {
-                await drop(c);
-                home();
-              });
-          },
-        },
-      ]),
+        group('clock', here ? _`其他对话` : _`最近的对话`, String(rest.length), rest.slice(0, 30).map(row)),
+      rest.length > 30 && h('button.more', { onclick: () => center(null) }, _`看全部`),
     );
-  let stick = true,
-    raf = 0;
-  const bottom = smooth => {
-    stick = true;
-    list.scrollTo({ top: list.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
-  };
-  list.onscroll = () => {
-    const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
-    stick = gap < 60;
-    down.hidden = gap < 240;
-  };
-  // 往上翻时立刻放手，不和它抢滚动条
-  list.onwheel = e => {
-    if (e.deltaY < 0) stick = false;
-  };
-  function retitle() {
-    const i = h('input', {
-      type: 'text',
-      value: titleOfChat(c),
-      maxLength: 80,
-      'aria-label': _`名字`,
-      onblur: () => i.replaceWith(title),
-      onkeydown: e => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          i.blur();
-        }
-        if (e.key === 'Enter' && !e.isComposing) {
-          const v = i.value.trim();
-          i.blur();
-          if (v && v !== titleOfChat(c)) attempt(() => rename(s, v));
-        }
-      },
-    });
-    title.replaceWith(i);
-    i.select();
-    i.focus();
-  }
-  const paint = () => {
-    raf = 0;
-    if (!list.isConnected) return;
-    title.textContent = title.title = titleOfChat(c);
-    sub.textContent = [c.issue && _`需求 #${c.issue}`, agentName(c.agent)].filter(Boolean).join(' · ');
-    view.sync();
-    input.sync();
-    const w = s.why;
-    stop.hidden = !w;
-    if (w && stop.of !== w) {
-      stop.of = w;
-      stop.replaceChildren(...trouble(s, w));
-    }
-    if (!s.turns.length && !busy(s) && !w) {
-      if (!list.querySelector('.cempty')) list.prepend(hello(s, input));
-    } else list.querySelector('.cempty')?.remove();
-    if (stick) bottom();
-  };
-  shown = { s, input, sync: () => (raf ||= requestAnimationFrame(paint)) };
-  view.face(faceOf(c.agent));
+  const back = !!aside?.s?.id && box.contains(aside.el), // 从对话退回列表
+    typing = keep && aside?.input && box.contains(document.activeElement);
+  aside = lobby({ issue: here, below });
   box.replaceChildren(
     h(
       'header',
       null,
-      iconButton('back', _`所有对话`, home),
-      faceOf(c.agent),
-      h('div.ctitle', { ondblclick: retitle }, title, sub),
-      h('div.tools', null, iconButton('plus', _`新开一个对话`, home), more, wide()),
+      h(
+        'div',
+        null,
+        h('h2', null, _`和 AI 对话`),
+        h('span.path', null, here ? _`需求 #${here.id}：${here.title}` : app.project.name),
+      ),
+      h(
+        'div.tools',
+        null,
+        iconButton('bring', _`拿进以前的会话`, () => bringIn()),
+        iconButton('gear', _`管理 Agent`, () => openSettings('agents')),
+        toCenter(null),
+      ),
     ),
-    h('div.cwrap', null, list, down),
-    input.el,
+    aside.el,
   );
-  input.ready();
-  new ResizeObserver(() => stick && bottom()).observe(view.el);
-  paint();
+  aside.placed();
+  if (back) enter(aside.el, -12, 0, 200);
+  if (typing) aside.input?.focus();
 }
-function hello(s, input) {
-  const i = s.chat.issue && issueOf({ id: s.chat.issue }),
-    says = i
-      ? [_`这个需求现在做到哪了？`, _`先别动手，说说你打算怎么拆成几个小 PR`]
-      : [_`带我看懂这个项目的主线`, _`最近几次提交改了什么？`, _`画布上哪些步骤最容易出问题？`];
-  return h(
-    'div.cempty',
-    null,
-    faceOf(s.chat.agent),
-    h('h2', null, _`${agentName(s.chat.agent)} 在听`),
+function drawRoom(s) {
+  const c = s.chat,
+    title = h('h2'),
+    sub = h('span.path'),
+    face = h('span.chead'),
+    again = () => retitle(c, title),
+    more = iconButton('down', _`更多`, () => menu(more, actions(c, { rename: again, open: () => center(c.id) })));
+  const r = room(s, { center: false });
+  aside = Object.assign(r, {
+    head() {
+      title.textContent = title.title = titleOfChat(c);
+      sub.textContent = [c.issue && _`需求 #${c.issue}`, agentName(c.agent), c.model].filter(Boolean).join(' · ');
+      face.replaceChildren(faceOf(c.agent));
+    },
+  });
+  box.replaceChildren(
     h(
-      'p',
+      'header',
       null,
-      i ? _`它在这个项目里干活，知道这是需求 #${i.id}。` : _`它能读这个项目的代码。要改代码，最好先提需求。`,
+      iconButton('back', _`所有对话`, () => show(null)),
+      face,
+      h('div.ctitle', { ondblclick: again }, title, sub),
+      h(
+        'div.tools',
+        null,
+        iconButton('plus', _`新开一个对话`, () => show(null)),
+        more,
+        toCenter(c.id),
+      ),
     ),
-    says.map(t => h('button', { onclick: () => input.fill(t) }, t)),
+    r.el,
   );
-}
-// 起不来、断了、要登录
-function trouble(s, w) {
-  const again = () =>
-      attempt(async () => {
-        s.why = null;
-        shown?.sync();
-        await start(s);
-      }),
-    login = m =>
-      attempt(async () => {
-        const t = await api.chat_login({ id: s.id, method: m.id });
-        if (t) {
-          await newTerminal({
-            program: t.program,
-            args: t.args,
-            env: t.env,
-            title: _`登录 ${agentName(s.chat.agent)}`,
-          });
-          toast(_`在下面的终端里登录，完成后回来点“重新连接”`);
-        } else await again();
-      });
-  return w.auth
-    ? [
-        h('h3', null, icon('shield'), _`先登录 ${agentName(s.chat.agent)}`),
-        h('p', null, _`登录由它自己完成，Vibec 看不到你的密码和密钥。`),
-        w.text && w.text !== s.turns.at(-1)?.error?.text && h('p.raw', null, w.text),
-        h(
-          'div.askrow',
-          null,
-          (w.methods || [])
-            .map(m => loginWords(s.chat.agent, m))
-            .map((m, k) =>
-              h('button' + (k ? '' : '.main'), { title: m.description || '', onclick: () => login(m) }, m.name),
-            ),
-          h('button', { onclick: again }, _`重新连接`),
-        ),
-      ].filter(Boolean)
-    : [
-        h('h3', null, icon('warn'), _`它停了`),
-        h('p', null, w.text || _`进程结束了。`),
-        h('div.askrow', null, h('button.main', { onclick: again }, _`重新连接`)),
-      ];
+  r.head();
+  r.placed();
+  enter(r.el, 12, 0, 200);
+  load(s, c);
+  look(c);
 }
 
-function draw() {
-  if (!box) return;
-  const c = chats.cur && chats.list.find(c => c.id === chats.cur);
-  if (!c) return drawHome();
-  const s = sessionOf(c);
-  if (shown?.s === s && box.contains(shown.input.el)) return shown.sync();
-  drawChat(s);
-  if (!s.loaded)
-    restore(c).then(
-      () => shown?.s === s && shown.sync(),
-      e => toast(e.message, { bad: true }),
-    );
+// ---------- 有变化就重画该画的 ----------
+let raf = 0;
+const lists = () =>
+  (raf ||= requestAnimationFrame(() => {
+    raf = 0;
+    if (inAI()) {
+      drawTabs();
+      drawList();
+      drawPanel(true);
+    }
+  }));
+function redraw(all) {
+  if (!app.project) return;
+  const gone = x => !x?.s?.id || !chatOf(x.s.id); // 新开页，或者对话刚被删掉
+  if (inAI() && (all || gone(mid))) stageChat();
+  if (box?.isConnected && gone(aside)) drawSide(true);
+  lists();
 }
 
 // ---------- 面板外面也要知道的事 ----------
 let marked = '';
 const badge = () => {
-  const now = asking().length + '/' + working().length;
+  const now = [asking().length, working().length, news().length].join('/');
   if (now !== marked) {
     marked = now;
     hub.rail?.();
+    drawSeg();
   }
 };
+const news = () => chats.list.filter(unread);
 export const railMark = () => (asking().length ? { n: asking().length, hot: true } : { n: working().length });
-const flash = () => {
+// AI 视角按钮上的小点：红的是等你回答，蓝的是有新回答
+export const aiMark = () =>
+  asking().length
+    ? ['ask', _`${asking().length} 个对话在等你回答`]
+    : working().length
+      ? ['busy', _`${working().length} 个对话正在做`]
+      : news().length
+        ? ['new', _`${news().length} 个对话有新回答`]
+        : null;
+const nudge = () => {
   if (pref('flash') && !document.hasFocus())
     getCurrentWindow()
       .requestUserAttention(2)
@@ -396,28 +431,56 @@ const flash = () => {
 };
 const heard = (s, what) => {
   if (what === 'agents') hub.redraw?.(); // “交给 AI”按钮跟着变
-  if (what === 'agents' || what === 'list') return box?.isConnected && !shown && draw();
+  if (what === 'agents' || what === 'list') {
+    badge();
+    return redraw(what === 'list' && inAI() && !mid?.s);
+  }
   badge();
   if (what?.error) return toast(what.error.message, { bad: true });
-  if (shown?.s === s) shown.sync();
-  else if (box?.isConnected && !shown && ['state', 'turn', 'ask', 'answered', 'title'].includes(what)) draw();
-  if (!s || s.root !== app.root) return;
-  const away = shown?.s !== s || !visible(),
-    look = { action: { label: _`去看`, run: () => show(s.id) } };
+  for (const x of [mid, aside]) if (x?.s === s && x.el.isConnected) x.sync();
+  if (['state', 'turn', 'ask', 'answered', 'meta', 'loaded', 'user'].includes(what)) {
+    lists();
+    if (box?.isConnected && !aside?.s?.id) drawSide(true);
+    else aside?.head?.();
+  }
+  if (!s || s.root !== app.root || s.fresh) return;
+  const here = onScreen(s.id),
+    act = { action: { label: _`去看`, run: () => seat.open(s.id) } };
+  if (here && what === 'meta') look(s.chat);
   if (what === 'ask') {
-    flash();
-    if (away) toast(_`${agentName(s.chat.agent)} 在等你回答：${titleOfChat(s.chat)}`, look);
+    nudge();
+    if (!here) toast(_`${agentName(s.chat.agent)} 在等你回答：${titleOfChat(s.chat)}`, act);
   }
   if (what === 'turn' && s.state === 'ready' && !s.queue.length) {
-    flash();
-    if (away && s.turns.at(-1)?.stop !== 'cancelled')
-      toast(_`${agentName(s.chat.agent)} 做完了：${titleOfChat(s.chat)}`, look);
+    nudge();
+    if (!here && s.turns.at(-1)?.stop !== 'cancelled')
+      toast(_`${agentName(s.chat.agent)} 做完了：${titleOfChat(s.chat)}`, act);
   }
 };
 
 // 由 main.js 在所有模块都就绪之后调用
 export function startChat() {
+  Object.assign(seat, {
+    open: id => (inAI() ? center(id) : show(id)), // 在哪个视角就开在哪
+    side: show,
+    center,
+    redraw: () => redraw(true),
+    jump: (id, k) => {
+      const now = inAI() && mid?.s?.id === id ? mid : aside?.s?.id === id ? aside : null;
+      requestAnimationFrame(() => now?.jump?.(k));
+    },
+  });
+  // 从中间的对话里点文件出去：对话挪到右栏接着聊
+  hub.beside = () => {
+    if (!inAI() || !app.where.id) return;
+    chats.cur = app.where.id;
+    store.set('chat:' + app.root, chats.cur);
+    setTimeout(() => openSide('x:chat', true));
+  };
   onChat(heard);
+  addEventListener('focus', () => {
+    for (const x of [inAI() && mid, visible() && aside]) if (x?.s?.id) look(x.s.chat);
+  });
   addPanel({
     id: 'chat',
     where: 'side',
@@ -428,26 +491,27 @@ export function startChat() {
     mount: el => {
       box = el;
       el.classList.add('aichat');
-      shown = null;
-      document.body.classList.toggle('chatfull', !!store.get('chatfull'));
-      if (app.project) draw();
-      return () => {
-        document.body.classList.remove('chatfull');
-        box = shown = null;
-      };
+      aside = null;
+      if (app.project) drawSide();
+      return () => (box = aside = null);
     },
   });
 }
 export async function projectChanged() {
   forget();
-  shown = null;
+  aside = mid = null;
   chats.cur = store.get('chat:' + app.root);
+  if (!app.root) return;
+  if (!chats.agents) loadAgents().catch(() => {});
   try {
-    if (!chats.agents) loadAgents().catch(() => {});
     await loadChats();
   } catch (e) {
-    /* 读不到列表不挡别的事 */
+    chats.ready = true; // 读不到列表不挡别的事
   }
-  if (box?.isConnected) draw();
+  if (box?.isConnected) drawSide();
+  if (inAI()) {
+    stageChat();
+    drawNav();
+  }
 }
-export const whereChanged = () => box?.isConnected && !shown && draw();
+export const whereChanged = () => box?.isConnected && !aside?.s?.id && drawSide(true);

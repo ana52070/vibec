@@ -23,7 +23,10 @@ use vibec_acp::registry::{
 };
 use vibec_acp::store::{self, MAX_TOOL_OUTPUT_BYTES};
 use vibec_acp::svg::sanitize_svg;
-use vibec_acp::types::{ChatEventEnvelope, CustomAgentInput};
+use vibec_acp::types::{
+    AgentCan, Chat, ChatEventEnvelope, ChatMarkChange, CustomAgentInput, ImportSessionItem,
+};
+use vibec_acp::util::{parse_iso8601_ms, sha256_hex};
 use vibec_acp::AcpManager;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
@@ -1097,4 +1100,934 @@ fn install_security_sha_traversal_limits_concurrency_and_old_version_cleanup() {
     assert!(v3.is_dir(), "new version must be kept");
 
     assert!(uninstall_agent(tmp.path(), &set, &[v1], "demo-agent").is_err());
+}
+
+#[test]
+fn legacy_chat_json_compat_and_defaults() {
+    let old_zero = json!({
+        "id": "c-old-0",
+        "agent": "fake",
+        "title": "旧空对话",
+        "issue": null,
+        "created": 1000,
+        "updated": 1000
+    });
+    let c0: Chat = serde_json::from_value(old_zero).unwrap();
+    assert_eq!(c0.status, "doing");
+    assert_eq!(c0.turns, 0);
+    assert_eq!(c0.pinned, 0);
+    assert_eq!(c0.ended, 0);
+    assert_eq!(c0.seen, 0);
+    assert_eq!(c0.model, "");
+    assert_eq!(c0.branch, "");
+    assert_eq!(c0.tokens.total, 0);
+    assert_eq!(c0.context.used, 0);
+    assert_eq!(c0.spent, 0);
+    assert!(c0.from.is_none());
+    assert_eq!(c0.source, "");
+    assert!(!c0.named);
+
+    let old_many = json!({
+        "id": "c-old-2",
+        "agent": "fake",
+        "title": "旧有轮对话",
+        "issue": 7,
+        "created": 1000,
+        "updated": 2000,
+        "session": "s-1",
+        "turns": 2
+    });
+    let c2: Chat = serde_json::from_value(old_many).unwrap();
+    assert_eq!(c2.status, "review");
+    assert_eq!(c2.issue, Some(7));
+    assert_eq!(c2.session, "s-1");
+}
+
+#[test]
+fn status_flow_chat_events_grouped_model_branch_tokens_and_usage_throttle() {
+    let data = TempDir::new("flow-data");
+    let proj = TempDir::new("flow-proj");
+    // 初始化 Git 仓库，验证 branch 记录
+    let _ = Command::new("git")
+        .args(["init", "-b", "feat/chat-mgmt"])
+        .current_dir(proj.path())
+        .status();
+
+    let (mgr, events) = make_mgr(data.path(), Duration::from_secs(10));
+    let agent_id = register_fake(&mgr, "Fake Flow", &["--grouped-models"], vec![]);
+    let chat = mgr.new_chat(proj.path(), &agent_id, None).unwrap();
+    assert_eq!(chat.title, "新对话");
+    assert_eq!(chat.status, "doing");
+
+    // 1. 正常发送（带 usage-burst 验证限流推送与结束落盘）
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "usage-burst 第一行\n第二行"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 1 end", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .any(|e| e["k"] == "turn" && e["state"] == "end")
+    });
+
+    let evs1 = events_of(&events, &chat.id);
+    let turn_start = evs1
+        .iter()
+        .find(|e| e["k"] == "turn" && e["state"] == "start")
+        .unwrap();
+    assert_eq!(turn_start["model"], "Small Grouped");
+
+    let chat_evs1: Vec<_> = evs1.iter().filter(|e| e["k"] == "chat").collect();
+    assert!(
+        chat_evs1.iter().any(|e| e["chat"]["status"] == "doing"),
+        "must emit doing status"
+    );
+    assert!(
+        chat_evs1.iter().any(|e| e["chat"]["status"] == "review"),
+        "must emit review status"
+    );
+    // usage-burst 在 ~50ms 内发 5 条 usage_update，限流下中途最多推 1 次 context!=0
+    let mid_usage_emits = chat_evs1
+        .iter()
+        .filter(|e| {
+            e["chat"]["status"] == "doing" && e["chat"]["context"]["used"].as_u64().unwrap_or(0) > 0
+        })
+        .count();
+    assert!(
+        mid_usage_emits <= 1,
+        "usage_update chat emits must be throttled, got {mid_usage_emits}"
+    );
+
+    let after1 = store::load_chat(proj.path(), &chat.id).unwrap();
+    assert_eq!(after1.status, "review");
+    assert!(after1.ended > 0);
+    assert_eq!(after1.model, "Small Grouped");
+    assert_eq!(after1.branch, "feat/chat-mgmt");
+    assert_eq!(after1.tokens.input, 50);
+    assert_eq!(after1.tokens.output, 10);
+    assert_eq!(after1.tokens.total, 60);
+    assert_eq!(after1.context.used, 50);
+    assert_eq!(after1.context.size, 1000);
+    assert_eq!(after1.turns, 1);
+
+    // 切换分组模型选项，验证 {k:"chat"} 更新 model
+    mgr.option(&chat.id, "llm", json!("big")).unwrap();
+    assert_eq!(
+        store::load_chat(proj.path(), &chat.id).unwrap().model,
+        "Big Grouped"
+    );
+
+    // 2. 标为 done 后再发消息回到 doing，并在第二轮出错（无 totalTokens 时按四项之和累加）
+    let marked = mgr
+        .mark(
+            proj.path(),
+            vec![chat.id.clone()],
+            ChatMarkChange {
+                status: Some("done".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(marked[0].status, "done");
+
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "nomid-body"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 2 end", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 2
+    });
+    let after2 = store::load_chat(proj.path(), &chat.id).unwrap();
+    assert_eq!(after2.status, "review");
+    assert_eq!(after2.tokens.input, 60);
+    assert_eq!(after2.tokens.output, 15);
+    assert_eq!(after2.tokens.total, 75);
+    assert_eq!(after2.model, "Big Grouped");
+
+    // 3. 进程中途崩溃退出 -> 置 review、更新 ended、推 {k:"chat"}
+    let prev_ended = after2.ended;
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "崩"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "crash closed", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .any(|e| e["k"] == "state" && e["state"] == "closed")
+    });
+    let after_crash = store::load_chat(proj.path(), &chat.id).unwrap();
+    assert_eq!(after_crash.status, "review");
+    assert!(after_crash.ended >= prev_ended);
+    assert_eq!(after_crash.turns, 3);
+
+    // 4. RPC 出错路径（require-auth 未登录时发送）
+    let auth_id = register_fake(&mgr, "Fake TurnErr", &["--require-auth"], vec![]);
+    let c_auth = mgr.new_chat(proj.path(), &auth_id, None).unwrap();
+    mgr.start(proj.path(), &c_auth.id).unwrap();
+    wait_for(Duration::from_secs(10), "need auth", || {
+        events_of(&events, &c_auth.id)
+            .iter()
+            .any(|e| e["k"] == "state" && e["auth"] == true)
+    });
+    // 未登录直接 send 会返回错误且不破坏记录
+    assert!(mgr
+        .send(
+            proj.path(),
+            &c_auth.id,
+            vec![json!({"type": "text", "text": "hi"})]
+        )
+        .is_err());
+
+    mgr.stop(&chat.id);
+}
+
+#[test]
+fn auto_naming_rename_and_issue_skip() {
+    let data = TempDir::new("name-data");
+    let proj = TempDir::new("name-proj");
+    let (mgr, events) = make_mgr(data.path(), Duration::from_secs(10));
+    let agent_id = register_fake(&mgr, "Fake Name", &[], vec![]);
+
+    // 1. 普通对话：第一行超过 40 字自动截断，session_info_update 覆盖；rename 后不再被覆盖
+    let chat = mgr.new_chat(proj.path(), &agent_id, None).unwrap();
+    let long_first = format!("  {}  \n第二行不要", "甲".repeat(50));
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": long_first})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 1 end", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .any(|e| e["k"] == "turn" && e["state"] == "end")
+    });
+    let after_first = store::load_chat(proj.path(), &chat.id).unwrap();
+    assert_eq!(after_first.title.chars().count(), 40);
+    assert!(!after_first.named);
+
+    // 发 rich 会推 session_info_update("Rich Demo Title")
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "rich"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "auto title updated", || {
+        store::load_chat(proj.path(), &chat.id).unwrap().title == "Rich Demo Title"
+    });
+
+    // 用户手动改名 -> named = true，并推 {k:"chat"}
+    let renamed = mgr.rename_chat(proj.path(), &chat.id, "我的名字").unwrap();
+    assert!(renamed.named);
+    assert_eq!(renamed.title, "我的名字");
+    assert!(events_of(&events, &chat.id).iter().any(|e| e["k"] == "chat"
+        && e["chat"]["title"] == "我的名字"
+        && e["chat"]["named"] == true));
+
+    // 再触发 session_info_update 不能覆盖
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "rich"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 3 end", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 3
+    });
+    assert_eq!(
+        store::load_chat(proj.path(), &chat.id).unwrap().title,
+        "我的名字"
+    );
+
+    // 2. 属于某个需求的对话不自动改名
+    let issue_chat = mgr.new_chat(proj.path(), &agent_id, Some(42)).unwrap();
+    let orig_title = issue_chat.title.clone();
+    mgr.send(
+        proj.path(),
+        &issue_chat.id,
+        vec![json!({"type": "text", "text": "rich"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "issue chat turn end", || {
+        events_of(&events, &issue_chat.id)
+            .iter()
+            .any(|e| e["k"] == "turn" && e["state"] == "end")
+    });
+    assert_eq!(
+        store::load_chat(proj.path(), &issue_chat.id).unwrap().title,
+        orig_title
+    );
+
+    mgr.stop(&chat.id);
+    mgr.stop(&issue_chat.id);
+}
+
+#[test]
+fn mark_multiple_keeps_updated_and_validates_status() {
+    let data = TempDir::new("mark-data");
+    let proj = TempDir::new("mark-proj");
+    let (mgr, events) = make_mgr(data.path(), Duration::from_secs(5));
+    let mut c1 = mgr.new_chat(proj.path(), "fake", None).unwrap();
+    let mut c2 = mgr.new_chat(proj.path(), "fake", None).unwrap();
+    c1.updated = 123_456;
+    c1.ended = 500_000;
+    c2.updated = 234_567;
+    c2.ended = 600_000;
+    store::save_chat(proj.path(), &c1).unwrap();
+    store::save_chat(proj.path(), &c2).unwrap();
+
+    assert!(mgr
+        .mark(
+            proj.path(),
+            vec![c1.id.clone()],
+            ChatMarkChange {
+                status: Some("invalid".to_string()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+
+    let res = mgr
+        .mark(
+            proj.path(),
+            vec![c1.id.clone(), c2.id.clone()],
+            ChatMarkChange {
+                status: Some("done".to_string()),
+                pinned: Some(true),
+                seen: Some(true),
+            },
+        )
+        .unwrap();
+    assert_eq!(res.len(), 2);
+    assert_eq!(res[0].updated, 123_456);
+    assert_eq!(res[1].updated, 234_567);
+    assert_eq!(res[0].status, "done");
+    assert!(res[0].pinned > 0);
+    assert!(res[0].seen >= res[0].ended);
+    let pin_ts = res[0].pinned;
+    let again = mgr
+        .mark(
+            proj.path(),
+            vec![c1.id.clone()],
+            ChatMarkChange {
+                pinned: Some(true),
+                seen: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        again[0].pinned, pin_ts,
+        "re-pinning preserves original timestamp"
+    );
+    assert_eq!(again[0].seen, 0);
+    assert!(events_of(&events, &c1.id)
+        .iter()
+        .any(|e| e["k"] == "chat" && e["chat"]["status"] == "done"));
+}
+
+#[test]
+fn search_chinese_english_split_chunks_utf8_and_200_chats() {
+    let data = TempDir::new("search-data");
+    let proj = TempDir::new("search-proj");
+    let (mgr, _) = make_mgr(data.path(), Duration::from_secs(5));
+
+    let c = mgr.new_chat(proj.path(), "fake", None).unwrap();
+    let prefix = "前置中文测试文本".repeat(12);
+    let suffix = "后续中文测试文本".repeat(12);
+    let log_lines = vec![
+        json!({"k":"user","t":1,"blocks":[{"type":"text","text":"请问 AlphaBeta 怎么用"}]}),
+        json!({"k":"up","t":2,"u":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"THINK_SECRET"}}}),
+        json!({"k":"up","t":3,"u":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"前半段"}}}),
+        json!({"k":"up","t":4,"u":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"后半段"}}}),
+        json!({"k":"up","t":5,"u":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"exec","rawOutput":"TOOL_SECRET"}}),
+        json!({"k":"up","t":6,"u":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"隔离后片段"}}}),
+        json!({"k":"user","t":7,"blocks":[{"type":"text","text": format!("{prefix}关键目标词\n换一行{suffix}")}]}),
+        json!({"k":"up","t":8,"u":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hit one ALPHABETA, hit two alphabeta, hit three AlphaBeta, hit four AlphaBeta"}}}),
+    ];
+    let log_path = store::chat_log_path(proj.path(), &c.id);
+    fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+    let mut text = String::new();
+    for line in log_lines {
+        text.push_str(&line.to_string());
+        text.push('\n');
+    }
+    fs::write(&log_path, text).unwrap();
+
+    // 不搜思考和工具输出
+    assert!(mgr.search(proj.path(), "THINK_SECRET").unwrap().is_empty());
+    assert!(mgr.search(proj.path(), "TOOL_SECRET").unwrap().is_empty());
+    // 相邻同类片段先拼再搜
+    let merged_hits = mgr.search(proj.path(), "前半段后半段").unwrap();
+    assert_eq!(merged_hits.len(), 1);
+    assert_eq!(merged_hits[0].hits[0].who, "agent");
+    // 被工具调用隔开的片段不能拼在一起搜到
+    assert!(mgr
+        .search(proj.path(), "后半段隔离后片段")
+        .unwrap()
+        .is_empty());
+    assert_eq!(mgr.search(proj.path(), "隔离后片段").unwrap().len(), 1);
+    // 英文不分大小写 + 每对话最多 3 处
+    let en_hits = mgr.search(proj.path(), "alphabeta").unwrap();
+    assert_eq!(en_hits.len(), 1);
+    assert_eq!(en_hits[0].hits.len(), 3);
+    assert_eq!(en_hits[0].hits[0].turn, 0);
+    assert_eq!(en_hits[0].hits[0].who, "user");
+    // 中文摘录按字符边界截断且压成单行
+    let zh_hits = mgr.search(proj.path(), "关键目标词").unwrap();
+    assert_eq!(zh_hits.len(), 1);
+    let excerpt = &zh_hits[0].hits[0].text;
+    assert!(excerpt.contains("关键目标词"));
+    assert!(!excerpt.contains('\n'));
+    assert!(excerpt.starts_with('…') && excerpt.ends_with('…'));
+
+    // 200 个对话性能与 50 个结果上限
+    for i in 0..200 {
+        let mc = mgr.new_chat(proj.path(), "fake", None).unwrap();
+        let p = store::chat_log_path(proj.path(), &mc.id);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let body = format!(
+            "{}\n{}\n",
+            json!({"k":"user","t":1,"blocks":[{"type":"text","text": format!("needle-{i} 共同关键字")}]}),
+            json!({"k":"up","t":2,"u":{"sessionUpdate":"tool_call","toolCallId":"big","rawOutput":"x".repeat(4096)}})
+        );
+        fs::write(p, body).unwrap();
+    }
+    let start = Instant::now();
+    let many = mgr.search(proj.path(), "共同关键字").unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "searching 200 chats took too long: {:?}",
+        start.elapsed()
+    );
+    assert_eq!(many.len(), 50);
+}
+
+#[test]
+fn fork_tail_middle_meta_images_close_and_reject_cleanup() {
+    let data = TempDir::new("fork-data");
+    let proj = TempDir::new("fork-proj");
+    let rec_file = data.path().join("fork_records.jsonl");
+    let (mgr, events) = make_mgr(data.path(), Duration::from_secs(10));
+    let agent_id = register_fake(
+        &mgr,
+        "Fake Fork",
+        &[],
+        vec![("FAKE_RECORD_FILE", rec_file.to_str().unwrap())],
+    );
+
+    let chat = mgr.new_chat(proj.path(), &agent_id, Some(9)).unwrap();
+    let png = b"\x89PNG\r\n\x1a\nforkpic";
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+
+    // turn 0: dup-body (带图片 + messageId "m-dup:segment:2")
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![
+            json!({"type": "text", "text": "dup-body 0"}),
+            json!({"type": "image", "mimeType": "image/png", "data": b64}),
+        ],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 0", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 1
+    });
+
+    // turn 1: dup-body (重复正文，用于验证 messageOccurrence == 2)
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "dup-body 1"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 1", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 2
+    });
+
+    // turn 2: nomid-body (无 messageId 有正文)
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "nomid-body"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 2", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 3
+    });
+
+    // turn 3: nomid-empty (既无 messageId 也无正文)
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "nomid-empty"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 3", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 4
+    });
+
+    // 停掉后验证 fork 会自动启动
+    mgr.stop(&chat.id);
+    // 1. 从中间分叉 turn 1（重复正文 -> occurrence=2，去掉 :segment:2）
+    let forked_mid = mgr.fork(proj.path(), &chat.id, Some(1)).unwrap();
+    assert_eq!(forked_mid.agent, chat.agent);
+    assert_eq!(forked_mid.issue, Some(9));
+    assert_eq!(forked_mid.turns, 2);
+    assert_eq!(forked_mid.tokens.total, 0);
+    assert_eq!(forked_mid.spent, 0);
+    assert!(forked_mid.title.ends_with("（分叉）"));
+    assert_eq!(forked_mid.from.as_ref().unwrap().chat, chat.id);
+    assert_eq!(forked_mid.from.as_ref().unwrap().turn, 1);
+
+    // 验证图片已复制且日志里路径改写成了新 id
+    let mid_log = store::read_chat_log(proj.path(), &forked_mid.id);
+    let user0 = mid_log.iter().find(|e| e["k"] == "user").unwrap();
+    let new_pic_path = user0["blocks"][1]["path"].as_str().unwrap();
+    assert!(new_pic_path.starts_with(&format!(".vibec/issues/chats/{}/pics/", forked_mid.id)));
+    assert_eq!(fs::read(proj.path().join(new_pic_path)).unwrap(), png);
+    // 截断只保留 2 轮 user 事件
+    assert_eq!(mid_log.iter().filter(|e| e["k"] == "user").count(), 2);
+
+    // 校验发出的 session/fork _meta 和随后的 session/close
+    let rec_text = fs::read_to_string(&rec_file).unwrap();
+    let recs: Vec<Value> = rec_text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let fork_req = &recs[0];
+    assert_eq!(fork_req["method"], "session/fork");
+    let meta = &fork_req["params"]["_meta"]["jetbrains"]["air"]["fork"];
+    assert_eq!(meta["version"], 1);
+    assert_eq!(meta["messageId"], "m-dup");
+    assert_eq!(
+        meta["messageFingerprint"],
+        format!("sha256:{}", sha256_hex(b"duplicate-text"))
+    );
+    assert_eq!(meta["messageOccurrence"], 2);
+    assert_eq!(recs[1]["method"], "session/close");
+    assert_eq!(recs[1]["params"]["sessionId"], forked_mid.session);
+
+    // 2. 无 messageId 但有正文 -> messageId = "turn-2"
+    let _forked_nomid = mgr.fork(proj.path(), &chat.id, Some(2)).unwrap();
+    let recs2: Vec<Value> = fs::read_to_string(&rec_file)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let f2 = recs2
+        .iter()
+        .filter(|r| r["method"] == "session/fork")
+        .nth(1)
+        .unwrap();
+    assert_eq!(
+        f2["params"]["_meta"]["jetbrains"]["air"]["fork"]["messageId"],
+        "turn-2"
+    );
+
+    // 3. 无 messageId 也无正文（先把 turn 4 追加在后面，让 turn 3 成为中间轮）
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "nomid-body"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 4", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 5
+    });
+    assert!(mgr.fork(proj.path(), &chat.id, Some(3)).is_err());
+
+    // 4. 从最后分叉（turn=None）不带 _meta
+    let forked_tail = mgr.fork(proj.path(), &chat.id, None).unwrap();
+    let recs3: Vec<Value> = fs::read_to_string(&rec_file)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let tail_req = recs3
+        .iter()
+        .rfind(|r| r["method"] == "session/fork")
+        .unwrap();
+    assert!(tail_req["params"].get("_meta").is_none());
+
+    // 对已经带（分叉）后缀的对话再分叉不重复加后缀
+    let forked_twice = mgr.fork(proj.path(), &forked_tail.id, None).unwrap();
+    assert_eq!(forked_twice.title, forked_tail.title);
+
+    // 5. 正在 Running 时拒绝分叉
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "慢"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "slow started", || {
+        events_of(&events, &chat.id).iter().any(|e| {
+            e["k"] == "up"
+                && e["u"]["content"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("tick-0"))
+        })
+    });
+    assert!(mgr.fork(proj.path(), &chat.id, None).is_err());
+    mgr.stop(&chat.id);
+    mgr.stop(&forked_tail.id);
+
+    // 6. Agent 不支持 fork -> 报错
+    let no_fork_id = register_fake(&mgr, "Fake NoFork", &["--no-fork"], vec![]);
+    let c_nf = mgr.new_chat(proj.path(), &no_fork_id, None).unwrap();
+    assert!(mgr.fork(proj.path(), &c_nf.id, None).is_err());
+    mgr.stop(&c_nf.id);
+
+    // 7. Agent 拒绝 fork -> 报错且不留半成品目录
+    let rej_id = register_fake(&mgr, "Fake RejectFork", &["--reject-fork"], vec![]);
+    let c_rej = mgr.new_chat(proj.path(), &rej_id, None).unwrap();
+    let before_count = mgr.list(proj.path()).unwrap().len();
+    assert!(mgr.fork(proj.path(), &c_rej.id, None).is_err());
+    assert_eq!(mgr.list(proj.path()).unwrap().len(), before_count);
+    let dir_count = fs::read_dir(store::chats_dir(proj.path())).unwrap().count();
+    assert_eq!(dir_count, before_count);
+    mgr.stop(&c_rej.id);
+}
+
+#[test]
+fn sessions_pagination_cwd_filter_known_and_auth() {
+    let data = TempDir::new("list-data");
+    let proj = TempDir::new("list-proj");
+    let list_file = data.path().join("sessions.json");
+    let proj_slash = vibec_acp::util::normalize_slash(proj.path());
+    let proj_variant = if cfg!(windows) {
+        proj_slash.replace('/', "\\").to_ascii_lowercase() + "\\"
+    } else {
+        proj_slash.clone() + "/"
+    };
+    let entries = json!([
+        { "sessionId": "import-sess-1", "cwd": proj_variant, "title": "第一条", "updatedAt": "2026-01-02T03:04:05.000Z" },
+        { "sessionId": "import-other", "cwd": "C:/other/workspace", "title": "别的项目", "updatedAt": "2026-01-05T00:00:00Z" },
+        { "sessionId": "import-sess-2", "cwd": proj_slash, "title": "", "updatedAt": "2026-01-03T04:05:06Z" }
+    ]);
+    fs::write(&list_file, entries.to_string()).unwrap();
+
+    let (mgr, _) = make_mgr(data.path(), Duration::from_secs(10));
+    let agent_id = register_fake(
+        &mgr,
+        "Fake List",
+        &[],
+        vec![
+            ("FAKE_LIST_FILE", list_file.to_str().unwrap()),
+            ("FAKE_LIST_PAGE_SIZE", "1"),
+        ],
+    );
+
+    // 已有对话匹配 known
+    let mut existing = mgr.new_chat(proj.path(), &agent_id, None).unwrap();
+    existing.session = "import-sess-1".to_string();
+    store::save_chat(proj.path(), &existing).unwrap();
+
+    let list = mgr.sessions(proj.path(), &agent_id).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].session, "import-sess-2");
+    assert_eq!(
+        list[0].updated,
+        parse_iso8601_ms("2026-01-03T04:05:06Z").unwrap()
+    );
+    assert!(list[0].known.is_none());
+    assert_eq!(list[1].session, "import-sess-1");
+    assert_eq!(list[1].known.as_deref(), Some(existing.id.as_str()));
+
+    // 需要登录时返回可读错误
+    let auth_id = register_fake(&mgr, "Fake ListAuth", &["--require-list-auth"], vec![]);
+    let err = mgr.sessions(proj.path(), &auth_id).unwrap_err();
+    assert!(err.contains("登录"), "expected login error, got: {err}");
+}
+
+#[test]
+fn import_multiple_partial_fail_images_timestamps_and_late_updates() {
+    let data = TempDir::new("imp-data");
+    let proj = TempDir::new("imp-proj");
+    let (mgr, _) = make_mgr(data.path(), Duration::from_secs(10));
+    let agent_id = register_fake(
+        &mgr,
+        "Fake Import",
+        &[],
+        vec![("FAKE_LOAD_FAIL", "import-sess-fail")],
+    );
+
+    let mut existing = mgr.new_chat(proj.path(), &agent_id, None).unwrap();
+    existing.session = "import-sess-known".to_string();
+    store::save_chat(proj.path(), &existing).unwrap();
+
+    let progress = Arc::new(Mutex::new(Vec::new()));
+    let prog_cb = progress.clone();
+    let ts1 = parse_iso8601_ms("2026-01-02T03:04:05Z").unwrap();
+    let ts2 = parse_iso8601_ms("2026-01-03T04:05:06Z").unwrap();
+    let res = mgr
+        .import_sessions(
+            proj.path(),
+            &agent_id,
+            vec![
+                ImportSessionItem {
+                    session: "import-sess-known".to_string(),
+                    title: "ignored".to_string(),
+                    updated: ts1,
+                },
+                ImportSessionItem {
+                    session: "import-sess-ts".to_string(),
+                    title: String::new(),
+                    updated: ts1,
+                },
+                ImportSessionItem {
+                    session: "import-sess-late".to_string(),
+                    title: "Late Tail".to_string(),
+                    updated: ts2,
+                },
+                ImportSessionItem {
+                    session: "import-sess-fail".to_string(),
+                    title: "Should Fail".to_string(),
+                    updated: ts2,
+                },
+            ],
+            move |p| prog_cb.lock().unwrap().push((p.done, p.total)),
+        )
+        .unwrap();
+
+    assert_eq!(res.done.len(), 3);
+    assert_eq!(res.failed.len(), 1);
+    assert_eq!(res.failed[0].session, "import-sess-fail");
+    assert_eq!(
+        *progress.lock().unwrap(),
+        vec![(1, 4), (2, 4), (3, 4), (4, 4)]
+    );
+    // 失败的不留半成品目录：原有 1 个 + 成功新建 2 个 = 3 个
+    assert_eq!(
+        fs::read_dir(store::chats_dir(proj.path())).unwrap().count(),
+        3
+    );
+
+    // known 返回已有的那个
+    assert_eq!(res.done[0].id, existing.id);
+
+    // import-sess-ts：无标题时用第一句话；时间戳不写成现在；图片已落盘
+    let c_ts = &res.done[1];
+    assert_eq!(c_ts.source, "import");
+    assert_eq!(c_ts.status, "review");
+    assert_eq!(c_ts.created, ts1);
+    assert_eq!(c_ts.updated, ts1);
+    assert_eq!(c_ts.ended, ts1);
+    assert_eq!(c_ts.seen, ts1);
+    assert_eq!(c_ts.turns, 2);
+    assert!(c_ts.title.contains("导入第一句"));
+    let log_ts = store::read_chat_log(proj.path(), &c_ts.id);
+    let u0 = log_ts.iter().find(|e| e["k"] == "user").unwrap();
+    assert_eq!(
+        u0["t"].as_i64(),
+        Some(parse_iso8601_ms("2026-01-02T01:00:00Z").unwrap())
+    );
+    let blocks = u0["blocks"].as_array().unwrap();
+    assert_eq!(blocks[0]["text"], "导入第一句 补充说明");
+    assert_eq!(blocks[1]["type"], "image");
+    let pic_path = blocks[1]["path"].as_str().unwrap();
+    assert!(proj.path().join(pic_path).is_file());
+    assert_eq!(blocks[2]["type"], "resource_link");
+
+    // import-sess-late：响应先于最后 update 到达（120ms < 300ms 静默窗）仍能收齐
+    let c_late = &res.done[2];
+    let log_late = store::read_chat_log(proj.path(), &c_late.id);
+    assert!(log_late.iter().any(|e| {
+        e["k"] == "up"
+            && e["u"]["content"]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("LATE_REPLAY_TAIL"))
+    }));
+
+    // 不支持 load 的 Agent 导入报错
+    let no_load_id = register_fake(&mgr, "Fake NoLoad", &["--no-resume"], vec![]);
+    let err = mgr
+        .import_sessions(
+            proj.path(),
+            &no_load_id,
+            vec![ImportSessionItem {
+                session: "import-sess-1".to_string(),
+                title: "x".to_string(),
+                updated: ts1,
+            }],
+            |_| {},
+        )
+        .unwrap_err();
+    assert!(err.contains("不支持加载"), "unexpected err: {err}");
+}
+
+#[test]
+fn path_image_blocks_same_cross_and_reject_traversal() {
+    let proj = TempDir::new("pathimg-proj");
+    let c1 = store::create_chat(proj.path(), "fake", None).unwrap();
+    let c2 = store::create_chat(proj.path(), "fake", None).unwrap();
+    let png = b"\x89PNG\r\n\x1a\nhello";
+    let pics1 = store::chat_pics_dir(proj.path(), &c1.id);
+    fs::create_dir_all(&pics1).unwrap();
+    fs::write(pics1.join("1.png"), png).unwrap();
+    let rel = format!(".vibec/issues/chats/{}/pics/1.png", c1.id);
+
+    // 同对话引用
+    let (agent1, log1) = store::prepare_user_blocks(
+        proj.path(),
+        &c1.id,
+        vec![json!({"type": "image", "mimeType": "image/png", "path": rel})],
+    )
+    .unwrap();
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(agent1[0]["data"].as_str().unwrap())
+            .unwrap(),
+        png
+    );
+    assert!(agent1[0].get("path").is_none());
+    assert_eq!(log1[0]["path"].as_str(), Some(rel.as_str()));
+
+    // 跨对话引用 -> 复制到 c2 的 pics
+    let (_, log2) = store::prepare_user_blocks(
+        proj.path(),
+        &c2.id,
+        vec![json!({"type": "image", "mimeType": "image/png", "path": rel})],
+    )
+    .unwrap();
+    let copied = log2[0]["path"].as_str().unwrap();
+    assert!(copied.starts_with(&format!(".vibec/issues/chats/{}/pics/", c2.id)));
+    assert_eq!(fs::read(proj.path().join(copied)).unwrap(), png);
+
+    // 越界 / 非法路径一律拒绝
+    let abs = proj.path().join(&rel).to_string_lossy().into_owned();
+    let bad_paths = [
+        format!(".vibec/issues/chats/{}/pics/../chat.json", c1.id),
+        format!(".vibec/issues/chats/{}/chat.json", c1.id),
+        "../secret.png".to_string(),
+        abs,
+    ];
+    for bad in bad_paths {
+        assert!(
+            store::prepare_user_blocks(
+                proj.path(),
+                &c1.id,
+                vec![json!({"type": "image", "mimeType": "image/png", "path": bad})],
+            )
+            .is_err(),
+            "should reject bad image path: {bad}"
+        );
+    }
+}
+
+#[test]
+fn caps_persistence_and_rich_trigger() {
+    let data = TempDir::new("caps-data");
+    let proj = TempDir::new("caps-proj");
+    let (mgr, events) = make_mgr(data.path(), Duration::from_secs(10));
+    let agent_id = register_fake(&mgr, "Fake Caps", &[], vec![]);
+    let chat = mgr.new_chat(proj.path(), &agent_id, None).unwrap();
+
+    // 握手前 can 为 None
+    let a_before = mgr
+        .agents(false)
+        .into_iter()
+        .find(|a| a.id == agent_id)
+        .unwrap();
+    assert!(a_before.can.is_none());
+    assert!(mgr.open_chat(proj.path(), &chat.id).unwrap().can.is_none());
+
+    // 发 rich：同时验证 caps.json 落盘与 rich 各种事件/usage
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "rich"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "rich turn end", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .any(|e| e["k"] == "turn" && e["state"] == "end")
+    });
+
+    let expected = AgentCan {
+        fork: true,
+        list: true,
+        load: true,
+        resume: true,
+    };
+    let a_after = mgr
+        .agents(false)
+        .into_iter()
+        .find(|a| a.id == agent_id)
+        .unwrap();
+    assert_eq!(a_after.can, Some(expected));
+    assert!(data.path().join("agents").join("caps.json").is_file());
+
+    let opened = mgr.open_chat(proj.path(), &chat.id).unwrap();
+    assert_eq!(opened.can, Some(expected));
+    assert_eq!(opened.chat.title, "Rich Demo Title");
+    assert_eq!(opened.chat.tokens.input, 120);
+    assert_eq!(opened.chat.tokens.output, 45);
+    assert_eq!(opened.chat.tokens.cache_read, 30);
+    assert_eq!(opened.chat.tokens.cache_write, 10);
+    assert_eq!(opened.chat.tokens.total, 205);
+    assert!(opened.events.iter().any(|e| {
+        e["k"] == "up"
+            && e["u"]["toolCallId"] == "rich_exec_2"
+            && e["u"]["status"] == "failed"
+            && e["u"]["rawOutput"]["exitCode"] == 1
+    }));
+    assert!(opened.events.iter().any(|e| {
+        e["k"] == "up"
+            && e["u"]["toolCallId"] == "rich_edit_1"
+            && e["u"]["content"][0]["type"] == "diff"
+    }));
+    assert!(opened.events.iter().any(|e| {
+        e["k"] == "up"
+            && e["u"]["toolCallId"] == "rich_sub_1"
+            && e["u"]["_meta"]["claudeCode"]["toolName"] == "Task"
+    }));
+    assert_eq!(
+        opened
+            .events
+            .iter()
+            .filter(|e| {
+                e["k"] == "up" && e["u"]["_meta"]["claudeCode"]["parentToolUseId"] == "rich_sub_1"
+            })
+            .count(),
+        2
+    );
+    mgr.stop(&chat.id);
 }

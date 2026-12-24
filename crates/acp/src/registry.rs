@@ -2,7 +2,7 @@
 
 use crate::env_tools::{find_node_22, find_system_agent, find_uv, system_spec};
 use crate::svg::sanitize_svg;
-use crate::types::{Agent, CustomAgentInput, Installed};
+use crate::types::{Agent, AgentCan, CustomAgentInput, Installed};
 use crate::util::{
     now_secs, safe_join_inside, sanitize_rel_path, slugify_id, strip_verbatim, validate_agent_id,
     validate_env_pairs, validate_https_url, validate_registry_id, validate_version, write_atomic,
@@ -159,6 +159,12 @@ fn custom_path(data_dir: &Path) -> PathBuf {
 fn defaults_path(data_dir: &Path) -> PathBuf {
     agents_dir(data_dir).join("defaults.json")
 }
+
+fn caps_path(data_dir: &Path) -> PathBuf {
+    agents_dir(data_dir).join("caps.json")
+}
+
+static CAPS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub const INSTALL_META_FILE: &str = ".vibec-install.json";
 
@@ -768,7 +774,8 @@ pub fn upsert_custom_agent(data_dir: &Path, input: CustomAgentInput) -> Result<A
 
     let state = load_state(data_dir);
     let st = state.agents.get(&id);
-    Ok(custom_to_agent(&rec, st))
+    let can = get_agent_caps(data_dir, &id);
+    Ok(custom_to_agent(&rec, st, can))
 }
 
 pub fn remove_custom_agent(data_dir: &Path, id: &str) -> Result<(), String> {
@@ -791,6 +798,8 @@ pub fn remove_custom_agent(data_dir: &Path, id: &str) -> Result<(), String> {
     if defs.remove(id).is_some() {
         let _ = save_defaults(data_dir, &defs);
     }
+
+    let _ = remove_agent_caps(data_dir, id);
     Ok(())
 }
 
@@ -828,6 +837,42 @@ pub fn save_default_option(
 
 pub fn get_agent_defaults(data_dir: &Path, agent_id: &str) -> BTreeMap<String, Value> {
     load_defaults(data_dir).remove(agent_id).unwrap_or_default()
+}
+
+pub fn load_caps(data_dir: &Path) -> BTreeMap<String, AgentCan> {
+    let Ok(text) = fs::read_to_string(caps_path(data_dir)) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+fn save_caps(data_dir: &Path, caps: &BTreeMap<String, AgentCan>) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(caps)
+        .map_err(|e| tr!("保存 Agent 能力失败：{e}", "Failed to save agent caps: {e}"))?;
+    write_atomic(&caps_path(data_dir), &bytes)
+}
+
+pub fn save_agent_caps(data_dir: &Path, agent_id: &str, can: AgentCan) -> Result<(), String> {
+    if agent_id.trim().is_empty() {
+        return Ok(());
+    }
+    let _guard = CAPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut caps = load_caps(data_dir);
+    caps.insert(agent_id.to_string(), can);
+    save_caps(data_dir, &caps)
+}
+
+pub fn get_agent_caps(data_dir: &Path, agent_id: &str) -> Option<AgentCan> {
+    load_caps(data_dir).get(agent_id).copied()
+}
+
+fn remove_agent_caps(data_dir: &Path, agent_id: &str) -> Result<(), String> {
+    let _guard = CAPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut caps = load_caps(data_dir);
+    if caps.remove(agent_id).is_some() {
+        save_caps(data_dir, &caps)?;
+    }
+    Ok(())
 }
 
 /// 在 `data_dir/agents/<id>/` 下查找有效的托管安装版本（优先 `state.active_version`）。
@@ -885,7 +930,11 @@ fn read_valid_install_meta(dir: &Path) -> Option<InstallMeta> {
     }
 }
 
-fn custom_to_agent(rec: &CustomAgentRecord, st: Option<&AgentStateRecord>) -> Agent {
+fn custom_to_agent(
+    rec: &CustomAgentRecord,
+    st: Option<&AgentStateRecord>,
+    can: Option<AgentCan>,
+) -> Agent {
     let enabled = st.is_none_or(|s| s.enabled);
     Agent {
         id: rec.id.clone(),
@@ -905,6 +954,7 @@ fn custom_to_agent(rec: &CustomAgentRecord, st: Option<&AgentStateRecord>) -> Ag
         env: rec.env.clone(),
         command: rec.command.clone(),
         args: rec.args.clone(),
+        can,
     }
 }
 
@@ -912,6 +962,7 @@ fn custom_to_agent(rec: &CustomAgentRecord, st: Option<&AgentStateRecord>) -> Ag
 pub fn list_agents(data_dir: &Path, refresh: bool, allow_network: bool) -> Vec<Agent> {
     let (reg_agents, icons) = load_registry(data_dir, refresh, allow_network);
     let state = load_state(data_dir);
+    let caps = load_caps(data_dir);
     let has_node_22 = find_node_22().is_some();
     let has_uv = find_uv().is_some();
 
@@ -981,12 +1032,14 @@ pub fn list_agents(data_dir: &Path, refresh: bool, allow_network: bool) -> Vec<A
             env,
             command,
             args,
+            can: caps.get(&ra.id).copied(),
         });
     }
 
     for rec in load_custom_agents(data_dir) {
         let st = state.agents.get(&rec.id);
-        out.push(custom_to_agent(&rec, st));
+        let can = caps.get(&rec.id).copied();
+        out.push(custom_to_agent(&rec, st, can));
     }
 
     out

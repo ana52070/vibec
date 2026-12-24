@@ -13,6 +13,8 @@ pub mod util;
 
 pub use session::{AcpManager, EventSink, LogSink, DEFAULT_INIT_TIMEOUT};
 pub use types::{
-    Agent, Chat, ChatEventEnvelope, CustomAgentInput, Installed, OpenChatResult, Progress,
+    Agent, AgentCan, Chat, ChatContext, ChatEventEnvelope, ChatForkFrom, ChatMarkChange,
+    ChatSearchMatch, ChatSearchResult, ChatTokens, CustomAgentInput, ImportFailed, ImportProgress,
+    ImportResult, ImportSessionItem, Installed, OpenChatResult, Progress, RemoteSession,
     TerminalCommand,
 };

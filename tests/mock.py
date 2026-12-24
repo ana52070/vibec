@@ -434,7 +434,7 @@ def start(pw, d=None, recent=True, size=(1480, 920), motion=False, lang="zh-CN",
         reduced_motion="no-preference" if motion else "reduce",
     )
     p = c.new_page()
-    p.set_default_timeout(5000)
+    p.set_default_timeout(15000 if os.environ.get("CI") else 5000)  # CI 的机器慢，5 秒不够
     errs = []
     p.on("pageerror", lambda e: errs.append(str(e)))
     p.on("console", lambda m: m.type == "error" and errs.append(m.text))

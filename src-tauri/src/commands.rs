@@ -100,6 +100,11 @@ macro_rules! commands {
                 crate::acp::chat_stop,
                 crate::acp::chat_rename,
                 crate::acp::chat_delete,
+                crate::acp::chat_mark,
+                crate::acp::chat_search,
+                crate::acp::chat_fork,
+                crate::acp::chat_sessions,
+                crate::acp::chat_import,
             ]);
             move |invoke| {
                 if !is_trusted_ipc(&invoke.message) {

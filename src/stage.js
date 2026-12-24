@@ -4,6 +4,7 @@ import { handButtons } from './plugins/builtin.js';
 import { api } from './api.js';
 import { app, attempt, current, draw, go, handPrompt, issueOf, openProject, prOf } from './app.js';
 import { canvas, second } from './canvas.js';
+import { stageChat } from './chat/panel.js';
 import { editor, host } from './editor.js';
 import { fileIcon, isImage } from './icons.js';
 import { stageIssues } from './issues.js';
@@ -63,6 +64,7 @@ export function drawStage(keep) {
   else if (w.type === 'git') stageGit(keep);
   else if (w.type === 'commit') stageCommit(keep);
   else if (w.type === 'file') stageFile();
+  else if (w.type === 'chat') stageChat();
   else stageCode(keep);
   if (keep) $('#page').scrollTop = at;
 }

@@ -6,7 +6,7 @@ import { _ } from '../i18n.js';
 import { card, refresh } from '../settings.js';
 import { $, ask, h, icon, iconButton, toast } from '../ui.js';
 import { agentsChanged, byHot, chats, loadAgents } from './store.js';
-import { agentFace } from './panel.js';
+import { agentFace } from './room.js';
 
 const going = new Map(); // 正在装的：id → {text, done, total}
 const put = a => {

@@ -3,6 +3,7 @@ import { _ } from './i18n.js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api } from './api.js';
 import { canvas } from './canvas.js';
+import { chatOf, chats } from './chat/store.js';
 import { editor } from './editor.js';
 import { drawNav, drawTop } from './nav.js';
 import { drawPanel, toggleAside } from './panel.js';
@@ -13,7 +14,7 @@ import { touchSymbols } from './symbols.js';
 import { lastTab, moveTabs } from './tabs.js';
 import { $, ask, copy, enter, hub, store, toast } from './ui.js';
 
-// where: code | new | git {hash} | commit {path} | file {path} | issues | issue {id, tab} | pr {id, n, tab}，都可以带 view：从哪个视角进来的
+// where: code | new | git {hash} | commit {path} | file {path} | issues | issue {id, tab} | pr {id, n, tab} | chat {id}，都可以带 view：从哪个视角进来的
 export const app = {
   root: '',
   project: null,
@@ -35,7 +36,7 @@ let stamp = {},
   spot = -1,
   depth = 400;
 const visible = list => list.filter(f => !f.startsWith('.vibec/')),
-  HOME = { git: 'git', commit: 'git', file: 'files' },
+  HOME = { git: 'git', commit: 'git', file: 'files', chat: 'ai' },
   same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export const viewOf = (w = app.where) => w.view || HOME[w.type] || 'canvas';
@@ -56,7 +57,8 @@ const valid = w =>
   !(
     (w.type === 'pr' && !prOf(w)) ||
     (w.type === 'issue' && !issueOf(w)) ||
-    (w.type === 'file' && w.path && !app.files.includes(w.path))
+    (w.type === 'file' && w.path && !app.files.includes(w.path)) ||
+    (w.type === 'chat' && w.id && chats.ready && !chatOf(w.id))
   );
 
 export async function openProject(path) {
@@ -64,7 +66,6 @@ export async function openProject(path) {
   if (editor.unsaved.length && !(await ask(_`还有没保存的文件`, editor.unsaved.join('、'), _`不保存，直接切换`)))
     return;
   closeSettings();
-  hub.moved?.();
   Object.assign(app, {
     root: p.root,
     project: p,
@@ -131,7 +132,6 @@ export function go(where, { replace } = {}) {
     where = { ...where, view: 'git' };
   const w = { ...where };
   if (w.view === (HOME[w.type] || 'canvas')) delete w.view;
-  if (!replace) hub.moved?.(); // 从铺满的对话里点文件、步骤：先让出中间
   if (same(w, app.where) && spot >= 0) return draw();
   if (replace && spot >= 0) trail[spot] = w;
   else {
@@ -162,7 +162,6 @@ export const move = d => {
   const k = step(d);
   if (k >= 0) {
     spot = k;
-    hub.moved?.();
     arrive(trail[k]);
   }
 };
@@ -178,6 +177,7 @@ export function goView(view) {
         git: { type: 'git' },
         canvas: { type: 'code' },
         files: { type: 'file', path: view === 'files' ? lastTab() : '' },
+        ai: { type: 'chat', id: chats.cur || undefined },
       }[view]),
     view,
   });
@@ -210,13 +210,20 @@ export function draw() {
   hub.changed?.();
 }
 // 换了一页才有过渡；同一页里刷新、换提交、换文件都不闪
-let page = '';
+let page = '',
+  talking = false; // 上一页是不是一个对话
 function turn(w) {
   const key = [app.root, viewOf(w), ['code', 'new'].includes(w.type) ? 'code' : w.type, w.id, w.n, w.tab].join('/');
-  if (key !== page && page)
-    for (const s of ['#bar', '#tabs', $('#stage').dataset.show === 'canvas' ? '#views' : '#page'])
-      enter($(s), 0, s === '#page' ? 8 : 0, 220);
+  if (key !== page && page) {
+    const talks = [talking, !!w.id && w.type === 'chat'];
+    if (talks[0] && talks[1])
+      enter($('#page .clist'), 0, 8, 220); // 换对话：标签条和输入框不动，只换正文
+    else
+      for (const s of ['#bar', '#tabs', $('#stage').dataset.show === 'canvas' ? '#views' : '#page'])
+        enter($(s), 0, s === '#page' ? 8 : 0, 220);
+  }
   page = key;
+  talking = w.type === 'chat' && !!w.id;
 }
 
 // ---------- 每 2 秒看一眼有没有变 ----------

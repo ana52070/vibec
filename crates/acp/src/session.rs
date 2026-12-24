@@ -9,11 +9,17 @@ use crate::protocol::{
 use crate::registry::{self, LaunchSpec};
 use crate::store::{self, prepare_user_blocks, state_event, truncate_tool_update, ChatLogWriter};
 use crate::types::{
-    Agent, Chat, ChatEventEnvelope, CustomAgentInput, OpenChatResult, Progress, TerminalCommand,
+    Agent, Chat, ChatContext, ChatEventEnvelope, ChatMarkChange, ChatSearchResult, ChatTokens,
+    CustomAgentInput, ImportFailed, ImportProgress, ImportResult, ImportSessionItem,
+    OpenChatResult, Progress, RemoteSession, TerminalCommand,
 };
-use crate::util::{now_ms, resolve_main_root, truncate_utf8, validate_chat_id};
+use crate::util::{
+    current_branch, now_ms, parse_iso8601_ms, paths_same_dir, resolve_main_root, truncate_utf8,
+    validate_chat_id, TempDirGuard,
+};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Stdio};
@@ -26,6 +32,11 @@ use vibec_lang::tr;
 pub const DEFAULT_INIT_TIMEOUT: Duration = Duration::from_secs(60);
 const OPTION_TIMEOUT: Duration = Duration::from_secs(30);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
+const CLOSE_FORK_TIMEOUT: Duration = Duration::from_secs(5);
+const IMPORT_IDLE_AFTER_REPLY: Duration = Duration::from_millis(300);
+const MAX_LIST_PAGES: usize = 20;
+const MAX_LIST_SESSIONS: usize = 1000;
+const USAGE_CHAT_EMIT_INTERVAL: Duration = Duration::from_secs(1);
 const CANCEL_REPLY_PERMISSION: &str = "cancelled";
 
 pub type EventSink = Arc<dyn Fn(ChatEventEnvelope) + Send + Sync + 'static>;
@@ -87,11 +98,16 @@ struct LiveState {
     phase: Phase,
     session_id: String,
     caps: AgentCaps,
+    caps_known: bool,
     opts: SessionOptionsState,
     closed_reason: Option<String>,
     active_turn: bool,
     stopped_by_user: bool,
     how: String,
+    turn_started_at: Option<Instant>,
+    context: Option<ChatContext>,
+    last_usage_chat_emit: Option<Instant>,
+    last_model: String,
 }
 
 struct PendingAsk {
@@ -109,6 +125,8 @@ struct LiveSession {
     data_dir: PathBuf,
     install_dir: Option<PathBuf>,
     launch_spec: LaunchSpec,
+    is_ephemeral: bool,
+    replay_tx: Mutex<Option<mpsc::Sender<Value>>>,
     state: (Mutex<LiveState>, Condvar),
     stdin: Mutex<Option<ChildStdin>>,
     pending_rpcs: Mutex<HashMap<u64, mpsc::Sender<Result<Value, RpcError>>>>,
@@ -323,6 +341,7 @@ pub struct AcpManager {
     listener: Arc<Mutex<Option<EventSink>>>,
     log_cb: Arc<Mutex<Option<LogSink>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<LiveSession>>>>,
+    ephemeral: Arc<Mutex<HashMap<u64, Arc<LiveSession>>>>,
     installing: Arc<Mutex<HashSet<String>>>,
     /// 只有顶层所有者 Drop 时才清理全部子进程，避免后台线程退出时误杀会话。
     is_owner: bool,
@@ -343,6 +362,7 @@ impl AcpManager {
             listener: Arc::new(Mutex::new(None)),
             log_cb: Arc::new(Mutex::new(None)),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            ephemeral: Arc::new(Mutex::new(HashMap::new())),
             installing: Arc::new(Mutex::new(HashSet::new())),
             is_owner: true,
         }
@@ -361,6 +381,7 @@ impl AcpManager {
             listener: Arc::new(Mutex::new(None)),
             log_cb: Arc::new(Mutex::new(None)),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            ephemeral: Arc::new(Mutex::new(HashMap::new())),
             installing: Arc::new(Mutex::new(HashSet::new())),
             is_owner: true,
         }
@@ -399,6 +420,44 @@ impl AcpManager {
                 e: event,
             });
         }
+    }
+
+    /// 推送 `{k:"chat", t, chat}` 给界面（不存盘）。
+    fn emit_chat(&self, chat: &Chat) {
+        if let Ok(val) = serde_json::to_value(chat) {
+            self.emit_raw(
+                &chat.id,
+                json!({
+                    "k": "chat",
+                    "t": now_ms(),
+                    "chat": val,
+                }),
+            );
+        }
+    }
+
+    fn edit_and_emit_chat(
+        &self,
+        main_root: &Path,
+        chat_id: &str,
+        change: impl FnOnce(&mut Chat),
+    ) -> Result<Chat, String> {
+        let chat = store::edit_chat(main_root, chat_id, change)?;
+        self.emit_chat(&chat);
+        Ok(chat)
+    }
+
+    fn edit_if_and_emit_chat(
+        &self,
+        main_root: &Path,
+        chat_id: &str,
+        change: impl FnOnce(&mut Chat) -> bool,
+    ) -> Result<Option<Chat>, String> {
+        let updated = store::edit_chat_if(main_root, chat_id, change)?;
+        if let Some(chat) = &updated {
+            self.emit_chat(chat);
+        }
+        Ok(updated)
     }
 
     fn emit_and_log(&self, session: &LiveSession, event: Value, persist: bool) {
@@ -447,6 +506,13 @@ impl AcpManager {
         }
     }
 
+    fn remove_ephemeral(&self, instance_id: u64) {
+        self.ephemeral
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&instance_id);
+    }
+
     fn clone_arc_for_thread(&self) -> Self {
         Self {
             data_dir_override: self.data_dir_override.clone(),
@@ -455,6 +521,7 @@ impl AcpManager {
             listener: self.listener.clone(),
             log_cb: self.log_cb.clone(),
             sessions: self.sessions.clone(),
+            ephemeral: self.ephemeral.clone(),
             installing: self.installing.clone(),
             is_owner: false,
         }
@@ -534,26 +601,75 @@ impl AcpManager {
 
     pub fn open_chat(&self, root: &Path, id: &str) -> Result<OpenChatResult, String> {
         let main_root = resolve_main_root(root)?;
-        let chat = store::load_chat(&main_root, id)?;
-        let (live, asks) = if let Some(sess) = self.get_session(id) {
+        let mut chat = store::load_chat(&main_root, id)?;
+        let (live, asks, live_can) = if let Some(sess) = self.get_session(id) {
             let _ = sess.flush_log();
-            let phase = sess.phase();
-            (phase.as_live_str().map(str::to_string), sess.current_asks())
+            let (phase, live_can, live_ctx) = {
+                let st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
+                let can = st.caps_known.then(|| st.caps.to_can());
+                (st.phase, can, st.context)
+            };
+            if let Some(ctx) = live_ctx {
+                chat.context = ctx;
+            }
+            (
+                phase.as_live_str().map(str::to_string),
+                sess.current_asks(),
+                live_can,
+            )
         } else {
-            (None, Vec::new())
+            (None, Vec::new(), None)
         };
+        let can = live_can.or_else(|| registry::get_agent_caps(&self.data_dir(), &chat.agent));
         let events = store::read_chat_log(&main_root, id);
         Ok(OpenChatResult {
             chat,
             events,
             live,
             asks,
+            can,
         })
     }
 
     pub fn rename_chat(&self, root: &Path, id: &str, title: &str) -> Result<Chat, String> {
         let main_root = resolve_main_root(root)?;
-        store::rename_chat(&main_root, id, title)
+        let chat = store::rename_chat(&main_root, id, title)?;
+        self.emit_chat(&chat);
+        Ok(chat)
+    }
+
+    pub fn mark(
+        &self,
+        root: &Path,
+        ids: Vec<String>,
+        change: ChatMarkChange,
+    ) -> Result<Vec<Chat>, String> {
+        if let Some(status) = change.status.as_deref() {
+            store::validate_chat_status(status)?;
+        }
+        let main_root = resolve_main_root(root)?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let chat = store::mark_chat(&main_root, &id, &change)?;
+            self.emit_chat(&chat);
+            out.push(chat);
+        }
+        Ok(out)
+    }
+
+    pub fn search(&self, root: &Path, q: &str) -> Result<Vec<ChatSearchResult>, String> {
+        let main_root = resolve_main_root(root)?;
+        let live_sessions: Vec<Arc<LiveSession>> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        for sess in live_sessions {
+            let _ = sess.flush_log();
+        }
+        Ok(store::search_chats(&main_root, q))
     }
 
     pub fn delete_chat(&self, root: &Path, id: &str) -> Result<(), String> {
@@ -604,16 +720,23 @@ impl AcpManager {
             data_dir,
             install_dir: spec.install_dir.clone(),
             launch_spec: spec,
+            is_ephemeral: false,
+            replay_tx: Mutex::new(None),
             state: (
                 Mutex::new(LiveState {
                     phase: Phase::Starting,
                     session_id: chat.session.clone(),
                     caps: AgentCaps::default(),
+                    caps_known: false,
                     opts: SessionOptionsState::default(),
                     closed_reason: None,
                     active_turn: false,
                     stopped_by_user: false,
                     how: String::new(),
+                    turn_started_at: None,
+                    context: None,
+                    last_usage_chat_emit: None,
+                    last_model: chat.model.clone(),
                 }),
                 Condvar::new(),
             ),
@@ -724,8 +847,10 @@ impl AcpManager {
         // 先保存图片并构造发给 Agent 与落盘的两套 blocks
         let (prompt_blocks, log_blocks) =
             prepare_user_blocks(&sess.main_root, &sess.chat_id, blocks)?;
+        // 读分支失败就留空，不能因为 git 问题发不出去
+        let branch = current_branch(&sess.main_root);
 
-        let session_id = {
+        let (session_id, model_name) = {
             let (lock, cvar) = &sess.state;
             let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
             if st.phase != Phase::Ready {
@@ -734,10 +859,15 @@ impl AcpManager {
                     "Session is not ready to accept messages"
                 ));
             }
+            let model_name = st.opts.current_model_name();
             st.phase = Phase::Running;
             st.active_turn = true;
+            st.turn_started_at = Some(Instant::now());
+            if !model_name.is_empty() {
+                st.last_model = model_name.clone();
+            }
             cvar.notify_all();
-            st.session_id.clone()
+            (st.session_id.clone(), model_name)
         };
 
         let now = now_ms();
@@ -750,13 +880,25 @@ impl AcpManager {
             "k": "turn",
             "t": now,
             "state": "start",
+            "model": model_name,
         });
         self.emit_and_log(&sess, user_ev, true);
         self.emit_and_log(&sess, turn_start_ev, true);
 
-        let _ = store::edit_chat(&sess.main_root, &sess.chat_id, |chat| {
+        let auto_title = store::extract_first_line_title(&log_blocks);
+        let _ = self.edit_and_emit_chat(&sess.main_root, &sess.chat_id, |chat| {
+            if chat.turns == 0 && !chat.named && chat.issue.is_none() {
+                if let Some(title) = &auto_title {
+                    chat.title = title.clone();
+                }
+            }
             chat.turns = chat.turns.saturating_add(1);
             chat.updated = now;
+            chat.status = "doing".to_string();
+            chat.branch = branch.clone();
+            if !model_name.is_empty() {
+                chat.model = model_name.clone();
+            }
         });
 
         let prompt_params = json!({
@@ -882,14 +1024,21 @@ impl AcpManager {
             ));
         };
 
-        let snapshot = {
+        let (snapshot, changed_model) = {
             let mut st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(arr) = result.get("configOptions").and_then(Value::as_array) {
                 st.opts.update_from_config_options(arr);
             } else {
                 st.opts.apply_local_value(option, &value);
             }
-            st.opts.options.clone()
+            let model_name = st.opts.current_model_name();
+            let changed_model = if !model_name.is_empty() && model_name != st.last_model {
+                st.last_model = model_name.clone();
+                Some(model_name)
+            } else {
+                None
+            };
+            (st.opts.options.clone(), changed_model)
         };
 
         let opts_ev = json!({
@@ -898,6 +1047,16 @@ impl AcpManager {
             "options": snapshot,
         });
         self.emit_and_log(&sess, opts_ev, true);
+        if let Some(model_name) = changed_model {
+            let _ = self.edit_if_and_emit_chat(&sess.main_root, &sess.chat_id, |chat| {
+                if chat.model != model_name {
+                    chat.model = model_name.clone();
+                    true
+                } else {
+                    false
+                }
+            });
+        }
         let _ = registry::save_default_option(&sess.data_dir, &sess.agent_id, option, value);
         Ok(())
     }
@@ -1012,6 +1171,435 @@ impl AcpManager {
         let _ = sess.flush_log();
     }
 
+    pub fn fork(&self, root: &Path, id: &str, turn: Option<u32>) -> Result<Chat, String> {
+        let main_root = resolve_main_root(root)?;
+        let orig_chat = store::load_chat(&main_root, id)?;
+
+        let sess = match self.get_session(id) {
+            Some(s) if s.phase() == Phase::Running => {
+                return Err(tr!(
+                    "这个对话正在回复中，请先等它做完或停止后再分叉",
+                    "This chat is still running; wait for it to finish or stop it before forking"
+                ));
+            }
+            Some(s) if matches!(s.phase(), Phase::Starting | Phase::Ready) => s,
+            _ => {
+                self.start(root, id)?;
+                self.get_session(id).ok_or_else(|| {
+                    tr!(
+                        "会话启动后立即退出了",
+                        "Session exited immediately after start"
+                    )
+                })?
+            }
+        };
+
+        let phase = sess.wait_until_not_starting(self.init_timeout + Duration::from_secs(5));
+        match phase {
+            Phase::Ready => {}
+            Phase::Running => {
+                return Err(tr!(
+                    "这个对话正在回复中，请先等它做完或停止后再分叉",
+                    "This chat is still running; wait for it to finish or stop it before forking"
+                ));
+            }
+            Phase::NeedAuth => {
+                return Err(tr!(
+                    "请先登录这个 Agent 再分叉对话",
+                    "Please sign in to this agent before forking"
+                ));
+            }
+            Phase::Starting => {
+                return Err(tr!(
+                    "Agent 还在启动中，请稍候再试",
+                    "Agent is still starting; please try again shortly"
+                ));
+            }
+            Phase::Closed => {
+                let reason = sess
+                    .state
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .closed_reason
+                    .clone()
+                    .unwrap_or_default();
+                return Err(if reason.is_empty() {
+                    tr!(
+                        "Agent 连接已断开，无法分叉对话",
+                        "Agent connection is closed"
+                    )
+                } else {
+                    reason
+                });
+            }
+        }
+
+        let (session_id, caps) = {
+            let st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
+            (st.session_id.clone(), st.caps.clone())
+        };
+        if !caps.supports_fork {
+            return Err(tr!(
+                "当前 Agent 不支持分叉会话",
+                "This agent does not support forking sessions"
+            ));
+        }
+
+        let _ = sess.flush_log();
+        let plan = store::prepare_fork_plan(&main_root, id, turn)?;
+        let cwd_str = crate::util::normalize_slash(&main_root);
+        let mut params = json!({
+            "sessionId": session_id,
+            "cwd": cwd_str,
+            "mcpServers": [],
+        });
+        if let Some(meta_fork) = &plan.meta_fork {
+            params["_meta"] = json!({
+                "jetbrains": {
+                    "air": {
+                        "fork": meta_fork,
+                    }
+                }
+            });
+        }
+
+        let resp = sess
+            .call_rpc("session/fork", params, Some(self.init_timeout))
+            .map_err(|e| {
+                tr!(
+                    "分叉会话失败：{msg}",
+                    "Failed to fork session: {msg}",
+                    msg = e.display_text()
+                )
+            })?;
+        let new_session_id = resp
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if new_session_id.is_empty() {
+            return Err(tr!(
+                "Agent 没有返回新的会话编号",
+                "Agent did not return a new sessionId"
+            ));
+        }
+
+        if caps.supports_close {
+            let _ = sess.call_rpc(
+                "session/close",
+                json!({ "sessionId": new_session_id }),
+                Some(CLOSE_FORK_TIMEOUT),
+            );
+        }
+
+        let new_chat = store::create_forked_chat(&main_root, &orig_chat, &plan, new_session_id)?;
+        self.emit_chat(&new_chat);
+        Ok(new_chat)
+    }
+
+    pub fn sessions(&self, root: &Path, agent_id: &str) -> Result<Vec<RemoteSession>, String> {
+        let main_root = resolve_main_root(root)?;
+        let cwd_str = crate::util::normalize_slash(&main_root);
+        let guard = self.spawn_ephemeral_session(&main_root, agent_id)?;
+        if !guard.caps.supports_list {
+            return Err(tr!(
+                "当前 Agent 不支持列出历史会话",
+                "This agent does not support listing sessions"
+            ));
+        }
+
+        let known_map: HashMap<String, String> = store::list_chats(&main_root)
+            .into_iter()
+            .filter(|c| c.agent == agent_id && !c.session.is_empty())
+            .map(|c| (c.session, c.id))
+            .collect();
+
+        let mut out = Vec::new();
+        let mut seen_sessions = HashSet::new();
+        let mut cursor: Option<String> = None;
+
+        for _ in 0..MAX_LIST_PAGES {
+            let mut params = json!({ "cwd": cwd_str });
+            if let Some(c) = &cursor {
+                params["cursor"] = Value::String(c.clone());
+            }
+            let resp = guard
+                .sess
+                .call_rpc("session/list", params, Some(self.init_timeout))
+                .map_err(|err| {
+                    if err.is_auth() {
+                        tr!(
+                            "需要先登录这个 Agent 才能查看历史会话：{msg}",
+                            "Sign in to this agent to list sessions: {msg}",
+                            msg = err.display_text()
+                        )
+                    } else {
+                        tr!(
+                            "列出历史会话失败：{msg}",
+                            "Failed to list sessions: {msg}",
+                            msg = err.display_text()
+                        )
+                    }
+                })?;
+
+            if let Some(list) = resp.get("sessions").and_then(Value::as_array) {
+                for item in list {
+                    let Some(sid) = item
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    // 没有这一项的，当它自己已经按目录筛过；写了却是空的，不知道属于谁，不要
+                    if let Some(item_cwd) = item.get("cwd").and_then(Value::as_str) {
+                        if !paths_same_dir(item_cwd, &cwd_str) {
+                            continue;
+                        }
+                    }
+                    if !seen_sessions.insert(sid.to_string()) {
+                        continue;
+                    }
+                    let title = item
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string();
+                    let updated = item
+                        .get("updatedAt")
+                        .and_then(|v| v.as_str().and_then(parse_iso8601_ms).or_else(|| v.as_i64()))
+                        .unwrap_or(0);
+                    let known = known_map.get(sid).cloned();
+                    out.push(RemoteSession {
+                        session: sid.to_string(),
+                        title,
+                        updated,
+                        known,
+                    });
+                    if out.len() >= MAX_LIST_SESSIONS {
+                        break;
+                    }
+                }
+            }
+            if out.len() >= MAX_LIST_SESSIONS {
+                break;
+            }
+            let next = resp
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            match next {
+                Some(next_cur) if cursor.as_deref() != Some(next_cur.as_str()) => {
+                    cursor = Some(next_cur);
+                }
+                _ => break,
+            }
+        }
+
+        out.sort_by_key(|b| std::cmp::Reverse(b.updated));
+        Ok(out)
+    }
+
+    pub fn import_sessions(
+        &self,
+        root: &Path,
+        agent_id: &str,
+        items: Vec<ImportSessionItem>,
+        on_progress: impl Fn(ImportProgress),
+    ) -> Result<ImportResult, String> {
+        let main_root = resolve_main_root(root)?;
+        let cwd_str = crate::util::normalize_slash(&main_root);
+        let total = items.len();
+        if total == 0 {
+            return Ok(ImportResult {
+                done: Vec::new(),
+                failed: Vec::new(),
+            });
+        }
+
+        let mut known_map: HashMap<String, Chat> = HashMap::new();
+        for chat in store::list_chats(&main_root) {
+            if chat.agent == agent_id && !chat.session.is_empty() {
+                known_map.entry(chat.session.clone()).or_insert(chat);
+            }
+        }
+
+        let need_spawn = items
+            .iter()
+            .any(|it| !it.session.trim().is_empty() && !known_map.contains_key(it.session.trim()));
+        let guard = if need_spawn {
+            let g = self.spawn_ephemeral_session(&main_root, agent_id)?;
+            if !g.caps.supports_load {
+                return Err(tr!(
+                    "当前 Agent 不支持加载历史会话，无法导入",
+                    "This agent does not support loading sessions and cannot be imported"
+                ));
+            }
+            Some(g)
+        } else {
+            None
+        };
+
+        let mut done = Vec::new();
+        let mut failed = Vec::new();
+        for (idx, item) in items.iter().enumerate() {
+            let sid = item.session.trim();
+            if sid.is_empty() {
+                failed.push(ImportFailed {
+                    session: String::new(),
+                    error: tr!("会话编号为空", "Session ID is empty"),
+                });
+            } else if let Some(existing) = known_map.get(sid) {
+                done.push(existing.clone());
+            } else if let Some(g) = guard.as_ref() {
+                match import_one_session(
+                    &g.sess,
+                    self.init_timeout,
+                    &main_root,
+                    agent_id,
+                    &cwd_str,
+                    item,
+                ) {
+                    Ok(chat) => {
+                        self.emit_chat(&chat);
+                        known_map.insert(sid.to_string(), chat.clone());
+                        done.push(chat);
+                    }
+                    Err(error) => {
+                        failed.push(ImportFailed {
+                            session: sid.to_string(),
+                            error,
+                        });
+                    }
+                }
+            }
+            on_progress(ImportProgress {
+                done: idx + 1,
+                total,
+            });
+        }
+
+        Ok(ImportResult { done, failed })
+    }
+
+    fn spawn_ephemeral_session(
+        &self,
+        main_root: &Path,
+        agent_id: &str,
+    ) -> Result<EphemeralGuard, String> {
+        let data_dir = self.data_dir();
+        let spec = registry::resolve_launch_spec(&data_dir, agent_id, self.allow_network)?;
+        let mut cmd = build_spawn_command(&spec.program, &spec.args, main_root, &spec.env)?;
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let child = cmd.spawn().map_err(|e| {
+            tr!(
+                "无法启动 Agent（{prog}）：{e}。请检查程序是否存在且可运行。",
+                "Failed to start agent ({prog}): {e}",
+                prog = spec.program
+            )
+        })?;
+        let managed = ManagedChild::wrap(child);
+        let stdin = managed.take_stdin();
+        let stdout = managed.take_stdout();
+
+        let instance_id = INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let sess = Arc::new(LiveSession {
+            instance_id,
+            chat_id: String::new(),
+            agent_id: agent_id.to_string(),
+            main_root: main_root.to_path_buf(),
+            data_dir: data_dir.clone(),
+            install_dir: spec.install_dir.clone(),
+            launch_spec: spec,
+            is_ephemeral: true,
+            replay_tx: Mutex::new(None),
+            state: (
+                Mutex::new(LiveState {
+                    phase: Phase::Starting,
+                    session_id: String::new(),
+                    caps: AgentCaps::default(),
+                    caps_known: false,
+                    opts: SessionOptionsState::default(),
+                    closed_reason: None,
+                    active_turn: false,
+                    stopped_by_user: false,
+                    how: String::new(),
+                    turn_started_at: None,
+                    context: None,
+                    last_usage_chat_emit: None,
+                    last_model: String::new(),
+                }),
+                Condvar::new(),
+            ),
+            stdin: Mutex::new(stdin),
+            pending_rpcs: Mutex::new(HashMap::new()),
+            pending_asks: Mutex::new(Vec::new()),
+            next_rpc_id: AtomicU64::new(1),
+            next_ask_seq: AtomicU64::new(1),
+            suppress_load_replay: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            log_writer: Mutex::new(ChatLogWriter::new(PathBuf::new())),
+            child: managed,
+        });
+
+        self.ephemeral
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(instance_id, sess.clone());
+
+        let mut guard = EphemeralGuard {
+            mgr: self.clone_arc_for_thread(),
+            sess: sess.clone(),
+            caps: AgentCaps::default(),
+        };
+
+        let mgr_rd = self.clone_arc_for_thread();
+        let sess_rd = sess.clone();
+        thread::Builder::new()
+            .name(format!("vibec-acp-tmp-rd-{instance_id}"))
+            .spawn(move || reader_loop(mgr_rd, sess_rd, stdout))
+            .map_err(|e| {
+                tr!(
+                    "创建读取线程失败：{e}",
+                    "Failed to spawn reader thread: {e}"
+                )
+            })?;
+
+        let init_val = sess
+            .call_rpc("initialize", initialize_params(), Some(self.init_timeout))
+            .map_err(|err| {
+                let tail = sess.child.stderr_tail().tail();
+                append_stderr(
+                    &tr!(
+                        "握手失败：{e}",
+                        "Handshake failed: {e}",
+                        e = err.display_text()
+                    ),
+                    &tail,
+                )
+            })?;
+
+        let caps = AgentCaps::from_initialize_result(&init_val);
+        let _ = registry::save_agent_caps(&data_dir, agent_id, caps.to_can());
+        {
+            let mut st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
+            st.caps = caps.clone();
+            st.caps_known = true;
+            st.phase = Phase::Ready;
+        }
+
+        guard.caps = caps;
+        Ok(guard)
+    }
+
     pub fn kill_all(&self) {
         let all: Vec<Arc<LiveSession>> = self
             .sessions
@@ -1032,7 +1620,394 @@ impl AcpManager {
             sess.kill_process();
             let _ = sess.flush_log();
         }
+
+        let temps: Vec<Arc<LiveSession>> = self
+            .ephemeral
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+            .map(|(_, s)| s)
+            .collect();
+        for sess in temps {
+            {
+                let (lock, cvar) = &sess.state;
+                let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+                st.stopped_by_user = true;
+                st.phase = Phase::Closed;
+                cvar.notify_all();
+            }
+            sess.fail_all_rpcs(&tr!("客户端已关闭会话", "Client closed session"));
+            sess.kill_process();
+        }
     }
+}
+
+struct EphemeralGuard {
+    mgr: AcpManager,
+    sess: Arc<LiveSession>,
+    caps: AgentCaps,
+}
+
+impl Drop for EphemeralGuard {
+    fn drop(&mut self) {
+        self.mgr.remove_ephemeral(self.sess.instance_id);
+        {
+            let (lock, cvar) = &self.sess.state;
+            let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+            st.stopped_by_user = true;
+            st.phase = Phase::Closed;
+            cvar.notify_all();
+        }
+        self.sess
+            .fail_all_rpcs(&tr!("临时会话已关闭", "Temporary session closed"));
+        self.sess.kill_process();
+    }
+}
+
+struct ReplayClearGuard<'a>(&'a LiveSession);
+
+impl Drop for ReplayClearGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.replay_tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+fn import_one_session(
+    sess: &Arc<LiveSession>,
+    timeout: Duration,
+    main_root: &Path,
+    agent_id: &str,
+    cwd_str: &str,
+    item: &ImportSessionItem,
+) -> Result<Chat, String> {
+    let sid = item.session.trim();
+    let (tx, rx) = mpsc::channel::<Value>();
+    *sess.replay_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    let _clear = ReplayClearGuard(sess);
+
+    let (_rpc_id, resp_rx) = sess
+        .send_rpc_begin(
+            "session/load",
+            json!({
+                "sessionId": sid,
+                "cwd": cwd_str,
+                "mcpServers": [],
+            }),
+        )
+        .map_err(|err| err.display_text())?;
+
+    let mut updates = Vec::new();
+    let mut rpc_res: Option<Result<Value, RpcError>> = None;
+    let mut last_activity = Instant::now();
+
+    loop {
+        while let Ok(u) = rx.try_recv() {
+            updates.push(u);
+            last_activity = Instant::now();
+        }
+
+        if rpc_res.is_none() {
+            match resp_rx.try_recv() {
+                Ok(res) => {
+                    rpc_res = Some(res);
+                    last_activity = Instant::now();
+                    if let Some(Err(err)) = &rpc_res {
+                        return Err(format_import_rpc_err(err));
+                    }
+                    continue;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err(tr!(
+                        "Agent 进程已退出，没有回应 session/load",
+                        "Agent exited before replying to session/load"
+                    ));
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            match rx.recv_timeout(Duration::from_millis(40)) {
+                Ok(u) => {
+                    updates.push(u);
+                    last_activity = Instant::now();
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if last_activity.elapsed() >= timeout {
+                        return Err(tr!(
+                            "等待 Agent 导入会话超时（{secs} 秒）",
+                            "Timed out importing session after {secs}s",
+                            secs = timeout.as_secs()
+                        ));
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            // 响应已到达：连续 300ms 无新 update 才认为重放结束
+            let elapsed = last_activity.elapsed();
+            if elapsed >= IMPORT_IDLE_AFTER_REPLY {
+                break;
+            }
+            let wait = (IMPORT_IDLE_AFTER_REPLY - elapsed).min(Duration::from_millis(40));
+            match rx.recv_timeout(wait) {
+                Ok(u) => {
+                    updates.push(u);
+                    last_activity = Instant::now();
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if last_activity.elapsed() >= IMPORT_IDLE_AFTER_REPLY {
+                        break;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    }
+
+    if let Some(Err(err)) = rpc_res {
+        return Err(format_import_rpc_err(&err));
+    }
+
+    write_imported_chat(main_root, agent_id, item, updates)
+}
+
+fn format_import_rpc_err(err: &RpcError) -> String {
+    if err.is_auth() {
+        tr!(
+            "需要先登录这个 Agent 才能导入会话：{msg}",
+            "Sign in to this agent before importing sessions: {msg}",
+            msg = err.display_text()
+        )
+    } else {
+        err.display_text()
+    }
+}
+
+fn extract_update_timestamp(update: &Value) -> Option<i64> {
+    let candidates = [
+        update.get("timestamp"),
+        update.get("_meta").and_then(|m| m.get("timestamp")),
+        update.get("_meta").and_then(|m| m.get("ts")),
+        update.get("_meta").and_then(|m| m.get("time")),
+        update.get("_meta").and_then(|m| m.get("createdAt")),
+    ];
+    for c in candidates.into_iter().flatten() {
+        if let Some(s) = c.as_str() {
+            if let Some(ms) = parse_iso8601_ms(s) {
+                return Some(ms);
+            }
+        } else if let Some(n) = c.as_i64() {
+            if n > 0 {
+                // 兼容秒级时间戳
+                return Some(if n < 10_000_000_000 { n * 1000 } else { n });
+            }
+        }
+    }
+    None
+}
+
+struct ImportTurnState<'a> {
+    main_root: &'a Path,
+    chat_id: &'a str,
+    writer: ChatLogWriter,
+    pending_blocks: Vec<Value>,
+    pending_user_t: i64,
+    first_title: Option<String>,
+    turns: u32,
+    in_turn: bool,
+}
+
+impl ImportTurnState<'_> {
+    fn flush_user_turn(&mut self) -> Result<(), String> {
+        if self.pending_blocks.is_empty() {
+            return Ok(());
+        }
+        let raw_blocks = std::mem::take(&mut self.pending_blocks);
+        let (_, log_blocks) = prepare_user_blocks(self.main_root, self.chat_id, raw_blocks)?;
+        if self.first_title.is_none() {
+            self.first_title = store::extract_first_line_title(&log_blocks);
+        }
+        if let Some(err) = self.writer.push(&json!({
+            "k": "user",
+            "t": self.pending_user_t,
+            "blocks": log_blocks,
+        })) {
+            return Err(err);
+        }
+        if let Some(err) = self.writer.push(&json!({
+            "k": "turn",
+            "t": self.pending_user_t,
+            "state": "start",
+        })) {
+            return Err(err);
+        }
+        self.turns = self.turns.saturating_add(1);
+        self.in_turn = true;
+        Ok(())
+    }
+}
+
+fn write_imported_chat(
+    main_root: &Path,
+    agent_id: &str,
+    item: &ImportSessionItem,
+    updates: Vec<Value>,
+) -> Result<Chat, String> {
+    vibec_flow::ensure_gitignore(main_root)?;
+    let new_id = store::next_chat_id(now_ms());
+    let new_dir = store::chat_dir(main_root, &new_id);
+    fs::create_dir_all(&new_dir).map_err(|e| {
+        tr!(
+            "创建导入对话目录失败：{e}",
+            "Failed to create import chat dir: {e}"
+        )
+    })?;
+    let guard = TempDirGuard::new(new_dir);
+
+    let fallback_t = item.updated;
+    let mut last_t = fallback_t;
+    let mut model = String::new();
+    let mut opts = SessionOptionsState::default();
+    let (turns, first_title) = {
+        let mut st = ImportTurnState {
+            main_root,
+            chat_id: &new_id,
+            writer: ChatLogWriter::new(store::chat_log_path(main_root, &new_id)),
+            pending_blocks: Vec::new(),
+            pending_user_t: fallback_t,
+            first_title: None,
+            turns: 0,
+            in_turn: false,
+        };
+        for mut update in updates {
+            let ev_t = extract_update_timestamp(&update).unwrap_or(fallback_t);
+            let kind = update
+                .get("sessionUpdate")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+
+            if kind == "user_message_chunk" {
+                if st.in_turn {
+                    if let Some(err) = st.writer.push(&json!({
+                        "k": "turn",
+                        "t": last_t,
+                        "state": "end",
+                        "stop": "end_turn",
+                        "usage": Value::Null,
+                        "error": Value::Null,
+                    })) {
+                        return Err(err);
+                    }
+                    st.in_turn = false;
+                }
+                if st.pending_blocks.is_empty() {
+                    st.pending_user_t = ev_t;
+                }
+                if let Some(content) = update.get("content") {
+                    push_imported_user_block(&mut st.pending_blocks, content);
+                }
+                last_t = ev_t;
+                continue;
+            }
+
+            if !st.pending_blocks.is_empty() {
+                st.flush_user_turn()?;
+            }
+
+            if kind == "config_option_update" {
+                if let Some(arr) = update.get("configOptions").and_then(Value::as_array) {
+                    opts.update_from_config_options(arr);
+                    let m = opts.current_model_name();
+                    if !m.is_empty() {
+                        model = m;
+                    }
+                }
+            }
+
+            truncate_tool_update(&mut update);
+            if let Some(err) = st.writer.push(&json!({
+                "k": "up",
+                "t": ev_t,
+                "u": update,
+            })) {
+                return Err(err);
+            }
+            last_t = ev_t;
+        }
+
+        if !st.pending_blocks.is_empty() {
+            st.flush_user_turn()?;
+        }
+        if st.in_turn {
+            if let Some(err) = st.writer.push(&json!({
+                "k": "turn",
+                "t": last_t,
+                "state": "end",
+                "stop": "end_turn",
+                "usage": Value::Null,
+                "error": Value::Null,
+            })) {
+                return Err(err);
+            }
+        }
+        if let Some(err) = st.writer.flush() {
+            return Err(err);
+        }
+        (st.turns, st.first_title)
+    };
+
+    let trimmed_title = item.title.trim();
+    let title = if !trimmed_title.is_empty() {
+        trimmed_title.chars().take(120).collect()
+    } else {
+        first_title.unwrap_or_else(|| tr!("新对话", "New chat"))
+    };
+
+    let chat = Chat {
+        id: new_id,
+        agent: agent_id.to_string(),
+        title,
+        issue: None,
+        created: fallback_t,
+        updated: fallback_t,
+        session: item.session.trim().to_string(),
+        turns,
+        status: "review".to_string(),
+        pinned: 0,
+        ended: fallback_t,
+        seen: fallback_t,
+        model,
+        branch: String::new(),
+        tokens: ChatTokens::default(),
+        context: ChatContext::default(),
+        spent: 0,
+        from: None,
+        source: "import".to_string(),
+        named: false,
+    };
+    store::save_chat(main_root, &chat)?;
+    let _ = guard.defuse();
+    Ok(chat)
+}
+
+fn push_imported_user_block(blocks: &mut Vec<Value>, content: &Value) {
+    let btype = content.get("type").and_then(Value::as_str).unwrap_or("");
+    if !matches!(btype, "text" | "image" | "resource_link") {
+        return;
+    }
+    if btype == "text" {
+        let text = content.get("text").and_then(Value::as_str).unwrap_or("");
+        if let Some(last) = blocks.last_mut() {
+            if last.get("type").and_then(Value::as_str) == Some("text") {
+                if let Some(prev) = last.get("text").and_then(Value::as_str).map(str::to_string) {
+                    if let Some(obj) = last.as_object_mut() {
+                        obj.insert("text".to_string(), Value::String(format!("{prev}{text}")));
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    blocks.push(content.clone());
 }
 
 impl Drop for AcpManager {
@@ -1063,9 +2038,11 @@ fn handshake_and_setup(mgr: AcpManager, sess: Arc<LiveSession>, prev_session: St
     };
 
     let caps = AgentCaps::from_initialize_result(&init_val);
+    let _ = registry::save_agent_caps(&sess.data_dir, &sess.agent_id, caps.to_can());
     {
         let mut st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
         st.caps = caps;
+        st.caps_known = true;
     }
 
     setup_session_and_defaults(&mgr, &sess, prev_session);
@@ -1081,10 +2058,22 @@ fn setup_session_and_defaults(mgr: &AcpManager, sess: &Arc<LiveSession>, prev_se
         .caps
         .clone();
 
-    let (how, resp_res) = if !prev_session.is_empty() {
-        if caps.supports_resume {
+    // 先续上，续不上再整段加载，都不行才开新的（那样它就不记得前面的内容了）
+    let mut back = None;
+    if !prev_session.is_empty() {
+        for (method, how, can) in [
+            ("session/resume", "resumed", caps.supports_resume),
+            ("session/load", "loaded", caps.supports_load),
+        ] {
+            if !can {
+                continue;
+            }
+            let load = method == "session/load";
+            if load {
+                sess.suppress_load_replay.store(true, Ordering::SeqCst);
+            }
             let r = sess.call_rpc(
-                "session/resume",
+                method,
                 json!({
                     "sessionId": prev_session,
                     "cwd": cwd_str,
@@ -1092,44 +2081,33 @@ fn setup_session_and_defaults(mgr: &AcpManager, sess: &Arc<LiveSession>, prev_se
                 }),
                 Some(mgr.init_timeout),
             );
+            if load {
+                sess.suppress_load_replay.store(false, Ordering::SeqCst);
+            }
             match r {
                 Ok(mut v) => {
                     if v.get("sessionId").and_then(Value::as_str).is_none() {
                         v["sessionId"] = Value::String(prev_session.clone());
                     }
-                    ("resumed", Ok(v))
+                    back = Some((how, Ok(v)));
+                    break;
                 }
-                Err(err) if err.is_auth() => ("resumed", Err(err)),
-                Err(_) => create_fresh_session(mgr, sess, &cwd_str, "fresh"),
-            }
-        } else if caps.supports_load {
-            sess.suppress_load_replay.store(true, Ordering::SeqCst);
-            let r = sess.call_rpc(
-                "session/load",
-                json!({
-                    "sessionId": prev_session,
-                    "cwd": cwd_str,
-                    "mcpServers": [],
-                }),
-                Some(mgr.init_timeout),
-            );
-            sess.suppress_load_replay.store(false, Ordering::SeqCst);
-            match r {
-                Ok(mut v) => {
-                    if v.get("sessionId").and_then(Value::as_str).is_none() {
-                        v["sessionId"] = Value::String(prev_session.clone());
-                    }
-                    ("loaded", Ok(v))
+                Err(err) if err.is_auth() => {
+                    back = Some((how, Err(err)));
+                    break;
                 }
-                Err(err) if err.is_auth() => ("loaded", Err(err)),
-                Err(_) => create_fresh_session(mgr, sess, &cwd_str, "fresh"),
+                Err(_) => {}
             }
-        } else {
-            create_fresh_session(mgr, sess, &cwd_str, "fresh")
         }
-    } else {
-        create_fresh_session(mgr, sess, &cwd_str, "new")
-    };
+    }
+    let (how, resp_res) = back.unwrap_or_else(|| {
+        let how = if prev_session.is_empty() {
+            "new"
+        } else {
+            "fresh"
+        };
+        create_fresh_session(mgr, sess, &cwd_str, how)
+    });
 
     let result = match resp_res {
         Ok(v) => v,
@@ -1167,7 +2145,7 @@ fn setup_session_and_defaults(mgr: &AcpManager, sess: &Arc<LiveSession>, prev_se
     }
 
     let mut opts = SessionOptionsState::from_session_response(&result);
-    let _ = store::edit_chat(&sess.main_root, &sess.chat_id, |chat| {
+    let _ = mgr.edit_and_emit_chat(&sess.main_root, &sess.chat_id, |chat| {
         chat.session = session_id.clone();
     });
 
@@ -1227,6 +2205,7 @@ fn setup_session_and_defaults(mgr: &AcpManager, sess: &Arc<LiveSession>, prev_se
     }
 
     let final_options = opts.options.clone();
+    let final_model = opts.current_model_name();
     {
         let mut st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
         if st.stopped_by_user || st.phase == Phase::Closed {
@@ -1235,6 +2214,19 @@ fn setup_session_and_defaults(mgr: &AcpManager, sess: &Arc<LiveSession>, prev_se
         st.session_id = session_id;
         st.opts = opts;
         st.how = how.to_string();
+        if !final_model.is_empty() {
+            st.last_model = final_model.clone();
+        }
+    }
+    if !final_model.is_empty() {
+        let _ = mgr.edit_if_and_emit_chat(&sess.main_root, &sess.chat_id, |chat| {
+            if chat.model != final_model {
+                chat.model = final_model.clone();
+                true
+            } else {
+                false
+            }
+        });
     }
 
     // 先把“准备好了”告诉界面，再放行等着发送的那一句。反过来的话，
@@ -1290,6 +2282,28 @@ fn enter_need_auth(mgr: &AcpManager, sess: &Arc<LiveSession>, text: &str, method
     mgr.emit_raw(&sess.chat_id, ev);
 }
 
+fn finalize_turn_chat(
+    mgr: &AcpManager,
+    sess: &LiveSession,
+    ended_at: i64,
+    elapsed_ms: u64,
+    usage: Option<&Value>,
+    ctx: Option<ChatContext>,
+) {
+    let _ = mgr.edit_and_emit_chat(&sess.main_root, &sess.chat_id, |chat| {
+        chat.status = "review".to_string();
+        chat.ended = ended_at;
+        chat.updated = ended_at;
+        chat.spent = chat.spent.saturating_add(elapsed_ms);
+        if let Some(u) = usage {
+            store::add_usage_to_tokens(&mut chat.tokens, u);
+        }
+        if let Some(c) = ctx {
+            chat.context = c;
+        }
+    });
+}
+
 fn close_session_with_error(
     mgr: &AcpManager,
     sess: &Arc<LiveSession>,
@@ -1298,7 +2312,19 @@ fn close_session_with_error(
     auth: bool,
     methods: &[Value],
 ) {
-    let was_active_turn = {
+    if sess.is_ephemeral {
+        let (lock, cvar) = &sess.state;
+        let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
+        st.phase = Phase::Closed;
+        st.closed_reason = Some(msg.to_string());
+        cvar.notify_all();
+        sess.fail_all_rpcs(msg);
+        sess.kill_process();
+        mgr.remove_ephemeral(sess.instance_id);
+        return;
+    }
+
+    let (was_active_turn, elapsed_ms, ctx) = {
         let (lock, cvar) = &sess.state;
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
         let stopped = st.stopped_by_user;
@@ -1306,23 +2332,32 @@ fn close_session_with_error(
         st.closed_reason = Some(msg.to_string());
         let active = st.active_turn;
         st.active_turn = false;
+        let elapsed = st
+            .turn_started_at
+            .take()
+            .map(|t| t.elapsed().as_millis() as u64)
+            .unwrap_or(0);
+        let ctx = st.context;
         cvar.notify_all();
         if stopped {
             return;
         }
-        active
+        (active, elapsed, ctx)
     };
     sess.fail_all_rpcs(msg);
     sess.kill_process();
     if was_active_turn {
+        let now = now_ms();
         let end_ev = json!({
             "k": "turn",
-            "t": now_ms(),
+            "t": now,
             "state": "end",
             "stop": "error",
             "usage": Value::Null,
             "error": { "text": msg, "auth": auth },
         });
+        // 先落盘并推 {k:"chat"}，保证收到 turn end 时对话状态已更新为 review
+        finalize_turn_chat(mgr, sess, now, elapsed_ms, None, ctx);
         mgr.emit_and_log(sess, end_ev, true);
     }
     let _ = sess.flush_log();
@@ -1334,7 +2369,7 @@ fn close_session_with_error(
 }
 
 fn finish_turn_ok(mgr: &AcpManager, sess: &Arc<LiveSession>, result: Value) {
-    {
+    let (elapsed_ms, ctx) = {
         let (lock, cvar) = &sess.state;
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
         if !st.active_turn {
@@ -1344,33 +2379,39 @@ fn finish_turn_ok(mgr: &AcpManager, sess: &Arc<LiveSession>, result: Value) {
         if st.phase == Phase::Running {
             st.phase = Phase::Ready;
         }
+        let elapsed = st
+            .turn_started_at
+            .take()
+            .map(|t| t.elapsed().as_millis() as u64)
+            .unwrap_or(0);
+        let ctx = st.context;
         cvar.notify_all();
-    }
+        (elapsed, ctx)
+    };
     sess.cancel_all_asks(mgr);
     let stop = result
         .get("stopReason")
         .and_then(Value::as_str)
         .unwrap_or("end_turn");
     let usage = result.get("usage").cloned().unwrap_or(Value::Null);
+    let now = now_ms();
     let end_ev = json!({
         "k": "turn",
-        "t": now_ms(),
+        "t": now,
         "state": "end",
         "stop": stop,
         "usage": usage,
         "error": Value::Null,
     });
+    finalize_turn_chat(mgr, sess, now, elapsed_ms, Some(&usage), ctx);
     mgr.emit_and_log(sess, end_ev, true);
     let _ = sess.flush_log();
-    let _ = store::edit_chat(&sess.main_root, &sess.chat_id, |chat| {
-        chat.updated = now_ms()
-    });
 }
 
 fn finish_turn_error(mgr: &AcpManager, sess: &Arc<LiveSession>, err: RpcError) {
     let is_auth = err.is_auth();
     let msg = err.display_text();
-    let (stopped, auth_methods) = {
+    let (stopped, auth_methods, elapsed_ms, ctx) = {
         let (lock, cvar) = &sess.state;
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
         if !st.active_turn {
@@ -1383,19 +2424,27 @@ fn finish_turn_error(mgr: &AcpManager, sess: &Arc<LiveSession>, err: RpcError) {
         } else if st.phase == Phase::Running {
             st.phase = Phase::Ready;
         }
+        let elapsed = st
+            .turn_started_at
+            .take()
+            .map(|t| t.elapsed().as_millis() as u64)
+            .unwrap_or(0);
+        let ctx = st.context;
         let methods = st.caps.auth_methods.clone();
         cvar.notify_all();
-        (st.stopped_by_user, methods)
+        (st.stopped_by_user, methods, elapsed, ctx)
     };
     sess.cancel_all_asks(mgr);
+    let now = now_ms();
     let end_ev = json!({
         "k": "turn",
-        "t": now_ms(),
+        "t": now,
         "state": "end",
         "stop": if stopped { "cancelled" } else { "error" },
         "usage": Value::Null,
         "error": if stopped { Value::Null } else { json!({ "text": msg, "auth": is_auth }) },
     });
+    finalize_turn_chat(mgr, sess, now, elapsed_ms, None, ctx);
     mgr.emit_and_log(sess, end_ev, true);
     let _ = sess.flush_log();
     if is_auth {
@@ -1463,8 +2512,12 @@ fn reader_loop(mgr: AcpManager, sess: Arc<LiveSession>, stdout: Option<std::proc
     let tail = sess.child.stderr_tail().tail();
 
     if stopped_by_user {
-        let _ = sess.flush_log();
-        mgr.remove_session_if_matches(&sess.chat_id, sess.instance_id);
+        if sess.is_ephemeral {
+            mgr.remove_ephemeral(sess.instance_id);
+        } else {
+            let _ = sess.flush_log();
+            mgr.remove_session_if_matches(&sess.chat_id, sess.instance_id);
+        }
         return;
     }
 
@@ -1555,6 +2608,28 @@ fn handle_agent_request(
     params_opt: Option<Value>,
 ) {
     let mut params = params_opt.unwrap_or_else(|| json!({}));
+    if sess.is_ephemeral {
+        match method {
+            "session/request_permission" | "elicitation/create" => {
+                let _ = sess.write_json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": raw_id,
+                    "result": cancelled_result_for_method(method),
+                }));
+            }
+            _ => {
+                let _ = sess.write_json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": raw_id,
+                    "error": {
+                        "code": -32601,
+                        "message": "Method not found"
+                    }
+                }));
+            }
+        }
+        return;
+    }
     match method {
         "session/request_permission" | "elicitation/create" => {
             if let Some(tc) = params.get_mut("toolCall") {
@@ -1603,6 +2678,19 @@ fn handle_agent_notification(
     let params = params_opt.unwrap_or_else(|| json!({}));
     match method {
         "session/update" => {
+            if sess.is_ephemeral {
+                if let Some(update) = params.get("update").cloned() {
+                    if let Some(tx) = sess
+                        .replay_tx
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                    {
+                        let _ = tx.send(update);
+                    }
+                }
+                return;
+            }
             if sess.suppress_load_replay.load(Ordering::SeqCst) {
                 return;
             }
@@ -1616,15 +2704,23 @@ fn handle_agent_notification(
                 .get("sessionUpdate")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let opts_snapshot = if update_kind == "config_option_update" {
+            let (opts_snapshot, changed_model) = if update_kind == "config_option_update" {
                 update
                     .get("configOptions")
                     .and_then(Value::as_array)
                     .map(|arr| {
                         let mut st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
                         st.opts.update_from_config_options(arr);
-                        st.opts.options.clone()
+                        let m = st.opts.current_model_name();
+                        let chg = if !m.is_empty() && m != st.last_model {
+                            st.last_model = m.clone();
+                            Some(m)
+                        } else {
+                            None
+                        };
+                        (Some(st.opts.options.clone()), chg)
                     })
+                    .unwrap_or((None, None))
             } else if update_kind == "current_mode_update" {
                 update
                     .get("currentModeId")
@@ -1632,13 +2728,14 @@ fn handle_agent_notification(
                     .and_then(|mid| {
                         let mut st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
                         if st.opts.apply_current_mode_update(mid) {
-                            Some(st.opts.options.clone())
+                            Some((Some(st.opts.options.clone()), None))
                         } else {
                             None
                         }
                     })
+                    .unwrap_or((None, None))
             } else {
-                None
+                (None, None)
             };
 
             let up_ev = json!({
@@ -1655,6 +2752,64 @@ fn handle_agent_notification(
                     "options": options,
                 });
                 mgr.emit_and_log(sess, opts_ev, true);
+            }
+            if let Some(model_name) = changed_model {
+                let _ = mgr.edit_if_and_emit_chat(&sess.main_root, &sess.chat_id, |chat| {
+                    if chat.model != model_name {
+                        chat.model = model_name.clone();
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
+            if update_kind == "usage_update" {
+                // usage_update 很频繁：只改内存，一轮结束再落盘，推送限流约每秒 1 次
+                let emit_ctx = {
+                    let mut st = sess.state.0.lock().unwrap_or_else(|e| e.into_inner());
+                    let prev = st.context.unwrap_or_default();
+                    let ctx = ChatContext {
+                        used: update
+                            .get("used")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(prev.used),
+                        size: update
+                            .get("size")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(prev.size),
+                    };
+                    st.context = Some(ctx);
+                    let due = st
+                        .last_usage_chat_emit
+                        .is_none_or(|t| t.elapsed() >= USAGE_CHAT_EMIT_INTERVAL);
+                    if due {
+                        st.last_usage_chat_emit = Some(Instant::now());
+                        Some(ctx)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(ctx) = emit_ctx {
+                    if let Ok(mut chat) = store::load_chat(&sess.main_root, &sess.chat_id) {
+                        chat.context = ctx;
+                        mgr.emit_chat(&chat);
+                    }
+                }
+            } else if update_kind == "session_info_update" {
+                if let Some(title) = update
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .and_then(store::normalize_auto_title)
+                {
+                    let _ = mgr.edit_if_and_emit_chat(&sess.main_root, &sess.chat_id, |chat| {
+                        if !chat.named && chat.issue.is_none() && chat.title != title {
+                            chat.title = title.clone();
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                }
             }
         }
         "$/cancel_request" => {

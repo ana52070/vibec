@@ -38,3 +38,8 @@ export const loginWords = (agent, m) => {
   const [name, description] = WORDS[agent]?.login || [];
   return name && m.type === 'terminal' ? { ...m, name, description } : m;
 };
+// “Default (recommended)” 看不出是哪个模型，真名写在说明的第一段里。后台记录里也是这么取的
+export const modelName = x => {
+  const real = (x.description || '').split('·')[0].trim();
+  return /^default/i.test(x.name || '') && real && real.length <= 40 ? real : x.name || x.value;
+};

@@ -1,8 +1,10 @@
-// 顶栏和左侧栏：三个视角（Git / 画布 / 文件）来回切。
+// 顶栏和左侧栏：四个视角（Git / 画布 / 文件 / AI）来回切。
 import { _ } from './i18n.js';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import { app, attempt, canMove, go, goView, mine, move, openProject, viewOf } from './app.js';
 import { canvas, second } from './canvas.js';
+import { newTalk, talks } from './chat/list.js';
+import { aiMark } from './chat/panel.js';
 import { filesSide } from './files.js';
 import { issuesList } from './issues.js';
 import { toggleAside } from './panel.js';
@@ -25,6 +27,7 @@ const VIEWS = [
   ['git', 'Git', 'git'],
   ['canvas', _`画布`, 'canvas'],
   ['files', _`文件`, 'files'],
+  ['ai', 'AI', 'chat'],
 ];
 
 export const toggleNav = () => {
@@ -80,7 +83,7 @@ export function drawTop() {
   $('#branch').title = _`看 Git 树`;
   $('#branch').onclick = () => go({ type: 'git' });
 }
-// 下拉菜单：上下键选，Esc 关
+// 下拉菜单：上下键选，Esc 关。第一项写 {find: '提示'} 就多一个查找框，选项多的时候用
 export function menu(from, items) {
   const old = $('#menu');
   if (old) {
@@ -91,35 +94,55 @@ export function menu(from, items) {
     'div',
     { id: 'menu', role: 'menu' },
     items.filter(Boolean).map(x =>
-      x.sep
-        ? h('hr')
-        : x.head
-          ? h('header', null, x.head)
-          : h(
-              'button' + (x.on ? '.on' : '') + (x.bad ? '.bad' : ''),
-              {
-                role: 'menuitem',
-                disabled: !!x.off,
-                onclick: () => {
-                  box.close();
-                  x.run();
-                },
-              },
-              x.icon && icon(x.icon),
-              x.node && h('i.node.' + x.node),
-              h(
-                'span',
-                null,
-                h('b', x.font && { style: `font-family:"${x.font}"` }, x.text),
-                x.sub && h('small', null, x.sub),
-              ),
-              x.right && h('em', null, x.right),
-            ),
+      x.find
+        ? h('input', { type: 'text', placeholder: x.find, 'aria-label': x.find, oninput: e => sift(e.target.value) })
+        : x.sep
+          ? h('hr')
+          : x.head
+            ? h('header', null, x.head)
+            : x.note // 只是说明，点不了
+              ? h('div.mnote', null, h('b', null, x.note), x.sub && h('small', null, x.sub))
+              : h(
+                  'button' + (x.on ? '.on' : '') + (x.bad ? '.bad' : ''),
+                  {
+                    role: 'menuitem',
+                    disabled: !!x.off,
+                    onclick: () => {
+                      box.close();
+                      x.run();
+                    },
+                  },
+                  x.icon && icon(x.icon),
+                  x.node && h('i.node.' + x.node),
+                  h(
+                    'span',
+                    null,
+                    h('b', x.font && { style: `font-family:"${x.font}"` }, x.text),
+                    x.sub && h('small', null, x.sub),
+                  ),
+                  x.right && h('em', null, x.right),
+                ),
     ),
   );
   const spot =
     from instanceof Event ? from : from.x != null && !from.nodeType ? { clientX: from.x, clientY: from.y } : null;
   if (spot) from = spot.target?.closest?.('button,.tab') || document.activeElement || document.body;
+  const sift = q => {
+    q = q.trim().toLowerCase();
+    let head = null,
+      n = 0;
+    for (const e of box.children) {
+      if (e.tagName === 'HEADER') {
+        if (head) head.hidden = !n;
+        head = e;
+        n = 0;
+      } else if (e.tagName === 'BUTTON') {
+        e.hidden = !!q && !e.textContent.toLowerCase().includes(q);
+        if (!e.hidden) n++;
+      }
+    }
+    if (head) head.hidden = !n;
+  };
   const away = e => {
     if (!box.contains(e.target) && (spot || !from.contains(e.target))) box.close();
   };
@@ -131,24 +154,32 @@ export function menu(from, items) {
     removeEventListener('pointerdown', away, true);
   };
   box.onkeydown = e => {
-    const all = [...box.querySelectorAll('button:enabled')],
+    const all = [...box.querySelectorAll('button:enabled:not([hidden])')],
       k = all.indexOf(document.activeElement);
+    if (e.key === 'Enter' && k < 0 && !e.isComposing) {
+      e.preventDefault();
+      return all[0]?.click();
+    }
     if (e.key === 'Escape') {
+      e.stopPropagation();
       box.close();
       from.focus();
     }
-    if (e.key === 'ArrowDown') all[(k + 1) % all.length].focus();
-    if (e.key === 'ArrowUp') all[(k - 1 + all.length) % all.length].focus();
-    if (e.key.startsWith('Arrow')) e.preventDefault();
+    if (e.key === 'ArrowDown') all[(k + 1) % all.length]?.focus();
+    if (e.key === 'ArrowUp') all[(k - 1 + all.length) % all.length]?.focus();
+    if (/^Arrow(Up|Down)$/.test(e.key)) e.preventDefault();
   };
   document.body.append(box);
   box.className = 'menu' + (spot && !items.some(x => x && x.sub && x.icon === 'fn') ? ' small' : '');
   const r = spot ? { left: spot.clientX, bottom: spot.clientY - 4 } : from.getBoundingClientRect();
   box.style.left = Math.min(r.left, innerWidth - box.offsetWidth - 10) + 'px';
-  box.style.top = Math.min(r.bottom + 6, innerHeight - box.offsetHeight - 10) + 'px';
-  enter(box, 0, -6, 150);
+  // 下面放不下就开在上面，不盖住按钮自己
+  const low = !spot && r.bottom + 6 + box.offsetHeight > innerHeight - 10 && r.top - 16 > box.offsetHeight;
+  box.style.top =
+    (low ? r.top - 6 - box.offsetHeight : Math.min(r.bottom + 6, innerHeight - box.offsetHeight - 10)) + 'px';
+  enter(box, 0, low ? 6 : -6, 150);
   addEventListener('pointerdown', away, true);
-  box.querySelector('button')?.focus();
+  (box.querySelector('input') || box.querySelector('button.on') || box.querySelector('button'))?.focus();
 }
 // 画布 ▾：直接挑要看哪张图
 function canvasMenu(from) {
@@ -183,13 +214,14 @@ function canvasMenu(from) {
   ]);
 }
 
-// ---------- 左栏：三个视角各有各的按钮和内容 ----------
+// ---------- 左栏：四个视角各有各的按钮和内容 ----------
 let lastView = '',
   lastRoot = '';
 const scrolls = {};
 export function drawSeg() {
   const view = viewOf(),
     n = mine().length,
+    ai = aiMark(),
     slim = document.body.classList.contains('nonav');
   $('#seg2').hidden = !slim || !app.project;
   for (const box of [$('#seg'), $('#seg2')]) {
@@ -208,6 +240,7 @@ export function drawSeg() {
             h('span', null, t),
             k === 'canvas' && on && icon('down'),
             k === 'canvas' && !on && n > 0 && h('i.dot', { title: _`${n} 个需求等你处理` }),
+            k === 'ai' && !on && ai && h('i.dot', { 'data-m': ai[0], title: ai[1] }),
           );
         return b;
       }),
@@ -231,6 +264,13 @@ const LEAD = {
     app.where.type === 'new',
   ],
   files: () => ['search', _`查找文件`, combo('search').replace(/\+/g, ' '), () => search(), false],
+  ai: () => [
+    'write',
+    _`新对话`,
+    combo('newChat').replace(/\+/g, ' '),
+    newTalk,
+    app.where.type === 'chat' && !app.where.id,
+  ],
 };
 export function drawNav() {
   const side = $('#side'),
@@ -238,7 +278,7 @@ export function drawNav() {
     git = app.project?.is_git,
     view = viewOf();
   drawSeg();
-  lead.hidden = !app.project || !git;
+  lead.hidden = !app.project || (!git && view !== 'ai');
   if (!app.project) return side.replaceChildren();
   const [ic, text, right, run, on] = LEAD[view]();
   lead.className = on ? 'cur' : '';
@@ -253,22 +293,24 @@ export function drawNav() {
   const kids = (
     view === 'files'
       ? [filesSide()]
-      : view === 'git'
-        ? [treeItem(), issuesList(), branches()]
-        : [
-            h(
-              'div.block',
-              null,
-              item(
-                app.where.type === 'code',
-                { onclick: () => go({ type: 'code' }) },
-                icon('canvas'),
-                h('span.t', null, _`现在的代码`),
+      : view === 'ai'
+        ? [talks()]
+        : view === 'git'
+          ? [treeItem(), issuesList(), branches()]
+          : [
+              h(
+                'div.block',
+                null,
+                item(
+                  app.where.type === 'code',
+                  { onclick: () => go({ type: 'code' }) },
+                  icon('canvas'),
+                  h('span.t', null, _`现在的代码`),
+                ),
               ),
-            ),
-            git && issuesList(),
-            h('div', { id: 'threads' }),
-          ]
+              git && issuesList(),
+              h('div', { id: 'threads' }),
+            ]
   ).filter(Boolean);
   if (!(kids.length === 1 && side.childNodes.length === 1 && side.firstChild === kids[0]))
     side.replaceChildren(...kids);

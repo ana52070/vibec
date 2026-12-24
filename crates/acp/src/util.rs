@@ -1,5 +1,6 @@
 //! 通用工具：时间、原子写、临时目录守卫、安全路径与输入校验。
 
+use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -502,5 +503,259 @@ pub fn slugify_id(name: &str) -> String {
         "agent".to_string()
     } else {
         limited
+    }
+}
+
+/// 字节数组转小写十六进制字符串。
+pub fn bytes_to_lower_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// 计算字节数组的 SHA-256 小写十六进制摘要。
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    bytes_to_lower_hex(&hasher.finalize())
+}
+
+/// 读取当前 Git 分支名；不是仓库、游离 HEAD 或调用失败时一律返回空串（不能阻断发消息）。
+/// 注：`vibec_flow::git` 为私有模块未导出 `current_branch`，这里沿用同一组 git 参数。
+pub fn current_branch(dir: &Path) -> String {
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "-c",
+        "core.quotepath=false",
+        "-C",
+        &dir.to_string_lossy(),
+        "symbolic-ref",
+        "--short",
+        "-q",
+        "HEAD",
+    ])
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .env("GIT_EDITOR", "true")
+    .env("LC_ALL", "C");
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let Ok(out) = cmd.output() else {
+        return String::new();
+    };
+    if !out.status.success() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .trim_end_matches(&['\r', '\n'][..])
+        .to_string()
+}
+
+/// 规范化目录路径用于跨平台比较（Windows 不区分大小写与斜杠方向，忽略尾部多余斜杠）。
+pub fn paths_same_dir(a: &str, b: &str) -> bool {
+    let na = normalize_dir_for_cmp(a);
+    let nb = normalize_dir_for_cmp(b);
+    if na.is_empty() || nb.is_empty() {
+        return false;
+    }
+    if cfg!(windows) {
+        na.eq_ignore_ascii_case(&nb)
+    } else {
+        na == nb
+    }
+}
+
+fn normalize_dir_for_cmp(raw: &str) -> String {
+    let mut s = raw.trim().replace('\\', "/");
+    if let Some(rest) = s.strip_prefix("//?/UNC/") {
+        s = format!("//{rest}");
+    } else if let Some(rest) = s.strip_prefix("//?/") {
+        s = rest.to_string();
+    }
+    while s.len() > 1 && s.ends_with('/') {
+        // 保留 Windows 盘符根 `C:/`
+        if s.len() == 3 && s.as_bytes()[1] == b':' {
+            break;
+        }
+        s.pop();
+    }
+    s
+}
+
+/// 纯 Rust 解析 ISO-8601 / RFC3339 时间戳为 Unix 毫秒。
+pub fn parse_iso8601_ms(input: &str) -> Option<i64> {
+    let s = input.trim();
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let year = parse_ascii_uint(&s[0..4])? as i64;
+    if b[4] != b'-' {
+        return None;
+    }
+    let month = parse_ascii_uint(&s[5..7])? as u32;
+    if b[7] != b'-' {
+        return None;
+    }
+    let day = parse_ascii_uint(&s[8..10])? as u32;
+    if !matches!(b[10], b'T' | b't' | b' ') {
+        return None;
+    }
+    let hour = parse_ascii_uint(&s[11..13])? as i64;
+    if b[13] != b':' {
+        return None;
+    }
+    let min = parse_ascii_uint(&s[14..16])? as i64;
+    if b[16] != b':' {
+        return None;
+    }
+    let sec = parse_ascii_uint(&s[17..19])? as i64;
+
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || day > days_in_month(year, month) {
+        return None;
+    }
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
+        return None;
+    }
+
+    let mut pos = 19usize;
+    let mut frac_ms: i64 = 0;
+    if pos < b.len() && b[pos] == b'.' {
+        pos += 1;
+        let start = pos;
+        while pos < b.len() && b[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if pos == start {
+            return None;
+        }
+        let frac = &b[start..pos];
+        // 取前 3 位补零作为毫秒，多余精度截断
+        for i in 0..3 {
+            let d = if i < frac.len() {
+                (frac[i] - b'0') as i64
+            } else {
+                0
+            };
+            frac_ms = frac_ms * 10 + d;
+        }
+    }
+
+    let tz_offset_secs: i64 = if pos == b.len() {
+        0
+    } else if matches!(b[pos], b'Z' | b'z') {
+        if pos + 1 != b.len() {
+            return None;
+        }
+        0
+    } else if matches!(b[pos], b'+' | b'-') {
+        let sign = if b[pos] == b'+' { 1i64 } else { -1i64 };
+        let tz = &s[pos + 1..];
+        let (tz_h, tz_m) = if tz.len() == 5 && tz.as_bytes()[2] == b':' {
+            (
+                parse_ascii_uint(&tz[0..2])? as i64,
+                parse_ascii_uint(&tz[3..5])? as i64,
+            )
+        } else if tz.len() == 4 {
+            (
+                parse_ascii_uint(&tz[0..2])? as i64,
+                parse_ascii_uint(&tz[2..4])? as i64,
+            )
+        } else {
+            return None;
+        };
+        if tz_h > 23 || tz_m > 59 {
+            return None;
+        }
+        sign * (tz_h * 3600 + tz_m * 60)
+    } else {
+        return None;
+    };
+
+    let days = days_from_civil(year, month as i64, day as i64);
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(hour * 3600 + min * 60 + sec)?
+        .checked_sub(tz_offset_secs)?;
+    secs.checked_mul(1000)?.checked_add(frac_ms)
+}
+
+fn parse_ascii_uint(s: &str) -> Option<u64> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<u64>().ok()
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+/// Howard Hinnant 算法：将公历日期转换为距 1970-01-01 的天数。
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_iso8601_variants() {
+        assert_eq!(parse_iso8601_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_iso8601_ms("2024-02-29T12:34:56.789Z"),
+            Some(1_709_210_096_789)
+        );
+        assert_eq!(
+            parse_iso8601_ms("2024-02-29T20:34:56.7+08:00"),
+            Some(1_709_210_096_700)
+        );
+        assert_eq!(
+            parse_iso8601_ms("2024-02-29 07:34:56-0500"),
+            Some(1_709_210_096_000)
+        );
+        assert_eq!(parse_iso8601_ms("2023-02-29T00:00:00Z"), None);
+        assert_eq!(parse_iso8601_ms("not-a-date"), None);
+    }
+
+    #[test]
+    fn compares_dirs_normalizing_slashes_and_case() {
+        if cfg!(windows) {
+            assert!(paths_same_dir(r"D:\Proj\Demo\", "d:/proj/demo"));
+            assert!(paths_same_dir(r"\\?\D:\Proj\Demo", "D:/Proj/Demo/"));
+            assert!(!paths_same_dir(r"D:\Proj\Demo", r"D:\Proj\Other"));
+        } else {
+            assert!(paths_same_dir("/tmp/demo/", "/tmp/demo"));
+            assert!(!paths_same_dir("/tmp/demo", "/tmp/other"));
+        }
+    }
+
+    #[test]
+    fn sha256_matches_known_vector() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 }

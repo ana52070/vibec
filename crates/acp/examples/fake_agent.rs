@@ -12,7 +12,14 @@ use std::time::Duration;
 #[derive(Default)]
 struct Flags {
     require_auth: bool,
+    require_list_auth: bool,
     no_resume: bool,
+    no_fork: bool,
+    no_list: bool,
+    no_close: bool,
+    reject_fork: bool,
+    grouped_models: bool,
+    late_load_updates: bool,
     load_only: bool,
     fail_resume: bool,
     legacy_opts: bool,
@@ -27,7 +34,14 @@ impl Flags {
         for arg in std::env::args().skip(1) {
             match arg.as_str() {
                 "--require-auth" => f.require_auth = true,
+                "--require-list-auth" => f.require_list_auth = true,
                 "--no-resume" => f.no_resume = true,
+                "--no-fork" => f.no_fork = true,
+                "--no-list" => f.no_list = true,
+                "--no-close" => f.no_close = true,
+                "--reject-fork" => f.reject_fork = true,
+                "--grouped-models" => f.grouped_models = true,
+                "--late-load-updates" => f.late_load_updates = true,
                 "--load-only" => f.load_only = true,
                 "--fail-resume" => f.fail_resume = true,
                 "--legacy-opts" => f.legacy_opts = true,
@@ -93,6 +107,36 @@ impl State {
     fn config_options(&self) -> Value {
         let mode = self.mode.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let model = self.model.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let model_opt = if self.flags.grouped_models {
+            json!({
+                "id": "llm",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": model,
+                "options": [
+                    {
+                        "group": "Tier 1",
+                        "options": [
+                            { "value": "small", "name": "Small Grouped" },
+                            { "value": "big", "name": "Big Grouped" }
+                        ]
+                    }
+                ]
+            })
+        } else {
+            json!({
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": model,
+                "options": [
+                    { "value": "small", "name": "Small" },
+                    { "value": "big", "name": "Big" }
+                ]
+            })
+        };
         json!([
             {
                 "id": "mode",
@@ -105,17 +149,7 @@ impl State {
                     { "value": "auto", "name": "Auto" }
                 ]
             },
-            {
-                "id": "model",
-                "name": "Model",
-                "category": "model",
-                "type": "select",
-                "currentValue": model,
-                "options": [
-                    { "value": "small", "name": "Small" },
-                    { "value": "big", "name": "Big" }
-                ]
-            }
+            model_opt
         ])
     }
 
@@ -231,6 +265,15 @@ fn main() {
                 if load_cap {
                     sess_caps.insert("load".to_string(), json!({}));
                 }
+                if !state.flags.no_fork {
+                    sess_caps.insert("fork".to_string(), json!({}));
+                }
+                if !state.flags.no_list {
+                    sess_caps.insert("list".to_string(), json!({}));
+                }
+                if !state.flags.no_close {
+                    sess_caps.insert("close".to_string(), json!({}));
+                }
                 state.send(&json!({
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -319,6 +362,108 @@ fn main() {
                     "result": state.session_response(sid)
                 }));
             }
+            (Some("session/list"), Some(req_id)) => {
+                if !state.authenticated.load(Ordering::SeqCst) || state.flags.require_list_auth {
+                    state.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": { "code": -32000, "message": "Authentication required" }
+                    }));
+                    continue;
+                }
+                let params = msg.get("params").cloned().unwrap_or_default();
+                let req_cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("");
+                let offset = params
+                    .get("cursor")
+                    .and_then(Value::as_str)
+                    .and_then(|c| c.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let page_size = std::env::var("FAKE_LIST_PAGE_SIZE")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                    .unwrap_or(2);
+                let all = load_fake_list_sessions(req_cwd);
+                let end = (offset + page_size).min(all.len());
+                let page = if offset < all.len() {
+                    all[offset..end].to_vec()
+                } else {
+                    Vec::new()
+                };
+                let mut result = json!({ "sessions": page });
+                if end < all.len() {
+                    result["nextCursor"] = Value::String(end.to_string());
+                }
+                state.send(&json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": result
+                }));
+            }
+            (Some("session/fork"), Some(req_id)) => {
+                if !state.authenticated.load(Ordering::SeqCst) {
+                    state.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": { "code": -32000, "message": "Authentication required" }
+                    }));
+                    continue;
+                }
+                let params = msg.get("params").cloned().unwrap_or_default();
+                record_rpc("session/fork", &params);
+                if state.flags.reject_fork {
+                    state.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": { "code": -32602, "message": "Invalid fork params" }
+                    }));
+                    continue;
+                }
+                if let Some(fork_meta) = params
+                    .get("_meta")
+                    .and_then(|m| m.get("jetbrains"))
+                    .and_then(|j| j.get("air"))
+                    .and_then(|a| a.get("fork"))
+                {
+                    let valid = fork_meta.get("version").and_then(Value::as_u64) == Some(1)
+                        && fork_meta
+                            .get("messageId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty())
+                        && fork_meta
+                            .get("messageFingerprint")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s.starts_with("sha256:"))
+                        && fork_meta
+                            .get("messageOccurrence")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|n| n >= 1);
+                    if !valid {
+                        state.send(&json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": { "code": -32602, "message": "Malformed fork metadata" }
+                        }));
+                        continue;
+                    }
+                }
+                let seq = state.session_seq.fetch_add(1, Ordering::Relaxed);
+                let new_sid = format!("fork-sess-{seq}");
+                state.send(&json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": state.session_response(&new_sid)
+                }));
+            }
+            (Some("session/close"), Some(req_id)) => {
+                let params = msg.get("params").cloned().unwrap_or_default();
+                record_rpc("session/close", &params);
+                state.send(&json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {}
+                }));
+            }
             (Some("session/load"), Some(req_id)) => {
                 if !state.authenticated.load(Ordering::SeqCst) {
                     state.send(&json!({
@@ -332,7 +477,25 @@ fn main() {
                     .get("params")
                     .and_then(|p| p.get("sessionId"))
                     .and_then(Value::as_str)
-                    .unwrap_or("");
+                    .unwrap_or("")
+                    .to_string();
+                let fail_list = std::env::var("FAKE_LOAD_FAIL").unwrap_or_default();
+                if fail_list
+                    .split(',')
+                    .any(|x| x.trim() == sid && !sid.is_empty())
+                {
+                    state.send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": { "code": -32002, "message": "Session not found" }
+                    }));
+                    continue;
+                }
+                if sid.starts_with("import-sess-") {
+                    let st = state.clone();
+                    thread::spawn(move || handle_import_load(st, req_id, sid));
+                    continue;
+                }
                 if state.flags.fail_resume || !sid.starts_with("fake-sess-") {
                     state.send(&json!({
                         "jsonrpc": "2.0",
@@ -343,7 +506,7 @@ fn main() {
                 }
                 // 先重放历史 update（客户端必须丢弃）
                 state.send_update(
-                    sid,
+                    &sid,
                     json!({
                         "sessionUpdate": "agent_message_chunk",
                         "content": { "type": "text", "text": "REPLAYED_OLD_HISTORY" }
@@ -352,7 +515,7 @@ fn main() {
                 state.send(&json!({
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "result": state.session_response(sid)
+                    "result": state.session_response(&sid)
                 }));
             }
             (Some("session/set_config_option"), Some(req_id)) => {
@@ -363,7 +526,7 @@ fn main() {
                     "mode" if matches!(val, "ask" | "auto") => {
                         *state.mode.lock().unwrap_or_else(|e| e.into_inner()) = val.to_string();
                     }
-                    "model" if matches!(val, "small" | "big") => {
+                    "model" | "llm" if matches!(val, "small" | "big") => {
                         *state.model.lock().unwrap_or_else(|e| e.into_inner()) = val.to_string();
                     }
                     _ => {
@@ -428,6 +591,161 @@ fn main() {
             }
             _ => {}
         }
+    }
+}
+
+fn record_rpc(method: &str, params: &Value) {
+    let Ok(path) = std::env::var("FAKE_RECORD_FILE") else {
+        return;
+    };
+    if path.trim().is_empty() {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let entry = json!({ "method": method, "params": params });
+        let _ = writeln!(file, "{entry}");
+        let _ = file.flush();
+    }
+}
+
+fn load_fake_list_sessions(req_cwd: &str) -> Vec<Value> {
+    if let Ok(path) = std::env::var("FAKE_LIST_FILE") {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) {
+                return items;
+            }
+        }
+    }
+    vec![
+        json!({
+            "sessionId": "import-sess-1",
+            "cwd": req_cwd,
+            "title": "Imported One",
+            "updatedAt": "2026-01-02T03:04:05.000Z"
+        }),
+        json!({
+            "sessionId": "import-sess-2",
+            "cwd": req_cwd,
+            "title": "",
+            "updatedAt": "2026-01-03T04:05:06Z"
+        }),
+        json!({
+            "sessionId": "import-other-proj",
+            "cwd": "C:/other/project",
+            "title": "Wrong Project",
+            "updatedAt": "2026-01-04T00:00:00Z"
+        }),
+    ]
+}
+
+fn handle_import_load(state: Arc<State>, req_id: Value, sid: String) {
+    let late = state.flags.late_load_updates || sid == "import-sess-late";
+    let with_ts = sid == "import-sess-ts";
+    let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    let mut u1 = json!({
+        "sessionUpdate": "user_message_chunk",
+        "content": { "type": "text", "text": "导入第一句 " }
+    });
+    if with_ts {
+        u1["_meta"] = json!({ "timestamp": "2026-01-02T01:00:00Z" });
+    }
+    state.send_update(&sid, u1);
+    state.send_update(
+        &sid,
+        json!({
+            "sessionUpdate": "user_message_chunk",
+            "content": { "type": "text", "text": "补充说明" }
+        }),
+    );
+    state.send_update(
+        &sid,
+        json!({
+            "sessionUpdate": "user_message_chunk",
+            "content": { "type": "image", "mimeType": "image/png", "data": png_b64 }
+        }),
+    );
+    state.send_update(
+        &sid,
+        json!({
+            "sessionUpdate": "user_message_chunk",
+            "content": { "type": "resource_link", "uri": "file:///demo/a.rs", "name": "a.rs" }
+        }),
+    );
+    state.send_update(
+        &sid,
+        json!({
+            "sessionUpdate": "agent_thought_chunk",
+            "content": { "type": "text", "text": "回顾历史" }
+        }),
+    );
+    state.send_update(
+        &sid,
+        json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "imp_read_1",
+            "title": "Read a.rs",
+            "kind": "read",
+            "status": "completed"
+        }),
+    );
+    state.send_update(
+        &sid,
+        json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "imp-m1",
+            "content": { "type": "text", "text": "第一轮答复前段" }
+        }),
+    );
+    state.send_update(
+        &sid,
+        json!({
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "imp-m1",
+            "content": { "type": "text", "text": "与后段" }
+        }),
+    );
+    state.send_update(
+        &sid,
+        json!({
+            "sessionUpdate": "user_message_chunk",
+            "content": { "type": "text", "text": "第二轮提问" }
+        }),
+    );
+
+    if late {
+        state.send(&json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": state.session_response(&sid)
+        }));
+        thread::sleep(Duration::from_millis(120));
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": "imp-m2",
+                "content": { "type": "text", "text": "LATE_REPLAY_TAIL" }
+            }),
+        );
+    } else {
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": "imp-m2",
+                "content": { "type": "text", "text": "第二轮回复" }
+            }),
+        );
+        state.send(&json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": state.session_response(&sid)
+        }));
     }
 }
 
@@ -785,6 +1103,248 @@ fn handle_prompt(state: Arc<State>, req_id: Value, params: Value) {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": { "stopReason": "end_turn" }
+        }));
+        return;
+    }
+
+    if text.contains("rich") {
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "agent_thought_chunk",
+                "messageId": "rich-t1",
+                "content": { "type": "text", "text": "先看文件并运行命令，思考内容不应被搜到 THINK_SECRET" }
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_read_1",
+                "title": "Read src/lib.rs",
+                "kind": "read",
+                "status": "completed"
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_read_2",
+                "title": "Read Cargo.toml",
+                "kind": "read",
+                "status": "completed"
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_search_1",
+                "title": "Search handle_prompt",
+                "kind": "search",
+                "status": "completed"
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_exec_1",
+                "title": "cargo check",
+                "kind": "execute",
+                "status": "completed",
+                "rawOutput": { "exitCode": 0, "stdout": "ok" }
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_exec_2",
+                "title": "cargo test fail",
+                "kind": "execute",
+                "status": "failed",
+                "rawOutput": { "exitCode": 1, "stderr": "boom TOOL_SECRET" }
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_exec_3",
+                "title": "echo done",
+                "kind": "execute",
+                "status": "completed",
+                "rawOutput": { "exitCode": 0, "stdout": "done" }
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_edit_1",
+                "title": "Edit src/main.rs",
+                "kind": "edit",
+                "status": "completed",
+                "content": [
+                    {
+                        "type": "diff",
+                        "path": "src/main.rs",
+                        "oldText": "fn main() {}",
+                        "newText": "fn main() { println!(\"rich\"); }"
+                    }
+                ]
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_sub_1",
+                "title": "Subagent inspect",
+                "kind": "other",
+                "status": "completed",
+                "_meta": { "claudeCode": { "toolName": "Task" } }
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_sub_child_1",
+                "title": "Subagent read",
+                "kind": "read",
+                "status": "completed",
+                "_meta": { "claudeCode": { "parentToolUseId": "rich_sub_1" } }
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "rich_sub_child_2",
+                "title": "Subagent search",
+                "kind": "search",
+                "status": "completed",
+                "_meta": { "claudeCode": { "parentToolUseId": "rich_sub_1" } }
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "plan",
+                "entries": [
+                    { "content": "Inspect", "priority": "high", "status": "completed" },
+                    { "content": "Summarize", "priority": "medium", "status": "in_progress" }
+                ]
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "usage_update",
+                "used": 320,
+                "size": 2000
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "session_info_update",
+                "title": "Rich Demo Title"
+            }),
+        );
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": "m-rich:segment:0",
+                "content": { "type": "text", "text": "已完成全部 rich 步骤。" }
+            }),
+        );
+        state.send(&json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 120,
+                    "outputTokens": 45,
+                    "cachedReadTokens": 30,
+                    "cachedWriteTokens": 10,
+                    "totalTokens": 205
+                }
+            }
+        }));
+        return;
+    }
+
+    if text.contains("nomid-body") {
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "same-body" }
+            }),
+        );
+        state.send(&json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "stopReason": "end_turn",
+                "usage": { "inputTokens": 10, "outputTokens": 5 }
+            }
+        }));
+        return;
+    }
+
+    if text.contains("nomid-empty") {
+        state.send(&json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": { "stopReason": "end_turn" }
+        }));
+        return;
+    }
+
+    if text.contains("dup-body") {
+        state.send_update(
+            &sid,
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": "m-dup:segment:2",
+                "content": { "type": "text", "text": "duplicate-text" }
+            }),
+        );
+        state.send(&json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": { "stopReason": "end_turn" }
+        }));
+        return;
+    }
+
+    if text.contains("usage-burst") {
+        for used in [10, 20, 30, 40, 50] {
+            state.send_update(
+                &sid,
+                json!({
+                    "sessionUpdate": "usage_update",
+                    "used": used,
+                    "size": 1000
+                }),
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        thread::sleep(Duration::from_millis(100));
+        state.send(&json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "stopReason": "end_turn",
+                "usage": { "inputTokens": 50, "outputTokens": 10, "totalTokens": 60 }
+            }
         }));
         return;
     }

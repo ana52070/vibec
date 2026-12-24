@@ -18,14 +18,13 @@ import { chooseFolder, drawTop, menu, toggleNav } from './nav.js';
 import { findTools, newTerminal, running, startBuiltin, toggleTerminal } from './plugins/builtin.js';
 import { commandRun, isOn } from './plugins/registry.js';
 import { emit, loadPlugins } from './plugins/sandbox.js';
-import { home, leaveFull, projectChanged, startChat, visible, whereChanged } from './chat/panel.js';
+import { closeTab, cycleTab, home, projectChanged, startChat, visible, whereChanged } from './chat/panel.js';
 import { working } from './chat/store.js';
 import { watch } from './update.js';
 import { $, ask, clamp, hub, iconButton, reshape, store, toast } from './ui.js';
 
 Object.assign(hub, {
   redraw: () => app.project && draw(),
-  moved: leaveFull,
   arrived: whereChanged,
   menu,
   search,
@@ -79,7 +78,9 @@ split.onpointerup = split.onpointercancel = () => (split.onpointermove = null);
 split.ondblclick = () => reshape(() => document.body.classList.toggle('wide'));
 
 const openedChat = () => inSide('x:chat');
-const inFile = fn => () => app.where.type === 'file' && app.where.path && fn();
+const inFile = (fn, talk) => () =>
+  app.where.type === 'chat' ? app.where.id && talk?.() : app.where.type === 'file' && app.where.path && fn();
+const write = () => $('#page .cbox textarea')?.focus();
 // 每条命令做什么。按键在 keys.js，设置里能改
 const RUN = {
     search: () => search(),
@@ -93,19 +94,27 @@ const RUN = {
     git: () => goView('git'),
     canvas: () => goView('canvas'),
     files: () => goView('files'),
+    ai: () => goView('ai'),
     new: () => app.project.is_git && go({ type: 'new' }),
     save: () => editor.save(),
     saveAll: () => editor.saveAll(),
     palette: () => search('>'),
     terminal: toggleTerminal,
     newTerminal: () => newTerminal(),
-    close: inFile(() => closeTabs([app.where.path])),
+    close: inFile(() => closeTabs([app.where.path]), closeTab),
     reopen: reopenTab,
-    tab: inFile(() => cycle(1)),
-    untab: inFile(() => cycle(-1)),
+    tab: inFile(
+      () => cycle(1),
+      () => cycleTab(1),
+    ),
+    untab: inFile(
+      () => cycle(-1),
+      () => cycleTab(-1),
+    ),
     nav: toggleNav,
     aside: () => toggleAside(),
-    chat: () => (visible() && openedChat() ? toggleAside(false) : openSide('x:chat', true)),
+    chat: () =>
+      app.where.type === 'chat' ? write() : visible() && openedChat() ? toggleAside(false) : openSide('x:chat', true),
     newChat: home,
   },
   ANY = {
@@ -124,6 +133,7 @@ const ICONS = {
   git: 'git',
   canvas: 'canvas',
   files: 'files',
+  ai: 'chat',
   new: 'pen',
   terminal: 'terminal',
   newTerminal: 'terminal',

@@ -4,7 +4,7 @@ import { replier, writer, writers } from './agent.js';
 import { api } from './api.js';
 import { app, attempt, copyPrompt, draw, duty, go, handPrompt, issueOf, mine, prOf, put, tick } from './app.js';
 import { canvas } from './canvas.js';
-import { show as showChat } from './chat/panel.js';
+import { show as showChat, sideOfChat } from './chat/panel.js';
 import { agentName, chatsOf, titleOfChat } from './chat/store.js';
 import { editor, host } from './editor.js';
 import { fileIcon } from './icons.js';
@@ -52,6 +52,7 @@ const HAVE = {
   commit: ['changes', 'info'],
   file: ['info', 'changes'],
   issues: ['info', 'changes'],
+  chat: ['info', 'changes'],
   issue: ['info', 'changes'],
   'issue:drawn': ['info', 'code', 'outline', 'changes'],
   'pr:talk': ['info', 'talk', 'changes'],
@@ -63,7 +64,7 @@ const side = { 'pr:canvas': 'code' },
     w.type === 'pr' ? 'pr:' + (w.tab || 'talk') : w.type === 'issue' && w.tab === 'drawn' ? 'issue:drawn' : w.type,
   now = () => {
     const k = kindOf();
-    return held && panelOf(held.slice(2)) ? held : have(k).includes(side[k]) ? side[k] : HAVE[k][0];
+    return held && have(k).includes(held) ? held : have(k).includes(side[k]) ? side[k] : HAVE[k][0];
   };
 let held = null; // 插件的面板打开后一直留着，换到别的页面也不关，直到点了别的图标
 const choose = name => {
@@ -73,7 +74,13 @@ const choose = name => {
     side[kindOf()] = name;
   }
 };
-const have = k => [...HAVE[k], ...panelsAt('side').map(p => 'x:' + p.id)];
+// AI 视角里中间就是对话，右栏不再放一份
+const have = k => [
+  ...HAVE[k],
+  ...panelsAt('side')
+    .map(p => 'x:' + p.id)
+    .filter(x => k !== 'chat' || x !== 'x:chat'),
+];
 export const inSide = name => now() === name;
 const isShut = () => document.body.classList.contains('closed');
 export const openSide = (name, show) => {
@@ -214,6 +221,7 @@ export function drawPanel(soft) {
     commit: infoGit,
     file: infoFile,
     issues: infoIssues,
+    chat: () => put2(sideOfChat()),
     issue: infoIssue,
     pr: infoPR,
   })[t](soft);
