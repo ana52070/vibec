@@ -305,6 +305,8 @@ pub struct AgentStateRecord {
     pub env: Vec<(String, String)>,
     #[serde(default)]
     pub active_version: Option<String>,
+    #[serde(default)]
+    pub trust: bool,
 }
 
 /// 新记下的 Agent 默认是开着的：刚装好、刚改过环境变量的都要马上能用。
@@ -314,6 +316,7 @@ impl Default for AgentStateRecord {
             enabled: true,
             env: Vec::new(),
             active_version: None,
+            trust: false,
         }
     }
 }
@@ -672,6 +675,17 @@ pub fn set_enabled(data_dir: &Path, id: &str, on: bool) -> Result<(), String> {
     save_state(data_dir, &state)
 }
 
+pub fn set_trust(data_dir: &Path, id: &str, on: bool) -> Result<(), String> {
+    validate_agent_id(id)?;
+    let mut state = load_state(data_dir);
+    state.agents.entry(id.to_string()).or_default().trust = on;
+    save_state(data_dir, &state)
+}
+
+pub fn is_trusted(data_dir: &Path, id: &str) -> bool {
+    load_state(data_dir).agents.get(id).is_some_and(|s| s.trust)
+}
+
 pub fn set_env(data_dir: &Path, id: &str, env: Vec<(String, String)>) -> Result<(), String> {
     validate_agent_id(id)?;
     validate_env_pairs(&env)?;
@@ -936,6 +950,7 @@ fn custom_to_agent(
     can: Option<AgentCan>,
 ) -> Agent {
     let enabled = st.is_none_or(|s| s.enabled);
+    let trust = st.is_some_and(|s| s.trust);
     Agent {
         id: rec.id.clone(),
         name: rec.name.clone(),
@@ -951,6 +966,7 @@ fn custom_to_agent(
         latest: String::new(),
         needs: String::new(),
         enabled,
+        trust,
         env: rec.env.clone(),
         command: rec.command.clone(),
         args: rec.args.clone(),
@@ -970,6 +986,7 @@ pub fn list_agents(data_dir: &Path, refresh: bool, allow_network: bool) -> Vec<A
     for ra in &reg_agents {
         let st = state.agents.get(&ra.id);
         let enabled = st.is_none_or(|s| s.enabled);
+        let trust = st.is_some_and(|s| s.trust);
         let env = st.map(|s| s.env.clone()).unwrap_or_default();
         let active_ver = st.and_then(|s| s.active_version.as_deref());
         let needs = match &ra.dist {
@@ -1029,6 +1046,7 @@ pub fn list_agents(data_dir: &Path, refresh: bool, allow_network: bool) -> Vec<A
             latest: ra.version.clone(),
             needs,
             enabled,
+            trust,
             env,
             command,
             args,
@@ -1211,5 +1229,88 @@ mod tests {
             version_after(Some("0.1.0"), "https://example.com", Some("99.0.0")),
             "0.1.0"
         );
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = std::env::temp_dir()
+                .join(format!("vibec-reg-test-{name}-{}-{n}", std::process::id()));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn legacy_state_without_trust_defaults_to_false() {
+        let tmp = TempDir::new("legacy-trust");
+        let p = state_path(&tmp.0);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(
+            &p,
+            r#"{
+                "agents": {
+                    "goose": {
+                        "enabled": false,
+                        "env": [["FOO", "bar"]],
+                        "active_version": "1.2.3"
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let state = load_state(&tmp.0);
+        let rec = state.agents.get("goose").unwrap();
+        assert!(!rec.enabled);
+        assert_eq!(rec.env, vec![("FOO".to_string(), "bar".to_string())]);
+        assert_eq!(rec.active_version.as_deref(), Some("1.2.3"));
+        assert!(!rec.trust);
+        assert!(!is_trusted(&tmp.0, "goose"));
+        assert!(!is_trusted(&tmp.0, "missing"));
+    }
+
+    #[test]
+    fn set_trust_persists_and_preserves_other_fields() {
+        let tmp = TempDir::new("set-trust");
+        assert!(!is_trusted(&tmp.0, "goose"));
+
+        // 首次打开保持默认 enabled == true
+        set_trust(&tmp.0, "goose", true).unwrap();
+        assert!(is_trusted(&tmp.0, "goose"));
+        let st = load_state(&tmp.0);
+        assert!(st.agents["goose"].enabled);
+
+        // 已有 enabled/env 时修改 trust 不覆盖其他字段
+        set_enabled(&tmp.0, "goose", false).unwrap();
+        set_env(&tmp.0, "goose", vec![("K".to_string(), "V".to_string())]).unwrap();
+        set_trust(&tmp.0, "goose", false).unwrap();
+        assert!(!is_trusted(&tmp.0, "goose"));
+        set_trust(&tmp.0, "goose", true).unwrap();
+        assert!(is_trusted(&tmp.0, "goose"));
+        let st2 = load_state(&tmp.0);
+        let rec = &st2.agents["goose"];
+        assert!(!rec.enabled);
+        assert_eq!(rec.env, vec![("K".to_string(), "V".to_string())]);
+        assert!(rec.trust);
+
+        // 自定义 Agent ID
+        set_trust(&tmp.0, "custom:my-agent", true).unwrap();
+        assert!(is_trusted(&tmp.0, "custom:my-agent"));
+        set_trust(&tmp.0, "custom:my-agent", false).unwrap();
+        assert!(!is_trusted(&tmp.0, "custom:my-agent"));
+
+        // 非法 ID 报错
+        assert!(set_trust(&tmp.0, "../bad", true).is_err());
     }
 }

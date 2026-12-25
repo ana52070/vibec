@@ -80,6 +80,16 @@ pub async fn acp_enable(state: State<'_, AcpState>, id: String, on: bool) -> Res
 }
 
 #[tauri::command]
+pub async fn acp_trust(state: State<'_, AcpState>, id: String, on: bool) -> Result<Value, String> {
+    let mgr = state.0.clone();
+    away(move || {
+        mgr.set_trust(&id, on)?;
+        Ok(json!(true))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn acp_env(
     state: State<'_, AcpState>,
     id: String,

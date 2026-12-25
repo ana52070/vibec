@@ -2031,3 +2031,206 @@ fn caps_persistence_and_rich_trigger() {
     );
     mgr.stop(&chat.id);
 }
+
+#[test]
+fn trust_auto_approves_permissions_and_keeps_elicitation_manual() {
+    let data = TempDir::new("trust-data");
+    let proj = TempDir::new("trust-proj");
+    let (mgr, events) = make_mgr(data.path(), Duration::from_secs(10));
+    let agent_id = register_fake(&mgr, "Fake Trust", &[], vec![]);
+    let chat = mgr.new_chat(proj.path(), &agent_id, None).unwrap();
+
+    // 初始 trust 为 false
+    let initial = mgr
+        .agents(false)
+        .into_iter()
+        .find(|a| a.id == agent_id)
+        .unwrap();
+    assert!(!initial.trust);
+
+    // 1. trust=false 时发起权限请求 -> 进入 pending_asks，打开 trust 后立刻自动答掉
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "权限1"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "pending permission ask 1", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .any(|e| e["k"] == "ask" && e["method"] == "session/request_permission")
+    });
+    assert_eq!(mgr.open_chat(proj.path(), &chat.id).unwrap().asks.len(), 1);
+
+    mgr.set_trust(&agent_id, true).unwrap();
+    wait_for(Duration::from_secs(10), "turn 1 auto answered", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .any(|e| e["k"] == "turn" && e["state"] == "end")
+    });
+    let evs1 = events_of(&events, &chat.id);
+    let ans1 = evs1.iter().find(|e| e["k"] == "answered").unwrap();
+    assert_eq!(
+        ans1["result"]["outcome"],
+        json!({"outcome": "selected", "optionId": "allow_once"})
+    );
+    assert!(evs1.iter().any(|e| {
+        e["k"] == "up"
+            && e["u"]["sessionUpdate"] == "tool_call_update"
+            && e["u"]["status"] == "completed"
+            && e["u"]["content"][0]["content"]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("allow_once"))
+    }));
+    assert!(mgr
+        .open_chat(proj.path(), &chat.id)
+        .unwrap()
+        .asks
+        .is_empty());
+    let after_on = mgr
+        .agents(false)
+        .into_iter()
+        .find(|a| a.id == agent_id)
+        .unwrap();
+    assert!(after_on.trust);
+
+    // 编辑自定义 Agent 信息不丢 trust
+    let exe = locate_fake_agent();
+    let edited = mgr
+        .custom(CustomAgentInput {
+            id: Some(agent_id.clone()),
+            name: "Fake Trust Edited".to_string(),
+            command: exe.to_string_lossy().into_owned(),
+            args: vec![],
+            env: vec![],
+        })
+        .unwrap();
+    assert!(edited.trust);
+
+    // 2. trust=true 时再发权限请求 -> 不推 ask，直接回 allow_once 并记 k="auto"
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "权限2"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 2 end", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 2
+    });
+    let evs2 = events_of(&events, &chat.id);
+    assert_eq!(evs2.iter().filter(|e| e["k"] == "ask").count(), 1);
+    let auto_ev = evs2.iter().find(|e| e["k"] == "auto").unwrap();
+    assert!(auto_ev["req"].as_str().is_some_and(|r| r.starts_with('r')));
+    assert_eq!(auto_ev["tool"], "call_perm_1");
+    assert_eq!(
+        auto_ev["option"],
+        json!({"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"})
+    );
+    assert_eq!(
+        evs2.iter()
+            .filter(|e| {
+                e["k"] == "up"
+                    && e["u"]["sessionUpdate"] == "tool_call_update"
+                    && e["u"]["status"] == "completed"
+            })
+            .count(),
+        2
+    );
+
+    // 验证 open_chat、search、fork 处理含 k="auto" 的日志正常，且分叉日志保留该事件
+    let opened2 = mgr.open_chat(proj.path(), &chat.id).unwrap();
+    assert!(opened2.events.iter().any(|e| {
+        e["k"] == "auto" && e["tool"] == "call_perm_1" && e["option"]["optionId"] == "allow_once"
+    }));
+    let hits = mgr.search(proj.path(), "权限2").unwrap();
+    assert_eq!(hits.len(), 1);
+    let forked = mgr.fork(proj.path(), &chat.id, None).unwrap();
+    let fork_log = store::read_chat_log(proj.path(), &forked.id);
+    assert!(fork_log.iter().any(|e| e["k"] == "auto"));
+
+    // 3. trust=true 时 elicitation/create 仍问人；再次 set_trust(true) 也不会自动答掉
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "提问"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "elicitation ask", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .any(|e| e["k"] == "ask" && e["method"] == "elicitation/create")
+    });
+    mgr.set_trust(&agent_id, true).unwrap();
+    assert_eq!(mgr.open_chat(proj.path(), &chat.id).unwrap().asks.len(), 1);
+    let ask_req = events_of(&events, &chat.id)
+        .iter()
+        .find(|e| e["k"] == "ask" && e["method"] == "elicitation/create")
+        .unwrap()["req"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    mgr.answer(
+        &chat.id,
+        &ask_req,
+        json!({"action": "accept", "content": {"choice": "a"}}),
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 3 end", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 3
+    });
+
+    // 4. 关闭 trust 后，同一在跑会话的权限请求重新问人
+    mgr.set_trust(&agent_id, false).unwrap();
+    let after_off = mgr
+        .agents(false)
+        .into_iter()
+        .find(|a| a.id == agent_id)
+        .unwrap();
+    assert!(!after_off.trust);
+    mgr.send(
+        proj.path(),
+        &chat.id,
+        vec![json!({"type": "text", "text": "权限3"})],
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "permission ask after off", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "ask" && e["method"] == "session/request_permission")
+            .count()
+            >= 2
+    });
+    let evs4 = events_of(&events, &chat.id);
+    assert_eq!(evs4.iter().filter(|e| e["k"] == "auto").count(), 1);
+    let req4 = evs4
+        .iter()
+        .filter(|e| e["k"] == "ask" && e["method"] == "session/request_permission")
+        .nth(1)
+        .unwrap()["req"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    mgr.answer(
+        &chat.id,
+        &req4,
+        json!({"outcome": {"outcome": "selected", "optionId": "reject_once"}}),
+    )
+    .unwrap();
+    wait_for(Duration::from_secs(10), "turn 4 end", || {
+        events_of(&events, &chat.id)
+            .iter()
+            .filter(|e| e["k"] == "turn" && e["state"] == "end")
+            .count()
+            >= 4
+    });
+
+    mgr.stop(&chat.id);
+}

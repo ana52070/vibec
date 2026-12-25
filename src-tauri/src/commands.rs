@@ -84,6 +84,7 @@ macro_rules! commands {
                 crate::acp::acp_install,
                 crate::acp::acp_uninstall,
                 crate::acp::acp_enable,
+                crate::acp::acp_trust,
                 crate::acp::acp_env,
                 crate::acp::acp_custom,
                 crate::acp::acp_remove,

@@ -333,6 +333,73 @@ fn cancelled_result_for_method(method: &str) -> Value {
     }
 }
 
+/// 自动同意权限请求时选出的选项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionOption {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// 按规则选出应自动同意的权限选项：
+/// `switch_mode` 返回 `None`；优先唯一的 `allow_once`；其次在无 `allow_once` 时选唯一的 `allow_always`；其余返回 `None`。
+pub fn pick_auto_permission_option(params: &Value) -> Option<PermissionOption> {
+    if params
+        .get("toolCall")
+        .and_then(|tc| tc.get("kind"))
+        .and_then(Value::as_str)
+        == Some("switch_mode")
+    {
+        return None;
+    }
+
+    let options = params.get("options").and_then(Value::as_array)?;
+    let mut allow_once = Vec::new();
+    let mut allow_always = Vec::new();
+    for opt in options {
+        match opt.get("kind").and_then(Value::as_str) {
+            Some("allow_once") => allow_once.push(opt),
+            Some("allow_always") => allow_always.push(opt),
+            _ => {}
+        }
+    }
+
+    let chosen = if allow_once.len() == 1 {
+        allow_once[0]
+    } else if allow_once.is_empty() && allow_always.len() == 1 {
+        allow_always[0]
+    } else {
+        return None;
+    };
+
+    let option_id = chosen
+        .get("optionId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let name = chosen
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let kind = chosen.get("kind").and_then(Value::as_str)?.to_string();
+
+    Some(PermissionOption {
+        option_id,
+        name,
+        kind,
+    })
+}
+
+fn permission_selected_result(option_id: &str) -> Value {
+    json!({
+        "outcome": {
+            "outcome": "selected",
+            "optionId": option_id,
+        }
+    })
+}
+
 /// 跨线程共享的 ACP 管理器。Drop 时终止全部子进程树。
 pub struct AcpManager {
     data_dir_override: Option<PathBuf>,
@@ -557,6 +624,51 @@ impl AcpManager {
 
     pub fn enable(&self, id: &str, on: bool) -> Result<(), String> {
         registry::set_enabled(&self.data_dir(), id, on)
+    }
+
+    pub fn set_trust(&self, id: &str, on: bool) -> Result<(), String> {
+        registry::set_trust(&self.data_dir(), id, on)?;
+        if on {
+            self.approve_pending_permissions(id);
+        }
+        Ok(())
+    }
+
+    fn approve_pending_permissions(&self, agent_id: &str) {
+        let target_sessions: Vec<Arc<LiveSession>> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|s| !s.is_ephemeral && s.agent_id == agent_id)
+            .cloned()
+            .collect();
+
+        let mut to_answer: Vec<(String, String, String)> = Vec::new();
+        for sess in target_sessions {
+            if sess.phase() == Phase::Closed {
+                continue;
+            }
+            let asks = sess.pending_asks.lock().unwrap_or_else(|e| e.into_inner());
+            for ask in asks.iter() {
+                if ask.method != "session/request_permission" {
+                    continue;
+                }
+                if let Some(opt) = ask
+                    .event
+                    .get("params")
+                    .and_then(pick_auto_permission_option)
+                {
+                    to_answer.push((sess.chat_id.clone(), ask.req.clone(), opt.option_id));
+                }
+            }
+        }
+
+        for (chat_id, req, option_id) in to_answer {
+            if let Err(err) = self.answer(&chat_id, &req, permission_selected_result(&option_id)) {
+                self.log_diag("ACP_AUTO", &err);
+            }
+        }
     }
 
     pub fn set_env(&self, id: &str, env: Vec<(String, String)>) -> Result<(), String> {
@@ -2632,6 +2744,41 @@ fn handle_agent_request(
     }
     match method {
         "session/request_permission" | "elicitation/create" => {
+            if method == "session/request_permission"
+                && registry::is_trusted(&sess.data_dir, &sess.agent_id)
+            {
+                if let Some(opt) = pick_auto_permission_option(&params) {
+                    let result = permission_selected_result(&opt.option_id);
+                    if let Err(err) = sess.write_json(&json!({
+                        "jsonrpc": "2.0",
+                        "id": raw_id,
+                        "result": result,
+                    })) {
+                        mgr.log_diag("ACP_AUTO", &err);
+                        return;
+                    }
+                    let seq = sess.next_ask_seq.fetch_add(1, Ordering::Relaxed);
+                    let req = format!("r{seq}");
+                    let tool = params
+                        .get("toolCall")
+                        .and_then(|tc| tc.get("toolCallId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let auto_ev = json!({
+                        "k": "auto",
+                        "t": now_ms(),
+                        "req": req,
+                        "tool": tool,
+                        "option": {
+                            "optionId": opt.option_id,
+                            "name": opt.name,
+                            "kind": opt.kind,
+                        },
+                    });
+                    mgr.emit_and_log(sess, auto_ev, true);
+                    return;
+                }
+            }
             if let Some(tc) = params.get_mut("toolCall") {
                 truncate_tool_update(tc);
             }
@@ -2863,5 +3010,123 @@ fn append_stderr(base: &str, stderr_tail: &str) -> String {
         base.to_string()
     } else {
         format!("{base}\n{tail}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_auto_permission_option_rules() {
+        // claude 式：allow_always + allow_once + reject_once → 优先选 allow_once
+        let claude = json!({
+            "toolCall": { "toolCallId": "c1", "kind": "edit" },
+            "options": [
+                { "optionId": "always", "name": "Always allow", "kind": "allow_always" },
+                { "optionId": "once", "name": "Allow once", "kind": "allow_once" },
+                { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+            ]
+        });
+        assert_eq!(
+            pick_auto_permission_option(&claude),
+            Some(PermissionOption {
+                option_id: "once".to_string(),
+                name: "Allow once".to_string(),
+                kind: "allow_once".to_string(),
+            })
+        );
+
+        // 只有 allow_always + reject_once → 选 allow_always
+        let always_only = json!({
+            "toolCall": { "toolCallId": "c2", "kind": "execute" },
+            "options": [
+                { "optionId": "always", "name": "Allow always", "kind": "allow_always" },
+                { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+            ]
+        });
+        assert_eq!(
+            pick_auto_permission_option(&always_only),
+            Some(PermissionOption {
+                option_id: "always".to_string(),
+                name: "Allow always".to_string(),
+                kind: "allow_always".to_string(),
+            })
+        );
+
+        // switch_mode（Agent 交计划）→ None
+        let switch_mode = json!({
+            "toolCall": { "toolCallId": "c3", "kind": "switch_mode" },
+            "options": [
+                { "optionId": "once", "name": "Approve", "kind": "allow_once" }
+            ]
+        });
+        assert_eq!(pick_auto_permission_option(&switch_mode), None);
+
+        // 两个 allow_once（单独）→ None
+        let two_once = json!({
+            "options": [
+                { "optionId": "once1", "name": "Allow A", "kind": "allow_once" },
+                { "optionId": "once2", "name": "Allow B", "kind": "allow_once" }
+            ]
+        });
+        assert_eq!(pick_auto_permission_option(&two_once), None);
+
+        // 两个 allow_once + 唯一 allow_always → None
+        let two_once_and_always = json!({
+            "options": [
+                { "optionId": "once1", "name": "Allow A", "kind": "allow_once" },
+                { "optionId": "once2", "name": "Allow B", "kind": "allow_once" },
+                { "optionId": "always", "name": "Allow always", "kind": "allow_always" }
+            ]
+        });
+        assert_eq!(pick_auto_permission_option(&two_once_and_always), None);
+
+        // 两个 allow_always（无 allow_once）→ None
+        let two_always = json!({
+            "options": [
+                { "optionId": "a1", "name": "Always A", "kind": "allow_always" },
+                { "optionId": "a2", "name": "Always B", "kind": "allow_always" }
+            ]
+        });
+        assert_eq!(pick_auto_permission_option(&two_always), None);
+
+        // 唯一 allow_once + 两个 allow_always → 选唯一 allow_once
+        let one_once_two_always = json!({
+            "options": [
+                { "optionId": "a1", "name": "Always A", "kind": "allow_always" },
+                { "optionId": "a2", "name": "Always B", "kind": "allow_always" },
+                { "optionId": "once", "name": "Allow once", "kind": "allow_once" }
+            ]
+        });
+        assert_eq!(
+            pick_auto_permission_option(&one_once_two_always),
+            Some(PermissionOption {
+                option_id: "once".to_string(),
+                name: "Allow once".to_string(),
+                kind: "allow_once".to_string(),
+            })
+        );
+
+        // 无选项、缺 options、仅有 reject 类、空 optionId → None
+        assert_eq!(pick_auto_permission_option(&json!({ "options": [] })), None);
+        assert_eq!(pick_auto_permission_option(&json!({})), None);
+        assert_eq!(
+            pick_auto_permission_option(&json!({
+                "options": [
+                    { "optionId": "r1", "name": "Reject once", "kind": "reject_once" },
+                    { "optionId": "r2", "name": "Reject always", "kind": "reject_always" }
+                ]
+            })),
+            None
+        );
+        assert_eq!(
+            pick_auto_permission_option(&json!({
+                "options": [
+                    { "optionId": "", "name": "Empty", "kind": "allow_once" }
+                ]
+            })),
+            None
+        );
     }
 }

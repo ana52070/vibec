@@ -40,6 +40,9 @@ pub struct Agent {
     /// "" | "node" | "uv"
     pub needs: String,
     pub enabled: bool,
+    /// 自动同意权限请求开关（默认 false，每次问人）。
+    #[serde(default)]
+    pub trust: bool,
     pub env: Vec<(String, String)>,
     pub command: String,
     pub args: Vec<String>,
