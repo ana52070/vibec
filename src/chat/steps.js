@@ -276,6 +276,7 @@ function detail(it) {
   }
   if (!out.length && Object.keys(r).length) out.push(pre(JSON.stringify(r, null, 2)));
   if (!out.length) out.push(h('p.dim', null, live(it) ? _`还没有结果。` : _`没有更多内容。`));
+  if (it.auto) out.push(h('p.tauto', null, icon('bolt'), _`按你的设置自动允许的`));
   return out;
 }
 

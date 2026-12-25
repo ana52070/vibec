@@ -7,7 +7,7 @@ import { _ } from '../i18n.js';
 import { fileIcon } from '../icons.js';
 import { menu } from '../nav.js';
 import { baseName, dirName, enter, glide, h, icon, iconButton, reveal, store, toast } from '../ui.js';
-import { answer, busy, hurry, keepDraft, option, optionName, send, stop } from './store.js';
+import { agentName, agentOf, answer, busy, hurry, keepDraft, option, optionName, send, stop, trust } from './store.js';
 import { command, diffBox, fieldsOf, kindOf, prose, short, titleOf, tokens } from './steps.js';
 import { planBar, wordsIn } from './view.js';
 import { modelName } from './words.js';
@@ -43,13 +43,22 @@ function permission(s, a) {
     ),
     plan = it.kind === 'switch_mode' && (r.plan || words.join('\n\n')),
     where = [
-      cmd && [_`在`, dir ? short(dir) || app.project.name : app.project.name],
       ...diffs.map(d => [d.oldText == null ? _`新建` : _`改`, short(d.path)]),
       ...files.map(p => [_`文件`, p]),
     ].filter(Boolean);
   const order = ['allow_once', 'allow_always', 'reject_always', 'reject_once'],
     options = [...a.params.options].sort((x, y) => order.indexOf(x.kind) - order.indexOf(y.kind)),
     main = options.find(o => o.kind === 'allow_once') || options[0];
+  // 先说要干什么，再给原话；在哪个目录里跑写在命令框底下
+  const run = cmd && [
+    r.description && h('p', null, r.description),
+    h(
+      'div.askcmd',
+      null,
+      h('pre', null, h('i', null, '$ '), cmd),
+      h('small', null, icon('folder'), dir ? short(dir) || app.project.name : app.project.name),
+    ),
+  ];
   // 有好几个同类选项时，名字里才有区别，用它自己的名字
   const label = o => (options.filter(x => x.kind === o.kind).length > 1 ? o.name : optionName(o));
   const text = plan && prose();
@@ -58,15 +67,20 @@ function permission(s, a) {
   const card = h(
     'section.ask',
     { role: 'alertdialog', 'aria-label': title },
-    h('header', null, icon(plan ? 'list' : 'shield'), h('b', null, title), h('span', null, plan ? '' : kindOf(it)[1])),
+    h(
+      'header',
+      null,
+      h('i', null, icon(plan ? 'list' : 'shield')),
+      h('b', null, title),
+      !plan && h('span', null, kindOf(it)[1]),
+    ),
     h(
       'div.askbody',
       null,
       plan
         ? h('div.askplan', null, text.el)
         : [
-            cmd ? h('pre.tout', null, cmd) : !diffs.length && h('p', null, titleOf(it)),
-            cmd && r.description && h('p.dim', null, r.description),
+            run || (!diffs.length && h('p', null, titleOf(it))),
             where.length > 0 &&
               h(
                 'dl.askat',
@@ -80,7 +94,13 @@ function permission(s, a) {
     h(
       'div.askrow',
       null,
-      options.map(o => h('button' + (o === main ? '.main' : ''), { title: o.name, onclick: done(o) }, label(o))),
+      options.map(o =>
+        h(
+          'button' + (o === main ? '.main' : o.kind.startsWith('reject') ? '.no' : ''),
+          { title: o.name, onclick: done(o) },
+          label(o),
+        ),
+      ),
     ),
   );
   return card;
@@ -101,7 +121,7 @@ function question(s, a) {
     const card = h(
       'section.ask',
       { role: 'alertdialog', 'aria-label': _`要打开网页` },
-      h('header', null, icon('globe'), h('b', null, _`要打开网页`), h('span', null, host)),
+      h('header', null, h('i', null, icon('globe')), h('b', null, _`要打开网页`), h('span', null, host)),
       h('div.askbody', null, h('p', null, p.message), h('pre.tout', null, p.url)),
       h(
         'div.askrow',
@@ -114,7 +134,7 @@ function question(s, a) {
           },
           _`在浏览器里打开`,
         ),
-        h('button', { onclick: () => reply({ action: 'decline' }) }, _`不打开`),
+        h('button.no', { onclick: () => reply({ action: 'decline' }) }, _`不打开`),
       ),
     );
     return card;
@@ -200,13 +220,13 @@ function question(s, a) {
   const card = h(
     'section.ask',
     { role: 'alertdialog', 'aria-label': _`它有问题问你` },
-    h('header', null, icon('talk'), h('b', null, _`它有问题问你`)),
+    h('header', null, h('i', null, icon('talk')), h('b', null, _`它有问题问你`)),
     h('div.askbody', null, h('p', null, p.message), form),
     h(
       'div.askrow',
       null,
       h('button.main', { onclick: give }, _`回答`),
-      h('button', { onclick: () => reply({ action: 'decline' }) }, _`跳过`),
+      h('button.no', { onclick: () => reply({ action: 'decline' }) }, _`跳过`),
     ),
   );
   return card;
@@ -218,11 +238,10 @@ const nameOf = o => {
   const x = flat(o).find(x => x.value === o.currentValue);
   return (x && (o.category === 'model' || o.id === 'model' ? modelName(x) : x.name)) || String(o.currentValue);
 };
-const ICON = { mode: 'shield', model: 'robot', thought_level: 'think' };
+const ORDER = ['mode', 'model', 'thought_level'];
 function pickers(s) {
   // 各家给的顺序不一样，统一成：模式、模型、思考
-  const order = Object.keys(ICON),
-    at = o => Math.max(order.indexOf(o.category), order.indexOf(o.id)),
+  const at = o => Math.max(ORDER.indexOf(o.category), ORDER.indexOf(o.id)),
     seen = s.options.filter(o => at(o) >= 0).sort((a, b) => at(a) - at(b)),
     rest = s.options.filter(o => !seen.includes(o)),
     set = (o, v) => attempt(() => option(s, o, v));
@@ -248,7 +267,7 @@ function pickers(s) {
             ]),
           ]),
       },
-      icon(ICON[o.category] || ICON[o.id]),
+      o.category === 'thought_level' && icon('think'), // 只写一个“深”字看不出说的是什么
       h('span', null, nameOf(o)),
       icon('down'),
     );
@@ -299,6 +318,7 @@ export function composer(s, on) {
     again = h('div.rewrite', { hidden: true }),
     picks = h('div.cpicks'),
     gauge = h('button.gauge', { hidden: true, onclick: () => usage() }),
+    leave = h('button.ctrust', { 'aria-haspopup': 'menu', onclick: () => pickTrust() }),
     go = h('button.cgo'),
     hint = h('div.chint', { hidden: true, role: 'listbox' }),
     file = h('input', {
@@ -445,6 +465,27 @@ export function composer(s, on) {
     grow();
     drawGo();
     area.focus();
+  };
+  // 它要动手时问不问你。每个 Agent 各记各的，后台管着，对话开着时换也马上算数
+  const pickTrust = () => {
+    const id = s.chat.agent,
+      on = !!agentOf(id)?.trust,
+      to = v => () => v !== on && attempt(() => trust(id, v));
+    menu(leave, [
+      { head: _`${agentName(id)} 要跑命令、改文件时` },
+      { icon: 'shield', text: _`每次问我`, sub: _`你点头它才动手`, on: !on, run: to(false) },
+      { icon: 'bolt', text: _`全部允许`, sub: _`不再弹出来，直接同意。它向你提的问题照样问`, on, run: to(true) },
+    ]);
+  };
+  const drawTrust = () => {
+    const a = agentOf(s.chat.agent),
+      on = !!a?.trust;
+    leave.hidden = !a;
+    if (leave.on === on) return;
+    leave.on = on;
+    leave.classList.toggle('open', on);
+    leave.replaceChildren(icon(on ? 'bolt' : 'shield'), h('span', null, on ? _`全部允许` : _`每次问我`), icon('down'));
+    leave.title = on ? _`它要跑命令、改文件都直接同意，不再问你` : _`它要跑命令、改文件时先问你`;
   };
   // 用了多少：点开看明细
   const usage = () => {
@@ -691,10 +732,18 @@ export function composer(s, on) {
     },
     refs,
     area,
-    h('div.crow', null, iconButton('clip', _`加文件、图片`, attach), more, picks, gauge, go),
+    h('div.crow', null, iconButton('plus', _`加文件、图片`, attach), more, picks, go),
     file,
   );
-  const el = h('footer.composer', null, left, asks, plan.el, line, h('div.chold', null, hint, again, box));
+  const el = h(
+    'footer.composer',
+    null,
+    left,
+    asks,
+    plan.el,
+    line,
+    h('div.chold', null, hint, again, box, h('div.cunder', null, leave, gauge)),
+  );
   let sig = '',
     lined = '';
   const cards = new Map();
@@ -822,7 +871,9 @@ export function composer(s, on) {
       if (now !== sig) {
         sig = now;
         picks.replaceChildren(...pickers(s));
+        picks.hidden = !picks.childElementCount;
       }
+      drawTrust();
       const u = s.usage,
         part = u?.size ? u.used / u.size : 0,
         full = Math.max(1, Math.round(part * 100));

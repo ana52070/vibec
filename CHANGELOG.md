@@ -1,5 +1,20 @@
 # 更新记录 · Changelog
 
+## 1.2.0
+
+AI 对话这一块重新排了版，还能让 Agent 不再每次都问你。
+
+- **全部允许**：输入框下面多了一个开关，“每次问我”或“全部允许”，对所有 Agent 都有效，每个 Agent 各记各的，换了马上生效。全部允许时，跑命令、改文件都直接同意，并在那一步留下记录；它向你提的问题、交上来的计划照样等你。
+- **更宽**：右栏放着对话时默认宽了四分之一以上，窗口越大越宽，换成别的栏目再收回去。能一直拖到中间只剩一小条；以前拖到一半就拖不动，是个错误，已经修好。整页对话时右栏自动让窄。几种宽度各记各的。
+- **更好看**：模式、模型、思考深度收在一条里，不再挤成几行；输入框、同意卡片、选 Agent 的地方都重新排过，正文字号加大；“不允许”放到最右边，不容易点错。
+- 中文界面里，各家 Agent 常见的模式名和思考档位写成中文。
+
+The AI chat has a new layout, and agents no longer have to ask you every time.
+
+- **Allow everything**: a switch under the message box, “Ask every time” or “Allow everything”. It works for every agent, is remembered per agent and takes effect at once. Commands and edits are then approved for you and noted on the step. Questions and plans still wait for you.
+- **More room**: with a chat in it, the right column is over a quarter wider by default, grows with the window, and slides back for other panels. It can be dragged until only a strip is left in the middle. It used to stop halfway, which was a bug. In the full-page chat it steps back. Each width is remembered on its own.
+- **Cleaner look**: mode, model and thinking share one line instead of wrapping. The message box, approval card and agent picker are redrawn, text is larger, and “Don't allow” sits apart on the right.
+
 ## 1.1.0
 
 和 AI 对话的部分重做了一遍，多了一个 **AI 视角**（`Ctrl+4`）。

@@ -198,7 +198,10 @@ export function drawPanel(soft) {
   drawRail();
   const cur = now(),
     t = app.where.type,
-    p = t === 'pr' && prOf();
+    p = t === 'pr' && prOf(),
+    side = t === 'chat' ? 'info' : cur === 'x:chat' ? 'chat' : '';
+  // 放着对话时宽一些，换成别的滑回去
+  if ((document.body.dataset.side || '') !== side) reshape(() => (document.body.dataset.side = side));
   if (cur.startsWith('x:')) return panelPlugin(cur.slice(2));
   leavePlugin();
   if (

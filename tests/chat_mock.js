@@ -31,7 +31,7 @@
   Object.assign(f, {
     acp_agents: a => { if (window.__noagents) throw '读不到'; return structuredClone(agents()); },
     acp_install: async a => { for (const done of [30, 70, 100]) { send(a.on, {step: 'download', text: 'agent.zip', done, total: 100}); await new Promise(r => setTimeout(r, window.__installms || 40)); } Object.assign(find(a.id), {installed: has('managed'), enabled: true}); return structuredClone(find(a.id)); },
-    acp_uninstall: a => { find(a.id).installed = null; return true; }, acp_enable: a => { find(a.id).enabled = a.on; return true; }, acp_env: a => { find(a.id).env = a.env; return true; },
+    acp_uninstall: a => { find(a.id).installed = null; return true; }, acp_enable: a => { find(a.id).enabled = a.on; return true; }, acp_trust: a => { find(a.id).trust = a.on; for (const c of chats()) if (a.on && c.agent === a.id) for (const q of [...asks[c.id] || []]) if (q.method === 'session/request_permission') { const o = q.params.options.find(o => o.kind === 'allow_once'); o && push(c.id, {k: 'answered', req: q.req, result: {outcome: {outcome: 'selected', optionId: o.optionId}}}); } return true; }, acp_env: a => { find(a.id).env = a.env; return true; },
     acp_custom: a => { const x = A(a.agent.id || 'custom:' + a.agent.name, a.agent.name, {...a.agent, id: a.agent.id || 'custom:' + a.agent.name, icon: '', source: 'custom', installed: has('custom', ''), latest: ''}), k = agents().findIndex(y => y.id === x.id); k < 0 ? agents().push(x) : agents()[k] = x; return structuredClone(x); },
     acp_remove: a => { agents().splice(agents().indexOf(find(a.id)), 1); return true; },
     chat_listen: a => { on = a.on; return true; }, chat_list: () => structuredClone([...chats()].sort((a, b) => b.updated - a.updated)),

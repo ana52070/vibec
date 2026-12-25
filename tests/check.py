@@ -1988,7 +1988,7 @@ def chat(pw):  # 和 AI 对话
     W()
     ok("回车发送，Shift+回车换行", sent()[0]["blocks"] == [{"type": "text", "text": "第一行\n第二行"}], str(sent()))
     ok("说了第一句才真的新建", [c["issue"] for c in calls(p, "chat_new")] == [None] and calls(p, "chat_new")[0]["agent"] == "claude-acp")
-    ok("启动好就能选模式和模型", p.locator(".cpick").all_inner_texts() == ["Default", "Opus 5.6"])
+    ok("启动好就能选模式和模型，常见的模式名写成中文", p.locator(".cpick").all_inner_texts() == ["默认", "Opus 5.6"])
     ok("拿第一句当名字", text(".ctitle h2") == "第一行")
     push(
         up(sessionUpdate="agent_thought_chunk", content={"type": "text", "text": "**先看代码**"}),
@@ -2081,11 +2081,11 @@ def chat(pw):  # 和 AI 对话
     ok("Esc 停下", len(calls(p, "chat_cancel")) == 1 and "你停下了这一轮" in text())
     p.click(".cpick >> nth=0")
     W(120)
-    p.click('#menu button:has-text("Plan")')
+    p.click('#menu button:has-text("计划")')
     W()
     ok(
         "换模式用它自己的选项",
-        calls(p, "chat_option")[0]["option"] == "mode" and calls(p, "chat_option")[0]["value"] == "plan" and "Plan" in text(".cpicks"),
+        calls(p, "chat_option")[0]["option"] == "mode" and calls(p, "chat_option")[0]["value"] == "plan" and "计划" in text(".cpicks"),
     )
     # 引用、图片、命令
     p.click(".cbox textarea")
@@ -2267,7 +2267,7 @@ def chat(pw):  # 和 AI 对话
             p,
             """(() => { const r = [...document.querySelectorAll('.crow > .ib, .cpick, .gauge:not([hidden]), .cgo')].map(n => n.getBoundingClientRect());
               return r.some((a, i) => r.some((b, j) => i < j && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1))
-                || document.querySelector('.cpick.wide > span').offsetWidth < 40 || document.querySelector('.cpicks').offsetHeight > 66; })()""",
+                || document.querySelector('.cpick.wide > span').offsetWidth < 40 || document.querySelector('.cpicks').offsetHeight > 34; })()""",
         )
         is False,
     )
@@ -2289,6 +2289,68 @@ def chat(pw):  # 和 AI 对话
     room = p.inner_text(".croom")
     ok("要登录时只出一张卡，报错不写两遍", room.count("no API key") == 1 and "false" not in room and not p.locator(".twrong").count(), room)
     return b, e + e2 + e3 + e4
+
+
+def trust(pw):  # 每次问我 / 全部允许，和右栏的宽窄
+    b, p, e = start(pw, init=TOOLS + talks.INIT)
+    W = lambda t=250: p.wait_for_timeout(t)
+    push = lambda *es, c="t1": ev(p, f"window.__agent({json.dumps(c)}, ...{json.dumps(es)})")
+    p.keyboard.press("Control+Alt+i")
+    W()
+    p.click('#panel .crowline:has-text("风扇")')
+    W()
+    now = lambda: p.inner_text(".ctrust").strip()
+    ok("默认每次都问", now() == "每次问我" and not p.locator(".ctrust.open").count())
+    push({"k": "user", "blocks": [{"type": "text", "text": "推上去"}]}, {"k": "turn", "state": "start"}, MAY)
+    W()
+    ok("要动手时先问", p.locator("section.ask").count() == 1)
+    p.click(".ctrust")
+    p.click('#menu button:has-text("全部允许")')
+    W(500)
+    ok("改成全部允许，按 Agent 记", calls(p, "acp_trust") == [{"id": "claude-acp", "on": True}] and now() == "全部允许", str(calls(p, "acp_trust")))
+    ok("正等着的那件也一起放行", not p.locator("section.ask").count())
+    call = {"toolCallId": "auto1", "kind": "delete", "title": "old.log", "status": "pending", "rawInput": {"path": "old.log"}}
+    push({"k": "auto", "req": "r8", "call": call, "option": {"optionId": "y", "name": "Yes", "kind": "allow_once"}})
+    W()
+    p.locator('.phead:has-text("old.log")').last.click()
+    W()
+    ok("替你点头的那步留了记录，不弹卡片", "自动允许" in p.inner_text(".pline .tauto") and not p.locator("section.ask").count())
+    push(FORM)
+    W()
+    ok("它提的问题照样问", "它有问题问你" in p.inner_text("section.ask"))
+    p.click("section.ask .no")
+    W()
+    p.click('#panel [title="所有对话"]')
+    W()
+    ok("新开对话时也看得到，跟着选的 Agent 变", now() == "全部允许")
+    p.click('.agents button:has-text("Google Antigravity")')
+    W()
+    ok("别的 Agent 不受影响", now() == "每次问我")
+    # 宽窄：拖多宽就是多宽，两种视角各记各的
+    wide = lambda: ev(p, "document.querySelector('#panel').offsetWidth + document.querySelector('#rail').offsetWidth")
+    ok("右栏默认够宽", wide() >= 540, str(wide()))
+    x, y = mid(p, "#split")
+    drag(p, (x, y), (x - 200, y))
+    a = wide()
+    drag(p, mid(p, "#split"), (100, y))
+    ok("能一直拖到中间只剩 360", a >= 740 and ev(p, "document.querySelector('#view').offsetWidth") in range(350, 372), f"{a}")
+    w = wide()
+    p.click('#seg button:has-text("AI")')
+    W(400)
+    ok("整页对话时右栏让出地方", wide() <= 390, str(wide()))
+    p.click('#seg button:has-text("画布")')
+    W(400)
+    ok("回来还是原来拖的宽度", wide() == w, f"{wide()} {w}")
+    p.click('#rail [title="概览"]')
+    W(400)
+    ok("别的栏目还是原来的宽度，不挤中间", wide() == 438, str(wide()))
+    p.reload()
+    p.wait_for_selector("body.ready")
+    W(400)
+    p.click('#rail [title^="和 AI 对话"]')
+    W(400)
+    ok("重开也记得", wide() == w, f"{wide()} {w}")
+    return b, e
 
 
 def talk(pw):  # AI 视角：对话列表、标签页、正文、分叉、改了重问、导入
@@ -2956,6 +3018,7 @@ GROUPS = {
         prefs,
         term,
         chat,
+        trust,
         talk,
         plug,
         english,

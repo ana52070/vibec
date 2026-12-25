@@ -2126,6 +2126,7 @@ fn trust_auto_approves_permissions_and_keeps_elicitation_manual() {
     let auto_ev = evs2.iter().find(|e| e["k"] == "auto").unwrap();
     assert!(auto_ev["req"].as_str().is_some_and(|r| r.starts_with('r')));
     assert_eq!(auto_ev["tool"], "call_perm_1");
+    assert_eq!(auto_ev["call"]["toolCallId"], "call_perm_1");
     assert_eq!(
         auto_ev["option"],
         json!({"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"})

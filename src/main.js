@@ -61,17 +61,23 @@ win.onCloseRequested(async e => {
   if (a === _`不保存` || (a && (await editor.saveAll()))) win.destroy();
 });
 
-// 拖中缝调宽度，双击放大
+// 拖中缝调宽度，双击放大。右栏放着对话时要宽些，整页对话时只放资料要窄些，所以各记一份
 const split = $('#split');
-const width = v => document.body.style.setProperty('--panel', v + 'px');
-if (store.get('panel')) width(store.get('panel'));
+const WIDTH = { '': ['side', 'panel'], chat: ['side-chat', 'side-chat'], info: ['side-ai', 'side-ai'] }; // [样式里的名字, 存的名字]
+const width = (name, v) => v && document.body.style.setProperty('--' + name, v + 'px');
+for (const [name, key] of Object.values(WIDTH)) width(name, store.get(key));
+// 以前就拖得比现在的默认还宽的，对话也照那个宽度
+if (!store.get('side-chat') && store.get('panel') > clamp(innerWidth * 0.38, 480, 720))
+  width('side-chat', store.get('panel'));
 split.onpointerdown = e => {
   split.setPointerCapture(e.pointerId);
   document.body.classList.remove('wide');
   split.onpointermove = m => {
-    const v = clamp(innerWidth - m.clientX - 8, 340, innerWidth - 640);
-    width(v);
-    store.set('panel', v);
+    const [name, key] = WIDTH[document.body.dataset.side || ''],
+      left = document.body.classList.contains('nonav') ? 384 : 640, // 和 style.css 的 --room 一致
+      v = clamp(innerWidth - m.clientX - 8, 340, Math.max(340, innerWidth - left));
+    width(name, v);
+    store.set(key, v);
   };
 };
 split.onpointerup = split.onpointercancel = () => (split.onpointermove = null);

@@ -201,6 +201,18 @@ export function reduce(s, e) {
         tool(s, turn, e.params.toolCall);
       }
       break;
+    case 'auto': {
+      // 设了“全部允许”，后台替你点的头
+      const turn = turnNow(s);
+      turn.now = e.t;
+      if (e.call) tool(s, turn, e.call);
+      const it = s.tools.get(e.call?.toolCallId || e.tool);
+      if (it) {
+        it.auto = true;
+        wake(it);
+      }
+      break;
+    }
     case 'answered': {
       const k = s.asks.findIndex(a => a.req === e.req),
         a = s.asks[k];
@@ -457,6 +469,13 @@ export async function option(s, o, value) {
   (s.picks ||= {})[o.id] = value;
   s.options = s.options.map(x => (x.id === o.id ? { ...x, currentValue: value } : x));
   tell(s, 'opts');
+}
+// 这个 Agent 要动手时：true 全部允许，false 每次问我
+export async function trust(id, on) {
+  await api.acp_trust({ id, on });
+  const a = agentOf(id);
+  if (a) a.trust = on;
+  tell(null, 'trust');
 }
 export async function rename(chat, title) {
   merge(await api.chat_rename({ root: app.root, id: chat.id, title }));

@@ -432,6 +432,7 @@ const nudge = () => {
       .catch(() => {});
 };
 const heard = (s, what) => {
+  if (what === 'trust') return [mid, aside].forEach(x => x?.input?.sync());
   if (what === 'agents') hub.redraw?.(); // “交给 AI”按钮跟着变
   if (what === 'agents' || what === 'list') {
     badge();

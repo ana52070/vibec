@@ -2763,12 +2763,18 @@ fn handle_agent_request(
                         .get("toolCall")
                         .and_then(|tc| tc.get("toolCallId"))
                         .and_then(Value::as_str)
-                        .unwrap_or("");
+                        .unwrap_or("")
+                        .to_string();
+                    // 有的 Agent 只在请求里才说要做什么，记录里带上，界面才显示得出这一步
+                    if let Some(tc) = params.get_mut("toolCall") {
+                        truncate_tool_update(tc);
+                    }
                     let auto_ev = json!({
                         "k": "auto",
                         "t": now_ms(),
                         "req": req,
                         "tool": tool,
+                        "call": params.get("toolCall"),
                         "option": {
                             "optionId": opt.option_id,
                             "name": opt.name,

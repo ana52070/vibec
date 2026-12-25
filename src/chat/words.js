@@ -1,6 +1,6 @@
 // 有的 Agent 把自己的选项名写死成中文（deepseek-acp），按编号换成跟着界面语言走的名字。
 // 不认识的编号原样显示；模型名是用户自己配的，不动。
-import { _ } from '../i18n.js';
+import { _, lang } from '../i18n.js';
 
 const WORDS = {
   'deepseek-acp': {
@@ -22,9 +22,60 @@ const WORDS = {
   },
 };
 
+// 别家的选项名都是英文。中文界面里，常见的模式和思考档位换成中文；没见过的照原样，模型名不动
+const ASK = _`改文件、跑命令前都先问`;
+const COMMON = {
+  mode: {
+    default: [_`默认`, ASK],
+    ask: [_`默认`, ASK],
+    acceptedits: [_`自动改文件`, _`改文件不用问，跑命令还是先问`],
+    autoedit: [_`自动改文件`, _`改文件不用问，跑命令还是先问`],
+    plan: [_`计划`, _`先调研、给出方案，你同意后才动手`],
+    readonly: [_`只读`, _`只看不改`],
+    auto: [_`自动`],
+    dontask: [_`不问，没许过的就不做`],
+    bypasspermissions: [_`全都不问`, _`什么都直接做，清楚后果再选`],
+    fullaccess: [_`完全放开`, _`什么都直接做，清楚后果再选`],
+    yolo: [_`全都不问`, _`什么都直接做，清楚后果再选`],
+  },
+  thought_level: {
+    default: [_`默认深度`],
+    none: [_`不思考`],
+    off: [_`不思考`],
+    minimal: [_`很浅`],
+    low: [_`浅`],
+    medium: [_`中`],
+    high: [_`深`],
+    xhigh: [_`很深`],
+    extrahigh: [_`很深`],
+    max: [_`最深`],
+  },
+};
+const TITLE = { mode: _`模式`, model: _`模型`, thought_level: _`思考深度` };
+const plain = t =>
+  String(t || '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+    .replace(/mode$/, '');
+function common(options) {
+  if (lang !== 'zh') return options;
+  return options.map(o => {
+    const words = COMMON[o.category] || COMMON[o.id],
+      put = v => {
+        const [name, description] = words?.[plain(v.name)] || [];
+        return name ? { ...v, name, description: description || v.description } : v;
+      };
+    return {
+      ...o,
+      name: TITLE[o.category] || TITLE[o.id] || o.name,
+      ...(o.options && { options: o.options.map(x => (x.options ? { ...x, options: x.options.map(put) } : put(x))) }),
+    };
+  });
+}
+
 export function reword(agent, options) {
   const words = WORDS[agent];
-  if (!words) return options;
+  if (!words) return common(options);
   const put = (x, key) => {
     const [name, description] = words[key] || [];
     return name ? { ...x, name, description } : x;
